@@ -43,6 +43,22 @@ machine. So the loop marks its own instead:
   the bottom. `lo-log.sh` is its only writer. Promoting and re-drafting write
   nothing: the draft state is the record.
 - An unmarked comment on a PR the loop opened is a person talking to it.
+- The marker counts only from your login. A teammate who pastes `🌙` or
+  `ack:<id>` into a comment answers nothing, and a PR from another login or from
+  a fork is never the loop's, whatever its body says. An ack counts only on the
+  hidden marker line of a log entry, with this loop's own tag (`🌙 lo:<LO_OWNER>`,
+  or the bare `🌙` when `LO_OWNER` is empty); the log escapes any marker in what
+  it quotes.
+- The agents post as your login too. An agent that breaks its no-comment rule
+  and posts a raw marker line could ack a comment; nothing can tell it from the
+  loop, since they share the login.
+- Feedback comes from people the repo trusts. With `LO_FEEDBACK_LOGINS` empty,
+  that is its owner, members and collaborators (GitHub's author association): on
+  a public repo, a stranger's comment does not steer the loop. This is a change:
+  before, every non-bot login counted. Set `LO_FEEDBACK_LOGINS` to name the
+  logins yourself; then exactly those count, as before. The gate's notes line
+  counts the comments on the loop's PRs that this leaves out: a teammate whose
+  membership your token cannot see reads as an outsider.
 - Its answer is one `human` entry in the log that quotes your comment and names
   its id — `ack:<comment-id>` in the entry's hidden marker — so "already handled"
   is a fact recorded on GitHub, not in a cache that a `/clear` can lose. Nothing

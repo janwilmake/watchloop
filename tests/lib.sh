@@ -12,7 +12,7 @@
 # the tests delete nothing. Each probe gets a HOME of its own inside it.
 #
 #   . tests/lib.sh
-#   board_pr <number> <isDraft> <baseRefName> <body> [author] [isCrossRepository]
+#   board_pr <number> <isDraft> <baseRefName> <body> [author|app/<bot>] [isCrossRepository]
 #   write_board                       # the board.json the gate reads
 #   run_gate [LO_X=value ...]         # one gate.sh probe; output in $OUT
 #   check "<what>" <command...>       # one assertion
@@ -61,7 +61,8 @@ board_pr() {
     --arg a "${5:-loopbot}" --argjson x "${6:-false}" '{
       number: $n, isDraft: $d, mergeable: "MERGEABLE", body: $body,
       headRefName: "feature/b\($n)", baseRefName: $b, createdAt: "2026-11-01T00:00:00Z",
-      isCrossRepository: $x, author: {login: $a, __typename: "User"},
+      isCrossRepository: $x,
+      author: (if ($a | startswith("app/")) then {login: $a[4:], __typename: "Bot"} else {login: $a, __typename: "User"} end),
       labels: {nodes: []}, commits: {nodes: [{commit: {statusCheckRollup: {state: "PENDING"}}}]}}' >> "$T/board"
 }
 write_board() {

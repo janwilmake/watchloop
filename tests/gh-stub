@@ -34,7 +34,11 @@ case "${args[0]} ${args[1]}" in
       *"reviews(last:"*) answer "$FIX/reviews.json" ;;
       *) echo "gh-stub: unknown query" >&2; exit 1 ;;
     esac ;;
-  "api user") answer "$FIX/user.json" ;;
+  "api user")
+    # user.err holds an error body: gh prints it on stdout and exits 1, and
+    # --jq is not applied (a 403 for a GitHub App token, a rate limit).
+    if [ -s "$FIX/user.err" ]; then cat "$FIX/user.err"; echo "gh: HTTP 403" >&2; exit 1; fi
+    answer "$FIX/user.json" ;;
   "repo view") echo '{"nameWithOwner":"o/r"}' > "$FIX/.repo.json"; answer "$FIX/.repo.json" ;;
   "pr view") answer "$FIX/pr-${args[2]}.json" ;;
   api\ repos/*)

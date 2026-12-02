@@ -36,7 +36,8 @@ and every tick read it:
 | `LO_GATE_ERR_WAKE`    | `GATE_ERR_WAKE`     | failed board reads in a row before `FORGE-DOWN` (default `3`) |
 | `LO_CI_PROOF`         | `CI_PROOF`          | name prefix of the check runs that prove the test workflow ran (default `Test (shard`; commit statuses never count). CI reads green only once every one of them has a result. A failed check or status that the base branch requires reads failing even before any proof check has finished |
 | `LO_FEEDBACK_SINCE`   | `FEEDBACK_SINCE`    | nothing older is read as feedback          |
-| `LO_FEEDBACK_LOGINS`  | `FEEDBACK_LOGINS`   | GitHub logins whose comments steer the loop; empty means every non-bot login |
+| `LO_FEEDBACK_LOGINS`  | `FEEDBACK_LOGINS`   | GitHub logins whose comments steer the loop; empty means the repo's owner, members and collaborators |
+| `LO_GH_LOGIN`         | `SELF_LOGIN`        | the loop's own GitHub login (`name[bot]` for an app); empty = ask `gh api user`. Set it for a GitHub App token |
 | `LO_SLACK`            | `SLACK_ON`          | `1` to watch Slack (default `0`). Needs a Claude Code MCP server named `slack` |
 | `LO_SLACK_TICKET_EMAILS` | `SLACK_TICKET_EMAILS` | Slack account emails that may order a ticket. Empty means nobody |
 | `LO_SLACK_DATA_EMAILS` | `SLACK_DATA_EMAILS` | Slack account emails that may ask for customer data, production included. Empty means nobody |
@@ -274,7 +275,12 @@ summary lines and opens only what they need.
 
 It creates the comment on first use, appends the entry, writes a hidden
 `<!-- 🌙 lo:<OWNER> entry kind=… at=… sha=… -->` marker above it, and trims the
-oldest entries to their summary line when GitHub's size limit comes near. Kinds:
+oldest entries to their summary line when GitHub's size limit comes near. The
+log is the comment with that header written by the loop's own GitHub login
+(`LO_GH_LOGIN`, else `gh api user`, else the last good login the gate cached
+when GitHub fails); a copy by anybody else is not the log.
+`lo-log.sh` escapes `<!--` in what an entry quotes (inside fenced code only
+`<!-- 🌙`), so the only marker in an entry is the line it writes itself. Kinds:
 `review`, `fix`, `merge`, `ci`, `rework`, `human`, `adopt-review`, `split`,
 `restack`, `note`.
 
@@ -289,7 +295,8 @@ oldest entries to their summary line when GitHub's size limit comes near. Kinds:
   so a person's request stands out among the loop's own lines (`lo-log.sh`
   writes it). Its detail quotes the comment verbatim, then says what the loop did
   about it. The `ack:<id>` in the marker is
-  how the gate knows the comment is answered. A name that belongs to a candidate
+  how the gate knows the comment is answered: only in a comment by the loop's
+  own login, and only for that exact id. A name that belongs to a candidate
   or a customer is replaced by the role (`[a candidate]`).
 * **Every person's comment gets a `human` entry, including one that needs no
   work.** A comment a person typed stays where it is; the log only adds its line.
@@ -856,9 +863,11 @@ For each PR on the `REGATE` line:
 4. **With a slot, dispatch the fix now.** Steps 1–3 need none. The agent logs a
    `merge` or `ci` entry when it is done.
 
-Only ever touch PRs carrying the `🌙` marker. **Keep fixing, however many times
-it takes**, as long as each try changes code. If the same paths keep colliding,
-have the agent stop and name the file and whose work it fights.
+Only ever touch PRs carrying the `🌙` marker that the loop's own GitHub login
+opened from a branch of this repo: the gate skips the marker in a fork or in
+another login's PR. **Keep fixing, however many times it takes**, as long as
+each try changes code. If the same paths keep colliding, have the agent stop
+and name the file and whose work it fights.
 
 **A red check no code change can clear gets at most two CI-fix agents per head.**
 A required check now reads failing before any test has run, so a required
@@ -971,9 +980,11 @@ Classify each draft. **Check `## Blocked on` and the `needs human` label first**
   check that has had its two tries on this head gets no CI fix (2b).
 - **needs-split** — a reviewer read it and said it cannot be reviewed in one
   sitting, naming the seam. Nothing else puts a PR here — not a file or line count.
-- **needs-review** — the log has no `kind=review` entry. Read the markers:
-  `grep -o 'entry kind=[a-z-]* at=[^ ]*'` on the log comment's body. A PR from
-  before the log existed counts a review-shaped `🌙` comment instead.
+- **needs-review** — the log has no `kind=review` entry. Read only the marker
+  lines, at the start of a line, in the log written by the loop's own login:
+  `grep -oE '^<!-- 🌙( lo:[^ ]+)? entry kind=[a-z-]+ at=[^ ]+'` on that comment's
+  body. A PR from before the log existed counts a review-shaped `🌙` comment
+  instead, only from the loop's own login.
 - **needs-fix** — a `review` entry exists, but no `fix` entry after it.
 - **needs-screenshot** — it touches a route, a component or a non-`.server` UI
   file, and the body carries no screenshot. A screenshot is a raster image on
@@ -992,8 +1003,10 @@ needs-screenshot. Oldest PR first within a kind.
 `LO_ADOPT_AUTHORS` names GitHub logins whose PRs the loop looks after without
 owning them. Only PRs created after `LO_ADOPT_SINCE` count. The gate lists each
 one on the `ADOPT` line with `needs`: one or more of `mergeable` (it conflicts
-with its base), `ci` (CI is red on the head), and `review` (no person other than
-the author has reviewed or commented, and the loop has not reviewed it yet).
+with its base), `ci` (CI is red on the head), and `review` (no person the repo
+trusts other than the author has reviewed or commented, and the loop has not
+reviewed it yet). A person the repo trusts is its owner, a member or a
+collaborator, or a login in `LO_FEEDBACK_LOGINS`.
 
 Dispatch **one agent per PR** with every item it needs, in this order: merge the
 base in, fix CI, then review. Write the dispatch marker as for any PR.
@@ -1004,7 +1017,7 @@ An adopted PR is a person's PR, not the loop's:
   body. The author owns them.
 * The loop's review is a log entry of kind `adopt-review`. Its marker carries
   `🌙 lo:<OWNER> adopt-review`, which is how the gate knows the review happened,
-  so it runs once only.
+  so it runs once only. It counts only in a comment by the loop's own login.
 * The review pass is the same as **needs-review** in 2c: one `adopt-review`
   entry, then one fix pass over its blockers, one commit, one `fix` entry.
 * The merge and the CI fix are the same as **needs-mergeable**: merge the base,
@@ -1506,8 +1519,9 @@ else: no features, no bug fixes.
   author's session link.
 
 **needs-fix** — a review is already there. Say where to read it (the `review`
-entry in the log, or an older 🌙 review comment, or
-`gh api repos/<owner>/<repo>/pulls/<PR#>/comments` for older inline reviews) and
+entry in the log, or an older 🌙 review comment by the loop's own login, or
+`gh api repos/<owner>/<repo>/pulls/<PR#>/comments` for older inline reviews by
+that login) and
 say **do not run the review again**. One fix pass, one commit, one `fix` entry.
 
 **needs-mergeable** — the branch cannot merge, or CI is red. Say which, and that
