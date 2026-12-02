@@ -21,7 +21,8 @@ and every tick read it:
 | `LO_REPO`             | `REPO`              | local checkout the agents clone from       |
 | `LO_BASE`             | `BASE_BRANCH`       | branch to cut from and target (`dev`)      |
 | `LO_TEAM`             | `TRACKER_TEAM`      | Linear team name                           |
-| `LO_PREFIX`           | `TICKET_PREFIX`     | ticket id prefix, e.g. `PROJ`              |
+| `LO_PREFIX`           | `TICKET_PREFIX`     | ticket id prefix, e.g. `PROJ`. Empty = `XXX`, a placeholder no real ticket carries: the gate names its state files with it, and `lo-spawn.sh` then knows no ticket |
+| `LO_SPAWN_TICKET_RE`  | —                   | the ticket ids `lo-spawn.sh` knows, as an extended regex; empty = `<LO_PREFIX>-[0-9]+`, the prefix taken literally |
 | `LO_TIER1` `LO_TIER2` | `ASSIGNEE_TIER_1/2` | preferred / fallback assignee. Only these are taken |
 | `LO_TIER1_ID` `LO_TIER2_ID` | — | the same assignees by Linear user id. When set, the gate and the queue rebuild match the id, not the display name |
 | `LO_ALLOW_UNASSIGNED` | `ALLOW_UNASSIGNED`  | `1` to also take unassigned tickets (default `0`) |
@@ -1054,8 +1055,9 @@ trusts other than the author has reviewed or commented, and the loop has not
 reviewed it yet). A person the repo trusts is its owner, a member or a
 collaborator, or a login in `LO_FEEDBACK_LOGINS`.
 
-Dispatch **one agent per PR** with every item it needs, in this order: merge the
-base in, fix CI, then review. Write the dispatch marker as for any PR.
+Dispatch **one agent per PR**, kind `adopt-review`, with every item it needs, in
+this order: merge the base in, fix CI, then review. Write the dispatch marker as
+for any PR.
 
 An adopted PR is a person's PR, not the loop's:
 
@@ -1193,13 +1195,15 @@ prefix):
 `kind` is one of `new`, `review`, `adopt-review`, `fix`, `rework`, `merge`,
 `restack`, `runbook`, `followups`. The script is the only route to a coding
 agent, so it fixes what no single call may loosen: it appends the standing rules
-(no production write, no merge or push to the base branch, drafts only, no
+(no production write, no merge or push to the base branch, every PR the agent
+opens a draft and no change to the draft state of a PR it did not open, no
 `.env`, plus a project's own lines from a git-ignored `spawn-guard.md` beside
-the script), refuses a prompt that lives outside the scratch space, still holds
-a template placeholder, or never names its own PR or ticket, tags the session
-in the usage ledger, starts `cca` with the flags below from `LO_REPO`, and
-writes the dispatch marker for a PR. Never call `cca` directly for a coding
-agent.
+the script; a `restack` may force-push its stack's layers, and an
+`adopt-review` leaves the person's PR in the draft state it found), refuses a
+prompt that lives outside the scratch space, still holds a template
+placeholder, or never names its own PR or ticket, tags the session in the usage
+ledger, starts `cca` with the flags below from `LO_REPO`, and writes the
+dispatch marker for a PR. Never call `cca` directly for a coding agent.
 
 **In auto mode, allow the script once.** Claude Code's auto-mode classifier
 refuses a skipped-permissions spawn that the user did not ask for in the chat
