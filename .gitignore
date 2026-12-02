@@ -1,2 +1,4 @@
 .env
 spawn-guard.md
+.env.bak*
+*.bak-*
