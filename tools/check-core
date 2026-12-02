@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Check the portable core in flows/build/ against SKILL.md.
+
+    tools/check-core                    checks (b) to (e)
+    tools/check-core --against <ref>    also check (a)
+
+(a) Only with --against: SKILL.md and every other file the spec extracts from
+    are byte-identical to the same file at <ref>, e.g. origin/main. Use it on
+    a branch that must not change the sources.
+(b) tools/extract-core runs clean, and running it again changes nothing in
+    flows/build/. The extraction itself stops when a content line of SKILL.md
+    is in no chunk, or in both a core and a runtime chunk.
+(c) Coverage: the source lines each unit holds, and how SKILL.md's content
+    lines split into core and runtime.
+(d) Each skill under flows/build/skills/ loads as an Agent Skill: `---` on
+    line 1, a `name` that matches its folder, a `description` that says when
+    to use it. The `agentskills` validator runs too: from PATH, or else
+    through `uvx --from skills-ref` when uvx is installed.
+(e) No private term in flows/ or tools/. The terms live in the git-ignored
+    tools/private-terms.local, one per line (see tools/private-terms.example).
+    Without that file the check is skipped with a warning.
+
+Exit 0 when every check passes, 1 otherwise. Python standard library only.
+"""
+
+import sys
+
+# Load tools/extract-core without leaving a tools/__pycache__ behind.
+sys.dont_write_bytecode = True
+
+import argparse
+import importlib.machinery
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOLS = os.path.join(ROOT, "tools")
+TERMS = os.path.join(TOOLS, "private-terms.local")
+
+_loader = importlib.machinery.SourceFileLoader("extract_core", os.path.join(TOOLS, "extract-core"))
+_spec = importlib.util.spec_from_loader("extract_core", _loader)
+extract = importlib.util.module_from_spec(_spec)
+_loader.exec_module(extract)
+
+failures = []
+warnings = []
+
+
+def fail(msg):
+    failures.append(msg)
+    print("  FAIL " + msg)
+
+
+def warn(msg):
+    warnings.append(msg)
+    print("  WARN " + msg)
+
+
+def check_source(ref):
+    print("(a) the sources are byte-identical to %s" % ref)
+    try:
+        spec = extract.load_spec()
+    except extract.SpecError as e:
+        fail("tools/extract-core: %s" % e)
+        return
+    names = sorted(extract.read_sources(spec), key=lambda n: (n != extract.MAIN, n))
+    for name in names:
+        try:
+            theirs = subprocess.run(["git", "-C", ROOT, "show", "%s:%s" % (ref, name)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    check=True).stdout
+        except (OSError, subprocess.CalledProcessError) as e:
+            err = getattr(e, "stderr", b"") or b""
+            fail("cannot read %s:%s: %s" % (ref, name, err.decode().strip() or e))
+            continue
+        with open(os.path.join(ROOT, name), "rb") as f:
+            here = f.read()
+        if here == theirs:
+            print("  ok   %s: %d bytes, same as %s" % (name, len(here), ref))
+        else:
+            fail("%s differs from %s:%s" % (name, ref, name))
+
+
+def check_extract():
+    print("(b) extraction runs clean and is up to date")
+    try:
+        files, ranges, counts, classes = extract.build()
+    except extract.SpecError as e:
+        fail("tools/extract-core: %s" % e)
+        return None, None, None
+    print("  ok   %d units, %d neutral entries applied (%d replacements)"
+          % (len(files), len(counts["neutral"]), sum(counts["neutral"])))
+    print("  ok   no forbidden runtime word: %d from the spec, %d from the repo's file"
+          " names and SKILL.md's names" % (counts["forbid"], counts["forbid_repo"]))
+    print("  ok   %d gate anchors hold: each restated rule still matches its script"
+          % counts["anchors"])
+    stale = extract.stale(files)
+    for path in stale:
+        fail("flows/build/%s differs from what tools/extract-core writes;"
+             " run tools/extract-core" % path)
+    known = set(files) | {"extract.yaml"}
+    for dirpath, _, names in os.walk(extract.OUT_DIR):
+        for name in names:
+            path = os.path.relpath(os.path.join(dirpath, name), extract.OUT_DIR)
+            if path not in known:
+                fail("flows/build/%s is not written by tools/extract-core" % path)
+    if not stale:
+        print("  ok   flows/build/ matches a fresh extraction")
+    return files, ranges, classes
+
+
+def check_coverage(ranges, classes):
+    print("(c) coverage: every content line of SKILL.md is core or runtime, not both")
+    print("  source lines in flows/build/, by unit:")
+    for path, rs in ranges.items():
+        print("    %-38s %s" % (path, extract.describe(rs)))
+    n_all, n_core, n_rt = len(classes["content"]), len(classes["core"]), len(classes["runtime"])
+    print("  SKILL.md content lines: %d = %d core + %d runtime" % (n_all, n_core, n_rt))
+    if n_core + n_rt != n_all:
+        fail("the classes do not add up")
+    else:
+        print("  ok   no line unclassed, none in both")
+
+
+NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+def frontmatter(text):
+    """The `key: value` pairs of a front matter that opens on line 1, or None."""
+    if not text.startswith("---\n"):
+        return None
+    end = text.find("\n---\n", 3)
+    if end < 0:
+        return None
+    out = {}
+    for line in text[4:end].split("\n"):
+        m = re.match(r"^([a-z][a-z0-9-]*): (.*)$", line)
+        if not m:
+            return None
+        out[m.group(1)] = m.group(2)
+    return out
+
+
+def check_skills(files):
+    print("(d) each skill loads as an Agent Skill")
+    skills = sorted(p for p in files if re.match(r"^skills/[^/]+/SKILL\.md$", p))
+    for path in skills:
+        folder = path.split("/")[1]
+        meta = frontmatter(files[path])
+        if meta is None:
+            fail("%s: no front matter that opens with `---` on line 1" % path)
+            continue
+        name, desc = meta.get("name", ""), meta.get("description", "")
+        problems = []
+        if name != folder:
+            problems.append("name %r is not its folder %r" % (name, folder))
+        if not NAME_RE.match(name) or len(name) > 64:
+            problems.append("name must be lowercase letters, digits and single hyphens, at most 64")
+        if not desc or len(desc) > 1024:
+            problems.append("description must be 1 to 1024 characters (it is %d)" % len(desc))
+        if "Use when" not in desc:
+            problems.append("description does not say when to use it ('Use when …')")
+        for p in problems:
+            fail("%s: %s" % (path, p))
+        if not problems:
+            print("  ok   %s (description %d chars)" % (path, len(desc)))
+    if shutil.which("agentskills"):
+        cmd = ["agentskills", "validate"]
+    elif shutil.which("uvx"):
+        cmd = ["uvx", "--from", "skills-ref", "agentskills", "validate"]
+    else:
+        print("  note neither agentskills nor uvx is on PATH; the validator did not run")
+        return
+    for path in skills:
+        d = os.path.join(extract.OUT_DIR, os.path.dirname(path))
+        try:
+            r = subprocess.run(cmd + [d], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               timeout=300)
+        except subprocess.TimeoutExpired:
+            warn("%s timed out on %s; the validator did not run" % (" ".join(cmd), path))
+            continue
+        out = r.stdout.decode(errors="replace").strip()
+        if r.returncode == 0:
+            print("  ok   %s %s" % (" ".join(cmd[-2:]), path))
+        elif cmd[0] == "uvx" and "Validation failed" not in out \
+                and re.search(r"(?m)^error: ", out):
+            # uv could not install the validator (offline, say): not the skill's fault.
+            warn("uvx could not run the validator: %s" % out.splitlines()[-1][:160])
+        else:
+            fail("%s %s: %s" % (" ".join(cmd[-2:]), path, out))
+
+
+def read_terms():
+    terms = []
+    with open(TERMS, encoding="utf-8") as f:
+        for line in f:
+            t = line.strip()
+            if t and not t.startswith("#"):
+                terms.append(t)
+    return terms
+
+
+def term_regex(term):
+    """A term that starts and ends with a letter or digit matches as a whole word."""
+    body = re.escape(term)
+    if term[0].isalnum():
+        body = r"(?<![A-Za-z0-9])" + body
+    if term[-1].isalnum():
+        body = body + r"(?![A-Za-z0-9])"
+    return re.compile(body, re.IGNORECASE)
+
+
+def check_private():
+    print("(e) no private term in flows/ or tools/")
+    if not os.path.exists(TERMS):
+        warn("privacy check skipped: tools/private-terms.local is missing"
+             " (copy tools/private-terms.example and fill it in)")
+        return
+    terms = read_terms()
+    patterns = [(t, term_regex(t)) for t in terms]
+    hits = 0
+    for top in ("flows", "tools"):
+        for dirpath, _, names in os.walk(os.path.join(ROOT, top)):
+            for name in sorted(names):
+                path = os.path.join(dirpath, name)
+                if os.path.abspath(path) == TERMS:
+                    continue
+                with open(path, "rb") as f:
+                    text = f.read().decode("utf-8", errors="replace")
+                for k, line in enumerate(text.split("\n"), 1):
+                    for term, rx in patterns:
+                        if rx.search(line):
+                            hits += 1
+                            fail("%s:%d: private term %r" % (os.path.relpath(path, ROOT), k, term))
+    if not hits:
+        print("  ok   none of %d terms found" % len(terms))
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--against", metavar="REF",
+                    help="also check that the source files equal those at this git ref")
+    args = ap.parse_args(argv)
+    if args.against:
+        check_source(args.against)
+    else:
+        print("(a) skipped: pass --against <ref> to check the sources against a ref")
+    files, ranges, classes = check_extract()
+    if files is None:
+        print("(c) coverage: skipped, the extraction failed")
+        print("(d) skills: skipped, the extraction failed")
+    else:
+        check_coverage(ranges, classes)
+        check_skills(files)
+    check_private()
+    print("check-core: %s, %d warning(s)"
+          % ("FAILED (%d)" % len(failures) if failures else "passed", len(warnings)))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -212,3 +212,31 @@ older one matches the bare marker and still adopts everything.
 
 Both `gate.sh` and the tick read these, so there is nothing to edit inside
 `SKILL.md`.
+
+## The portable core (`flows/build/`)
+
+`flows/build/` holds the part of `SKILL.md` that is true on any runtime: the
+order of work, when a draft may leave draft, the one log comment, the claim,
+and the briefs for the coding agents. `FLOW.md` is the overview. The three
+skills in `flows/build/skills/` each install on their own.
+
+Do not edit those files. `SKILL.md` stays the one source, and two tools keep
+the copy honest. Both need Python 3 and git, nothing else.
+
+- **`tools/extract-core`** reads `flows/build/extract.yaml` and writes the
+  units. The spec picks the chunks of `SKILL.md` by anchor text, rewrites the
+  runtime words, and adds the few texts a port needs that `SKILL.md` does not
+  have, each marked as added. It stops when an anchor is gone, a rewrite no
+  longer matches, a runtime word is left in a unit, a line of `SKILL.md` is
+  neither core nor runtime, or a rule the units restate from `gate.sh` no
+  longer matches the code there. `--check` writes nothing and exits 1 when a unit
+  is out of date.
+- **`tools/check-core`** runs the extraction, prints the coverage, validates
+  each skill, and looks for private terms. Put those terms in
+  `tools/private-terms.local`, which git ignores;
+  `tools/private-terms.example` shows the format. On a branch that must not
+  change the sources, `tools/check-core --against origin/main` also checks
+  that `SKILL.md` and the other files the units come from are unchanged.
+
+After a change to `SKILL.md`, run `tools/extract-core`, then
+`tools/check-core`, and commit the units with it.

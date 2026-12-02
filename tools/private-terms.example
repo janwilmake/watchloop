@@ -1,0 +1,16 @@
+# Private terms for tools/check-core. Copy this file to
+# tools/private-terms.local (git ignores it) and list your own terms there.
+#
+# One term per line; `#` starts a comment line. Matching ignores case. A
+# term that starts and ends with a letter or digit matches as a whole word,
+# so `Ann` does not match `annual`. Any other term matches as plain text,
+# so `ACME2-` matches every ticket key that starts with it.
+#
+# These are made-up examples:
+Alexandrina
+Bartholomew
+AcmeCorp
+ACME2-
+app.acmecorp.example
+U00EXAMPLE1
+#acme-internal-channel

@@ -2,3 +2,6 @@
 spawn-guard.md
 .env.bak*
 *.bak-*
+
+# The real private-term list for tools/check-core.
+tools/private-terms.local
