@@ -38,7 +38,7 @@ if [ "$1" = view ]; then
   ssh "$2" "f=\$(mktemp); screen -S '$3' -X hardcopy -h \$f; sleep 0.3
     awk -v rows='${rows:-0}' '{ l[NR] = \$0 } NF { last = NR } END { for (i = 1; i <= last - rows; i++) printf \"%s%s\", (i > 1 ? \"\\n\" : \"\"), l[i] }' \$f
     rm -f \$f" 2>/dev/null | perl -x "$SCRIPT" history
-  ssh -t "$2" screen -U -x "$3" | perl -x "$SCRIPT" attach
+  ssh -t "$2" screen -A -U -x "$3" | perl -x "$SCRIPT" attach
   exit
 fi
 
@@ -195,7 +195,7 @@ sessions() {
     | awk '{ if (match($1, /\.(orchestrator|agent-[0-9]+)$/)) print substr($1, RSTART + 1) }' | sort -V
 }
 stop_views() {
-  pkill -f "ssh -t $HOST screen -U -x " 2>/dev/null
+  pkill -f "ssh -t $HOST screen -A -U -x " 2>/dev/null
   pkill -f "ssh -f -N .*-L $PORT:localhost:5900 $HOST" 2>/dev/null
   close_browser
   # A view ends a moment after its ssh: the filter behind it still has to see the end.
@@ -209,7 +209,7 @@ trap 'echo; stop_views; exit 0' INT TERM HUP
 echo "watching $HOST — Ctrl-C closes every view (the agents keep running)"
 while :; do
   for n in $(sessions); do
-    pgrep -f "ssh -t $HOST screen -U -x $n\$" >/dev/null || { open_window "$n"; echo "$(date +%H:%M) opened $n"; }
+    pgrep -f "ssh -t $HOST screen -A -U -x $n\$" >/dev/null || { open_window "$n"; echo "$(date +%H:%M) opened $n"; }
   done
   close_finished
   # wait, not a plain sleep: bash runs the trap only once its foreground child ends.
