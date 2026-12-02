@@ -34,6 +34,7 @@ and every tick read it:
 | `LO_PR_PAGE`          | `PR_PAGE`           | open PRs per board query (default `50`). GitHub ends a GraphQL query at ~10s; lower it when `GATE-ERROR` shows a 502/504 |
 | `LO_PR_CACHE_MAX`     | `PR_CACHE_MAX`      | seconds the last good board stays usable while the forge cannot be read (default `7200`) |
 | `LO_GATE_ERR_WAKE`    | `GATE_ERR_WAKE`     | failed board reads in a row before `FORGE-DOWN` (default `3`) |
+| `LO_CI_PROOF`         | `CI_PROOF`          | name prefix of the check runs that prove the test workflow ran (default `Test (shard`; commit statuses never count). CI reads green only once every one of them has a result. A failed check or status that the base branch requires reads failing even before any proof check has finished |
 | `LO_FEEDBACK_SINCE`   | `FEEDBACK_SINCE`    | nothing older is read as feedback          |
 | `LO_FEEDBACK_LOGINS`  | `FEEDBACK_LOGINS`   | GitHub logins whose comments steer the loop; empty means every non-bot login |
 | `LO_SLACK`            | `SLACK_ON`          | `1` to watch Slack (default `0`). Needs a Claude Code MCP server named `slack` |
@@ -856,8 +857,23 @@ For each PR on the `REGATE` line:
    `merge` or `ci` entry when it is done.
 
 Only ever touch PRs carrying the `🌙` marker. **Keep fixing, however many times
-it takes.** If the same paths keep colliding, have the agent stop and name the
-file and whose work it fights.
+it takes**, as long as each try changes code. If the same paths keep colliding,
+have the agent stop and name the file and whose work it fights.
+
+**A red check no code change can clear gets at most two CI-fix agents per head.**
+A required check now reads failing before any test has run, so a required
+deployment status in ERROR, a manual approval or a CLA status would otherwise
+send a CI-fix agent every tick. Before any CI fix (here, in 2c and in 2e), read
+the PR's log for `ci` entries whose `sha=` is the head's first seven characters
+(`gh pr view <PR#> --json headRefOid`). When one of them starts `no code fix:`,
+or there are two (the second agent pushed nothing), dispatch no CI fix for that
+head. On the loop's own PR, add `## Blocked on` naming the check and who can
+clear it, so it stays a draft as **held**; on an adopted PR, change nothing.
+Either way, say in the Step 5 report which check holds the PR and who can clear
+it. A new head gets its tries again, counted the same way: a CI-fix agent
+that pushes writes its `ci` entry after the push, with the new head's sha, so
+a head it pushed starts with one try spent and gets one more; a head someone
+else pushed gets two. An agent that pushes nothing ends the head's tries.
 
 #### 2r — Run the due scheduled jobs
 
@@ -920,9 +936,10 @@ stays above 0 for an hour is worth a look.
 
 A draft becomes ready on five gates: a `review` entry in its log; a `fix` entry
 after it; a screenshot if a user can see the change;
-`mergeable` that is not `CONFLICTING`; and CI green on the head commit (every
-non-skipped check `SUCCESS`, with a `Test (shard …)` check present to prove the
-workflow ran).
+`mergeable` that is not `CONFLICTING`; and CI green on the head commit (the
+latest run of every non-skipped check `SUCCESS` and no failed required commit
+status, with every `LO_CI_PROOF` check, default `Test (shard …)`, finished with
+a result to prove the workflow ran).
 
 **Those five are the only reasons to keep a draft.** A PR that passes them but
 still needs a person — a manual test, a credential, an unconnected account — gets
@@ -950,7 +967,8 @@ Classify each draft. **Check `## Blocked on` and the `needs human` label first**
   session, 23 Oct 2026: "i thought waiting on a person should also be undrafted.
   green means i need to look and do smth or merge...")
 - **needs-mergeable** — `mergeable` is `CONFLICTING`, or CI on the head commit is
-  failing. `UNKNOWN` is not this state; it means ask again next tick.
+  failing. `UNKNOWN` is not this state; it means ask again next tick. A red
+  check that has had its two tries on this head gets no CI fix (2b).
 - **needs-split** — a reviewer read it and said it cannot be reviewed in one
   sitting, naming the seam. Nothing else puts a PR here — not a file or line count.
 - **needs-review** — the log has no `kind=review` entry. Read the markers:
@@ -991,6 +1009,9 @@ An adopted PR is a person's PR, not the loop's:
   entry, then one fix pass over its blockers, one commit, one `fix` entry.
 * The merge and the CI fix are the same as **needs-mergeable**: merge the base,
   never rebase, never force-push.
+* A required check that no code change can fix (a CLA status, a manual
+  approval) gets no CI-fix agent: the two-tries-per-head rule in 2b holds here
+  too. Say in the Step 5 report which check holds the PR and who can clear it.
 
 #### 2d — Start a new ticket
 
@@ -1500,6 +1521,9 @@ it is the only thing to fix.
   named.
 * Re-run the `AGENT_GUIDE` checks, push, then write a `merge` (or `ci`) entry:
   what conflicted, how it was resolved, what CI said.
+* When the red check is one no code change can clear (a deployment status in
+  ERROR, a manual approval, a CLA), change nothing and push nothing: write a
+  `ci` entry that starts `no code fix:` and names the check and who can clear it.
 
 A conflicted PR shows **no CI at all** rather than red CI — fix the conflict
 first and let CI run afterwards.
