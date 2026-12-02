@@ -42,7 +42,8 @@ machine. So the loop marks its own instead:
   one collapsed entry with a one-line summary, oldest at the top and newest at
   the bottom. `lo-log.sh` is its only writer. Promoting and re-drafting write
   nothing: the draft state is the record.
-- An unmarked comment on a PR the loop opened is a person talking to it.
+- An unmarked comment on a PR the loop opened is a person talking to it. A 🌙
+  inside a quote is no mark: quoting the log is still you talking.
 - The marker counts only from your login. A teammate who pastes `🌙` or
   `ack:<id>` into a comment answers nothing, and a PR from another login or from
   a fork is never the loop's, whatever its body says. An ack counts only on the
