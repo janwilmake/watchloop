@@ -31,6 +31,15 @@ Run it as `gate.sh --wait` and it blocks until work exists, then exits — and t
 exit is what wakes the model. A night with nothing to do costs zero turns instead
 of one every five minutes.
 
+## The draft gates as one check
+
+`checks/classify-draft.sh <owner/repo> <pr>` applies the five draft gates of
+2c (and the unanswered-comment test of 2a) to one PR, and prints a flat JSON
+verdict. The tick does not need it: it exists so another runtime (Archon, Warp
+Factories, GitHub Agentic Workflows) can drive the same flow from the evidence
+on the PR. [`checks/README.md`](checks/README.md) says what each state asks of
+the caller and how to call it.
+
 ## How it tells your comments from its own
 
 Every agent posts through your own `gh`, so every comment on every PR carries

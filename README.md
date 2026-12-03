@@ -68,7 +68,9 @@ why front-end tickets work here: the screenshots on the PR come from driving the
 actual screen, not from a headless guess.
 
 The mechanics — the shell gate, and how the loop tells your comments from its own —
-are in [`HOW-IT-WORKS.md`](./HOW-IT-WORKS.md).
+are in [`HOW-IT-WORKS.md`](./HOW-IT-WORKS.md). To drive the same flow from another
+runtime (Archon, Warp Factories, GitHub Agentic Workflows), start at
+[`checks/README.md`](./checks/README.md): the draft gates as one deterministic check.
 
 ## Who this is for
 

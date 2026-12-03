@@ -1,0 +1,2 @@
+[{"type":"pull_request","ruleset_source_type":"Repository","ruleset_source":"acme/web","ruleset_id":101,"parameters":{"required_approving_review_count":1}}]
+[{"type":"required_status_checks","ruleset_source_type":"Repository","ruleset_source":"acme/web","ruleset_id":102,"parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"e2e","integration_id":15368}]}}]

@@ -1509,9 +1509,48 @@ neutral:
 
 # --- Runtime words that must not be left in any unit -------------------------
 
-# The repo adds more at run time: the name of every tracked file outside
-# flows/, and every UPPER_CASE name in SKILL.md that is not a setting of
-# FLOW.md. `forbid_allow` names the ones the units may use.
+# The repo adds more at run time: the name of every path `forbid_names_from`
+# lists and of every tracked file in a listed folder, and every UPPER_CASE
+# name in SKILL.md that is not a setting of FLOW.md. `forbid_allow` names the
+# ones the units may use.
+#
+# `forbid_names_from` is the reference runtime: the files and folders at the
+# repo root that the local runtime is made of. It is a list to keep by hand,
+# never derived: what tools/, flows/, checks/, targets/ or tests hold is not a
+# runtime word. A path listed here that git no longer tracks stops the
+# extraction. `forbid_names_not` lists the portable parts at the root; a
+# top-level entry in neither list stops the extraction too, so a new runtime
+# script cannot slip past this list.
+
+forbid_names_from:
+  - '.env.example'
+  - '.gitignore'
+  - HOW-IT-WORKS.md
+  - LICENSE
+  - README.md
+  - SKILL.md
+  - TROUBLESHOOTING.md
+  - demo.gif
+  - gate.sh
+  - gh-attach
+  - hero.svg
+  - lo-allowlist.sh
+  - lo-log.sh
+  - lo-prod-read.cjs
+  - lo-research.sh
+  - lo-schedule.sh
+  - lo-spawn.sh
+  - lo-usage.sh
+  - lo-weekly.sh
+  - media-digest
+  - watch-remote.sh
+  - watch-ticket
+
+forbid_names_not:
+  - checks
+  - flows
+  - targets
+  - tools
 
 forbid_allow:
   - SKILL.md

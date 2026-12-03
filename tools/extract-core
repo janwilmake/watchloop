@@ -25,9 +25,10 @@ or a content line of SKILL.md that is in no chunk or in both a core and a
 runtime chunk.
 
 The forbid check has two parts: the spec's own list, and words taken from
-the repo: the name of every tracked file outside flows/, and every
-UPPER_CASE name in SKILL.md that is not a setting of FLOW.md. The spec's
-`forbid_allow` list names the few the units may use.
+the repo: the name of every path the spec's `forbid_names_from` lists (the
+reference runtime's own scripts and folders, and every tracked file in such
+a folder), and every UPPER_CASE name in SKILL.md that is not a setting of
+FLOW.md. The spec's `forbid_allow` list names the few the units may use.
 
 Some rules are restated by hand from the reference's scripts (the gate's CI
 and restack readings, its unanswered comments). Each one is tied to the
@@ -319,8 +320,8 @@ def load_spec(path=SPEC):
         raise SpecError("cannot read %s: %s" % (rel(path), e.strerror))
     if not isinstance(spec, dict):
         raise SpecError("%s: the top level must be a mapping" % rel(path))
-    only(spec, ["units", "runtime", "terms", "neutral", "forbid", "forbid_allow", "keep",
-                "gate_anchors"], "top level")
+    only(spec, ["units", "runtime", "terms", "neutral", "forbid", "forbid_allow",
+                "forbid_names_from", "forbid_names_not", "keep", "gate_anchors"], "top level")
     units = need(spec, "units", list, "top level")
     paths = set()
     for n, unit in enumerate(units, 1):
@@ -408,6 +409,14 @@ def load_spec(path=SPEC):
     allow = spec.get("forbid_allow", [])
     if not isinstance(allow, list) or not all(isinstance(a, str) for a in allow):
         raise SpecError("%s: 'forbid_allow' must be a list of strings" % rel(path))
+    names_from = need(spec, "forbid_names_from", list, "top level")
+    if not names_from or not all(isinstance(a, str) and a and not a.startswith("/") and ".." not in a.split("/")
+                                 for a in names_from):
+        raise SpecError("%s: 'forbid_names_from' must be a list of paths relative to the repo root"
+                        % rel(path))
+    names_not = spec.get("forbid_names_not", [])
+    if not isinstance(names_not, list) or not all(isinstance(a, str) and a and "/" not in a for a in names_not):
+        raise SpecError("%s: 'forbid_names_not' must be a list of top-level names" % rel(path))
     for n, entry in enumerate(spec.get("gate_anchors", []), 1):
         where = "gate anchor %d" % n
         only(entry, ["unit", "rule", "source", "anchor"], where)
@@ -694,9 +703,13 @@ def terms_section(path, text, terms, settings):
 def repo_forbids(spec, sources, settings):
     """Runtime words taken from the repo: (label, compiled regex) pairs.
 
-    The name of every tracked file outside flows/ (and of every top-level
-    folder but flows/ and tools/), and every UPPER_CASE name in SKILL.md that
-    is not one of the settings. `forbid_allow` exempts a name.
+    The name of every path in `forbid_names_from`, the reference runtime's own
+    files and folders, and of every tracked file in such a folder; and every
+    UPPER_CASE name in SKILL.md that is not one of the settings. Nothing else
+    in the repo (targets, tests, checks, tools, flows) adds a word. A listed
+    path that git does not track stops the extraction, and so does a top-level
+    entry in neither `forbid_names_from` nor `forbid_names_not`.
+    `forbid_allow` exempts a name.
     """
     allow = set(spec.get("forbid_allow", []))
     try:
@@ -706,14 +719,26 @@ def repo_forbids(spec, sources, settings):
         err = getattr(e, "stderr", b"") or b""
         raise SpecError("cannot list the repo's files with git: %s"
                         % (err.decode(errors="replace").strip() or e))
+    tracked = [p for p in out.split("\0") if p]
+    # Every top-level entry is sorted by hand: the reference runtime's (its
+    # names are forbidden) or the portable parts' (`forbid_names_not`). A new
+    # runtime script stops the extraction until it is listed.
+    runtime_top = {e.rstrip("/").split("/")[0] for e in spec["forbid_names_from"]}
+    portable = set(spec.get("forbid_names_not", []))
+    for top in sorted({p.split("/")[0] for p in tracked}):
+        if top in runtime_top and top in portable:
+            raise SpecError("%s is in both forbid_names_from and forbid_names_not" % top)
+        if top not in runtime_top and top not in portable:
+            raise SpecError("%s is tracked at the repo root but in neither forbid_names_from (the reference "
+                            "runtime's files) nor forbid_names_not (the portable parts): list it in one" % top)
     names = set()
-    for path in out.split("\0"):
-        if not path or path.startswith("flows/"):
-            continue
-        parts = path.split("/")
-        names.add(parts[-1])
-        if len(parts) > 1 and parts[0] != "tools":
-            names.add(parts[0])
+    for entry in spec["forbid_names_from"]:
+        entry = entry.rstrip("/")
+        inside = [p for p in tracked if p == entry or p.startswith(entry + "/")]
+        if not inside:
+            raise SpecError("forbid_names_from: %s is not a tracked file or folder" % entry)
+        names.add(entry.split("/")[-1])
+        names.update(p.split("/")[-1] for p in inside)
     found = []
     for name in sorted(names - allow):
         found.append(("file name " + name, re.compile(re.escape(name))))

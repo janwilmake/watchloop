@@ -1,0 +1,356 @@
+{
+  "data": {
+    "repository": {
+      "defaultBranchRef": {
+        "name": "main"
+      },
+      "pullRequest": {
+        "number": 42,
+        "state": "OPEN",
+        "isDraft": true,
+        "isCrossRepository": false,
+        "mergeable": "CONFLICTING",
+        "author": {
+          "login": "acme-dev",
+          "__typename": "User"
+        },
+        "body": "🌙 lo:night · [ENG-42](https://linear.app/acme/issue/ENG-42) · Settings: let a user mute notification emails\n\n<details>\n<summary><b>Problem</b> — a user cannot stop the daily digest</summary>\n\nThe digest goes out every morning and the settings page has no switch for it.\n\n![before](https://github.com/user-attachments/assets/5b1f6a0e-2c1d-4e8a-9c3f-0d6e7b8a9c10)\n\n</details>\n\n<details>\n<summary><b>Solution</b> — a toggle on Settings → Notifications</summary>\n\n<img width=\"1280\" alt=\"after\" src=\"https://github.com/user-attachments/assets/0c9d8e7f-6a5b-4c3d-8e2f-1a0b9c8d7e6f\" />\n\n</details>\n\n<details>\n<summary><b>Needs human verification</b> — none</summary>\n\n</details>\n\n[![CI](https://github.com/acme/web/actions/workflows/ci.yml/badge.svg)](https://github.com/acme/web/actions)\n\n🎼 Generated with [watchloop](https://github.com/janwilmake/watchloop)",
+        "headRefName": "eng-42-mute-digest",
+        "headRefOid": "9f2c1e7a4b8d3c6e5f0a1b2c3d4e5f60718293a4",
+        "baseRefName": "dev",
+        "labels": {
+          "nodes": [
+            {
+              "name": "enhancement"
+            }
+          ]
+        },
+        "baseRef": {
+          "associatedPullRequests": {
+            "nodes": [
+              {
+                "number": 7,
+                "isDraft": false,
+                "baseRefName": "main",
+                "headRefName": "dev"
+              }
+            ]
+          }
+        },
+        "reviews": {
+          "pageInfo": {
+            "hasPreviousPage": false,
+            "startCursor": "UjE"
+          },
+          "nodes": [
+            {
+              "isMinimized": false,
+              "authorAssociation": "MEMBER",
+              "body": "",
+              "databaseId": 1000000101,
+              "state": "APPROVED",
+              "submittedAt": "2026-12-01T09:12:44Z",
+              "lastEditedAt": null,
+              "comments": {
+                "totalCount": 0
+              },
+              "author": {
+                "login": "acme-pm",
+                "__typename": "User"
+              }
+            }
+          ]
+        },
+        "files": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Mw"
+          },
+          "nodes": [
+            {
+              "path": "app/routes/settings.notifications.tsx"
+            },
+            {
+              "path": "app/models/notification-prefs.server.ts"
+            },
+            {
+              "path": "prisma/migrations/20261130_mute_digest/migration.sql"
+            }
+          ]
+        },
+        "comments": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "Y3Vyc29yOnYyOpHOAAAAAw=="
+          },
+          "nodes": [
+            {
+              "isMinimized": false,
+              "authorAssociation": "NONE",
+              "id": "IC_1000000001",
+              "userContentEdits": {
+                "pageInfo": {
+                  "hasPreviousPage": false,
+                  "startCursor": null
+                },
+                "totalCount": 0,
+                "nodes": []
+              },
+              "databaseId": 1000000001,
+              "updatedAt": "2026-11-30T21:02:10Z",
+              "lastEditedAt": null,
+              "editor": null,
+              "author": {
+                "login": "linear",
+                "__typename": "Bot"
+              },
+              "body": "<!-- linear-linkback -->\n[ENG-42 Mute the daily digest](https://linear.app/acme/issue/ENG-42)"
+            },
+            {
+              "isMinimized": false,
+              "authorAssociation": "MEMBER",
+              "id": "IC_1000000002",
+              "userContentEdits": {
+                "pageInfo": {
+                  "hasPreviousPage": false,
+                  "startCursor": null
+                },
+                "totalCount": 1,
+                "nodes": [
+                  {
+                    "editor": {
+                      "login": "acme-dev",
+                      "__typename": "User"
+                    }
+                  }
+                ]
+              },
+              "databaseId": 1000000002,
+              "updatedAt": "2026-11-30T23:30:05Z",
+              "lastEditedAt": "2026-11-30T23:30:05Z",
+              "editor": {
+                "login": "acme-dev",
+                "__typename": "User"
+              },
+              "author": {
+                "login": "acme-dev",
+                "__typename": "User"
+              },
+              "body": "<!-- 🌙 lo:night log -->\n**watchloop log** — newest at the bottom. Expand a line for the details.\n\n<!-- 🌙 lo:night entry kind=review at=2026-11-30T22:14:05Z sha=9f2c1e7 -->\n<details>\n\n<summary>2026-11-30 22:14 · Review: 1 blocker, 2 follow-ups</summary>\n\nDetail.\n\n</details>\n\n<!-- 🌙 lo:night entry kind=fix at=2026-11-30T22:41:52Z sha=9f2c1e7 -->\n<details>\n\n<summary>2026-11-30 22:41 · Review fix: 1 fixed, verified; 0 left</summary>\n\nDetail.\n\n</details>\n\n<!-- 🌙 lo:night entry kind=human at=2026-11-30T23:30:00Z sha=9f2c1e7 ack:1000000003 -->\n<details>\n\n<summary>2026-11-30 23:30 · Request: looks good from the product side</summary>\n\nDetail.\n\n</details>"
+            },
+            {
+              "isMinimized": false,
+              "authorAssociation": "MEMBER",
+              "id": "IC_1000000003",
+              "userContentEdits": {
+                "pageInfo": {
+                  "hasPreviousPage": false,
+                  "startCursor": null
+                },
+                "totalCount": 0,
+                "nodes": []
+              },
+              "databaseId": 1000000003,
+              "updatedAt": "2026-11-30T23:25:31Z",
+              "lastEditedAt": null,
+              "editor": null,
+              "author": {
+                "login": "acme-pm",
+                "__typename": "User"
+              },
+              "body": "Looks good from the product side, thanks."
+            }
+          ]
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "9f2c1e7a4b8d3c6e5f0a1b2c3d4e5f60718293a4",
+                "checkSuites": {
+                  "pageInfo": {
+                    "hasNextPage": false
+                  },
+                  "nodes": [
+                    {
+                      "status": "COMPLETED",
+                      "app": {
+                        "slug": "github-actions"
+                      },
+                      "checkRuns": {
+                        "totalCount": 4
+                      },
+                      "workflowRun": {
+                        "workflow": {
+                          "databaseId": 501,
+                          "name": "CI"
+                        }
+                      }
+                    },
+                    {
+                      "status": "COMPLETED",
+                      "app": {
+                        "slug": "github-actions"
+                      },
+                      "checkRuns": {
+                        "totalCount": 1
+                      },
+                      "workflowRun": {
+                        "workflow": {
+                          "databaseId": 502,
+                          "name": "Preview"
+                        }
+                      }
+                    },
+                    {
+                      "status": "QUEUED",
+                      "app": {
+                        "slug": "acme-catalog"
+                      },
+                      "checkRuns": {
+                        "totalCount": 0
+                      },
+                      "workflowRun": null
+                    }
+                  ]
+                },
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false,
+                      "endCursor": "Ng"
+                    },
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "Lint",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-11-30T22:42:10Z",
+                        "completedAt": "2026-11-30T22:43:02Z",
+                        "checkSuite": {
+                          "databaseId": 3001,
+                          "createdAt": "2026-11-30T22:42:05Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "pull_request",
+                            "workflow": {
+                              "databaseId": 501,
+                              "name": "CI"
+                            }
+                          }
+                        },
+                        "isRequired": false
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "Typecheck",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-11-30T22:42:10Z",
+                        "completedAt": "2026-11-30T22:44:15Z",
+                        "checkSuite": {
+                          "databaseId": 3001,
+                          "createdAt": "2026-11-30T22:42:05Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "pull_request",
+                            "workflow": {
+                              "databaseId": 501,
+                              "name": "CI"
+                            }
+                          }
+                        },
+                        "isRequired": false
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "Test (shard 1/2)",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-11-30T22:42:11Z",
+                        "completedAt": "2026-11-30T22:49:40Z",
+                        "checkSuite": {
+                          "databaseId": 3001,
+                          "createdAt": "2026-11-30T22:42:05Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "pull_request",
+                            "workflow": {
+                              "databaseId": 501,
+                              "name": "CI"
+                            }
+                          }
+                        },
+                        "isRequired": true
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "Test (shard 2/2)",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-11-30T22:42:11Z",
+                        "completedAt": "2026-11-30T22:50:03Z",
+                        "checkSuite": {
+                          "databaseId": 3001,
+                          "createdAt": "2026-11-30T22:42:05Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "pull_request",
+                            "workflow": {
+                              "databaseId": 501,
+                              "name": "CI"
+                            }
+                          }
+                        },
+                        "isRequired": true
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "Deploy preview",
+                        "status": "COMPLETED",
+                        "conclusion": "SKIPPED",
+                        "startedAt": "2026-11-30T22:42:09Z",
+                        "completedAt": "2026-11-30T22:42:12Z",
+                        "checkSuite": {
+                          "databaseId": 3002,
+                          "createdAt": "2026-11-30T22:42:04Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "pull_request",
+                            "workflow": {
+                              "databaseId": 502,
+                              "name": "Preview"
+                            }
+                          }
+                        },
+                        "isRequired": false
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "Vercel – web",
+                        "state": "SUCCESS",
+                        "isRequired": false
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

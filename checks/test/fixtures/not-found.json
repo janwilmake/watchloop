@@ -1,0 +1,1 @@
+{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequest":null}},"errors":[{"type":"NOT_FOUND","path":["repository","pullRequest"],"locations":[{"line":1,"column":168}],"message":"Could not resolve to a PullRequest with the number of 4242."}]}
