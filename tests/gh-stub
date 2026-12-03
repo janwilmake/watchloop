@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# A stand-in for `gh` in the tests. It answers from the JSON files in $FIX,
+# applies --jq the way gh does in a pipe (compact JSON, raw strings), logs
+# every call to $GH_CALLS, and writes nothing to GitHub. A call it does not
+# know fails, as a real outage would.
+printf '%s\n' "$*" >> "${GH_CALLS:-/dev/null}"
+jqf="" query="" num="" method=GET
+args=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --jq) jqf=$2; shift 2 ;;
+    -X) method=$2; shift 2 ;;
+    # A field read from stdin (lo-log.sh's body) is read whole, as gh does,
+    # and kept in $FIX/sent-body.
+    -f|-F) case $2 in query=*) query=${2#query=} ;; num=*) num=${2#num=} ;; *=@-) cat > "$FIX/sent-body" ;; esac; shift 2 ;;
+    --paginate|--text) shift ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+answer() {
+  # An empty file is no fixture: lib.sh empties, never deletes, the last run's.
+  [ -s "$1" ] || { echo "gh-stub: no fixture $1" >&2; exit 1; }
+  if [ -n "$jqf" ]; then jq -rc "$jqf" "$1"; else cat "$1"; fi
+}
+case "${args[0]} ${args[1]}" in
+  "api graphql")
+    case $query in
+      *"pullRequests(states:OPEN"*) answer "$FIX/board.json" ;;
+      *"pullRequest(number:"*)
+        f="$FIX/ctx-$num.json"
+        [ -s "$f" ] || { f="$FIX/.ctx-empty.json"
+          printf '{"data":{"repository":{"pullRequest":{"number":%s,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}]}}}}}' "$num" > "$f"; }
+        answer "$f" ;;
+      *"reviews(last:"*) answer "$FIX/reviews.json" ;;
+      *) echo "gh-stub: unknown query" >&2; exit 1 ;;
+    esac ;;
+  "api user") answer "$FIX/user.json" ;;
+  "repo view") echo '{"nameWithOwner":"o/r"}' > "$FIX/.repo.json"; answer "$FIX/.repo.json" ;;
+  "pr view") answer "$FIX/pr-${args[2]}.json" ;;
+  api\ repos/*)
+    path=${args[1]%%\?*}
+    if [ "$method" != GET ]; then
+      # A write: record it, answer like GitHub would, change nothing.
+      printf '%s %s\n' "$method" "$path" >> "$FIX/writes"
+      echo "{\"html_url\":\"https://example.invalid/$path\"}" > "$FIX/.write.json"
+      answer "$FIX/.write.json"; exit 0
+    fi
+    case $path in
+      repos/*/*/issues/comments) answer "$FIX/comments.json" ;;
+      repos/*/*/issues/*/comments) n=${path%/comments}; answer "$FIX/comments-${n##*/}.json" ;;
+      repos/*/*/pulls/comments) answer "$FIX/linecomments.json" ;;
+      *) echo "gh-stub: unknown path $path" >&2; exit 1 ;;
+    esac ;;
+  *) echo "gh-stub: unknown call $*" >&2; exit 1 ;;
+esac

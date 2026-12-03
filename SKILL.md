@@ -1147,7 +1147,7 @@ tagged by `lo-research.sh` itself, with `-` as the ticket, so its cost shows as
 writes for a numeric target (2a, 2b, 2c — a fresh ticket has no PR yet, and a
 marker named after a ticket id breaks the gate): `~/.claude/watchloop/dispatched/<PR#>`
 holds the slot `cca` took. The gate holds the PR while that slot's lock lives,
-then deletes the marker itself — no cleanup. A marker outlives its agent's work
+then empties the marker itself (an empty marker holds nothing) — no cleanup. A marker outlives its agent's work
 when the slot is reused, so before typing into a running agent's screen, check
 its clone's branch (`git -C ~/.claude/agents/agent-N branch --show-current`).
 

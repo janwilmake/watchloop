@@ -45,23 +45,22 @@ if [ "$detail_src" = - ]; then detail=$(cat); else detail=$(cat "$detail_src"); 
 repo="${LO_LOG_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
 sha=$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid | cut -c1-7)
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-printf '%s' "$detail" > "$tmp/detail"
-# Re-read the comment right before the write, so an entry another writer added
-# a moment ago is kept.
-gh api "repos/$repo/issues/$pr/comments?per_page=100" --paginate \
-  --jq "[ .[] | select(.body | contains(\"<!-- $tag log -->\")) | {id, body} ] | first // empty" 2>/dev/null | head -1 > "$tmp/log.json" || true
-
-python3 - "$tmp" "$tag" "$kind" "$summary" "$sha" "$ack" <<'PY'
-import json, os, re, sys, datetime, zoneinfo
-tmp, tag, kind, summary, sha, ack = sys.argv[1:7]
-detail = open(os.path.join(tmp, "detail")).read().strip()
-raw = open(os.path.join(tmp, "log.json")).read().strip()
+# No temp files: the data moves through variables and pipes. Python reads the
+# detail and the log on stdin (a NUL between them; a shell variable holds no
+# NUL) and prints the log's id on the first line, then the new body and a
+# final `.`, which keeps the body's trailing newline through $( ).
+# The program is in single quotes, so it holds no single quote.
+py='
+import json, re, sys, datetime, zoneinfo
+tag, kind, summary, sha, ack = sys.argv[1:6]
+detail, _, raw = sys.stdin.buffer.read().decode("utf-8").partition("\0")
+detail = detail.strip()
+raw = raw.strip()
 old = json.loads(raw) if raw else None
 now = datetime.datetime.now(datetime.timezone.utc)
 local = now.astimezone(zoneinfo.ZoneInfo("Europe/Amsterdam")).strftime("%Y-%m-%d %H:%M")
-marker = f"<!-- {tag} entry kind={kind} at={now.strftime('%Y-%m-%dT%H:%M:%SZ')} sha={sha}"
+at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+marker = f"<!-- {tag} entry kind={kind} at={at} sha={sha}"
 if ack:
     marker += f" ack:{ack}"
 if kind == "adopt-review":
@@ -82,14 +81,23 @@ if len(body) > LIMIT:
             break
         entries[i] = re.sub(r"(</summary>\n\n).*?(\n\n</details>)", r"\1(trimmed to fit the comment limit)\2", e, count=1, flags=re.S)
     body = top + "".join(entries)
-open(os.path.join(tmp, "body"), "w").write(body)
-open(os.path.join(tmp, "id"), "w").write(str(old["id"]) if old else "")
-PY
+sys.stdout.buffer.write(((str(old["id"]) if old else "") + "\n" + body + ".").encode("utf-8"))
+'
 
-if [ "$dry" = 1 ]; then cat "$tmp/body"; exit 0; fi
-id=$(cat "$tmp/id")
+# Re-read the comment right before the write, so an entry another writer added
+# a moment ago is kept.
+out=$({ printf '%s\0' "$detail"
+        gh api "repos/$repo/issues/$pr/comments?per_page=100" --paginate \
+          --jq "[ .[] | select(.body | contains(\"<!-- $tag log -->\")) | {id, body} ] | first // empty" 2>/dev/null | head -1 || true
+      } | python3 -c "$py" "$tag" "$kind" "$summary" "$sha" "$ack")
+out=${out%.}
+id=${out%%$'\n'*}
+body=${out#*$'\n'}
+
+if [ "$dry" = 1 ]; then printf '%s' "$body"; exit 0; fi
+# -F body=@- reads the body from stdin, as gh reads a file.
 if [ -n "$id" ]; then
-  gh api -X PATCH "repos/$repo/issues/comments/$id" -F body=@"$tmp/body" --jq .html_url
+  printf '%s' "$body" | gh api -X PATCH "repos/$repo/issues/comments/$id" -F body=@- --jq .html_url
 else
-  gh api -X POST "repos/$repo/issues/$pr/comments" -F body=@"$tmp/body" --jq .html_url
+  printf '%s' "$body" | gh api -X POST "repos/$repo/issues/$pr/comments" -F body=@- --jq .html_url
 fi

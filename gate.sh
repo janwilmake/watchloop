@@ -368,7 +368,7 @@ slack_peek_new() {
 # slack_read_keys <JSON array of keys>: read those channels and their open
 # threads again, on top of the last read.
 slack_read_keys() {
-  local ch t
+  local ch t newf
   SLACK_SIGS=$(jq -c '.sigs // {}' "$SLACK_NOW" 2>/dev/null || echo '{}')
   for ch in $(printf '%s' "$1" | jq -r '.[] | split("/")[0]' | sort -u); do
     slack_read_channel "$ch" 0
@@ -377,16 +377,19 @@ slack_read_keys() {
     [ -n "$ch" ] && [ -n "$t" ] || continue
     printf '%s' "$1" | jq -e --arg k "$ch/$t" 'index($k)' >/dev/null && slack_read_thread "$ch" "$t"
   done < <(slack_open_threads)
-  [ "$PEEK" = 1 ] || jq --argjson sigs "$SLACK_SIGS" '.sigs = $sigs' "$SLACK_NOW" > "$SLACK_NOW.tmp" 2>/dev/null \
-    && [ -s "$SLACK_NOW.tmp" ] && mv "$SLACK_NOW.tmp" "$SLACK_NOW"
-  rm -f "$SLACK_NOW.tmp"
+  # The new file is written only once jq succeeded, then moved over the old
+  # one, so a failure leaves no .tmp behind and nothing has to be deleted.
+  if [ "$PEEK" != 1 ]; then
+    newf=$(jq --argjson sigs "$SLACK_SIGS" '.sigs = $sigs' "$SLACK_NOW" 2>/dev/null) && [ -n "$newf" ] \
+      && printf '%s\n' "$newf" > "$SLACK_NOW.tmp" && mv "$SLACK_NOW.tmp" "$SLACK_NOW"
+  fi
 }
 
 # slack_read [fresh]: fill SLACK_SIGS with {key: fingerprint}. A key is a
 # channel id, or "<channel>/<thread ts>" for an open thread. A read that
 # returns nothing leaves its key out, so an outage never reads as a change.
 slack_read() {
-  local now at out ch t key
+  local now at out ch t key newf
   SLACK_ERR=""; SLACK_SIGS='{}'; SLACK_NEWKEYS='[]'; SLACK_FRESH=0
   now=$(date +%s)
   if [ "$1" != fresh ] && [ -f "$SLACK_NOW" ]; then
@@ -436,13 +439,13 @@ slack_read() {
     SLACK_NEWKEYS=$(jq -c --argjson n "$SLACK_NEWKEYS" --argjson newer "$newer" \
       '$n + [ (.threads // [])[] | select(.auto == true and (.ts | tonumber) < $newer) | "\(.channel)/\(.ts)" ]' \
       "$SLACK_THREADS" 2>/dev/null || printf '%s' "$SLACK_NEWKEYS")
-    jq --argjson add "$SLACK_AUTO" --argjson newer "$newer" '
+    # Written only once jq succeeded, so a failure leaves no .tmp behind.
+    newf=$(jq --argjson add "$SLACK_AUTO" --argjson newer "$newer" '
       ((.threads // []) | map(select((.auto != true) or ((.ts | tonumber) >= $newer)))) as $kept
       | .threads = $kept + [ $add[] | select(. as $a | $kept | all(.channel != $a.channel or .ts != $a.ts))
                               | . + {status: "watching", auto: true} ]' \
-      "$SLACK_THREADS" > "$SLACK_THREADS.tmp" 2>/dev/null \
-      && [ -s "$SLACK_THREADS.tmp" ] && mv "$SLACK_THREADS.tmp" "$SLACK_THREADS"
-    rm -f "$SLACK_THREADS.tmp"
+      "$SLACK_THREADS" 2>/dev/null) && [ -n "$newf" ] \
+      && printf '%s\n' "$newf" > "$SLACK_THREADS.tmp" && mv "$SLACK_THREADS.tmp" "$SLACK_THREADS"
   fi
   # The open threads cost a read each, hundreds of them, and the probe already
   # names a thread with a new reply. So only a fresh read, or a first one,
@@ -690,25 +693,26 @@ gh_retry() {
 # plus `ciDetail`: true when statusCheckRollup holds the PR's check runs, false
 # when it was not asked for. Returns 1 with the reply in BOARD_ERR on failure.
 fetch_board() {
-  local owner=${slug%%/*} name=${slug##*/} count=0 first page n after next dir
+  # rows and ctxs collect one JSON line per PR and per page of checks in
+  # memory: no temp files, so nothing is left to delete.
+  local owner=${slug%%/*} name=${slug##*/} count=0 first page n after next rows="" ctxs=""
   local -a cur
   BOARD=""; BOARD_ERR=""
-  dir=$(mktemp -d) || { BOARD_ERR="mktemp failed"; return 1; }
-  : > "$dir/board"; : > "$dir/ctx"
   cur=(-F after=null)
   while [ "$count" -lt "$PR_LIMIT" ]; do
     first=$PR_PAGE; [ $(( PR_LIMIT - count )) -lt "$first" ] && first=$(( PR_LIMIT - count ))
     GH_OK='.data.repository.pullRequests.nodes | type == "array"'
     if ! gh_retry api graphql -f owner="$owner" -f name="$name" -F first="$first" "${cur[@]}" -f query="$BOARD_Q"; then
-      BOARD_ERR="$GH_OUT"; rm -rf "$dir"; return 1
+      BOARD_ERR="$GH_OUT"; return 1
     fi
     page=$(printf '%s' "$GH_OUT" | jq -c '.data.repository.pullRequests')
     # gh names a bot author "app/<login>"; keep that, the adopt list compares it.
-    printf '%s' "$page" | jq -c '.nodes[] | {number, isDraft, mergeable, body, headRefName, baseRefName, createdAt,
+    rows="$rows$(printf '%s' "$page" | jq -c '.nodes[] | {number, isDraft, mergeable, body, headRefName, baseRefName, createdAt,
         author: (if .author == null then null
                  else {login: ((if .author.__typename == "Bot" then "app/" else "" end) + .author.login)} end),
         labels: [ .labels.nodes[]? | {name} ],
-        rollupState: (.commits.nodes[0].commit.statusCheckRollup.state // null)}' >> "$dir/board"
+        rollupState: (.commits.nodes[0].commit.statusCheckRollup.state // null)}')
+"
     count=$(( count + $(printf '%s' "$page" | jq '.nodes | length') ))
     [ "$(printf '%s' "$page" | jq -r '.pageInfo.hasNextPage')" = true ] || break
     cur=(-f after="$(printf '%s' "$page" | jq -r '.pageInfo.endCursor')")
@@ -717,34 +721,35 @@ fetch_board() {
   # fingerprint) and the adopt candidates, both only off the base `main`, as in
   # `verdicts` below. A PR with no rollup has no checks at all, which needs no
   # second call: its verdict is "not-run" with an empty list.
-  for n in $(jq -r --arg m "$PR_MARKER" --arg who "$ADOPT_AUTHORS" '
+  for n in $(printf '%s' "$rows" | jq -r --arg m "$PR_MARKER" --arg who "$ADOPT_AUTHORS" '
       ($who | ascii_downcase | split(",") | map(gsub("^ +| +$";"")) | map(select(length>0))) as $w
       | select(.baseRefName != "main" and .rollupState != null)
       | select(((.body // "") | contains($m))
                or (((.author.login // "") | ascii_downcase) as $a | $w | index($a) != null))
-      | .number' "$dir/board"); do
+      | .number'); do
     after=null; next=true
     while [ "$next" = true ]; do
       GH_OK='.data.repository.pullRequest.number | type == "number"'
       if [ "$after" = null ]; then cur=(-F after=null); else cur=(-f after="$after"); fi
       if ! gh_retry api graphql -f owner="$owner" -f name="$name" -F num="$n" "${cur[@]}" -f query="$CTX_Q"; then
-        BOARD_ERR="$GH_OUT"; rm -rf "$dir"; return 1
+        BOARD_ERR="$GH_OUT"; return 1
       fi
       page=$(printf '%s' "$GH_OUT" | jq -c '.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts // {nodes: [], pageInfo: {hasNextPage: false}}')
-      printf '%s' "$page" | jq -c --argjson n "$n" '{n: $n, ctx: [ .nodes[] | select(.name != null) ]}' >> "$dir/ctx"
+      ctxs="$ctxs$(printf '%s' "$page" | jq -c --argjson n "$n" '{n: $n, ctx: [ .nodes[] | select(.name != null) ]}')
+"
       next=$(printf '%s' "$page" | jq -r '.pageInfo.hasNextPage')
       after=$(printf '%s' "$page" | jq -r '.pageInfo.endCursor // "null"')
     done
   done
-  BOARD=$(jq -s -c --arg m "$PR_MARKER" --arg who "$ADOPT_AUTHORS" --slurpfile ctx "$dir/ctx" '
+  BOARD=$(printf '%s' "$rows" | jq -s -c --arg m "$PR_MARKER" --arg who "$ADOPT_AUTHORS" \
+      --slurpfile ctx <(printf '%s' "$ctxs") '
       ($who | ascii_downcase | split(",") | map(gsub("^ +| +$";"")) | map(select(length>0))) as $w
       | (reduce $ctx[] as $c ({}; .[$c.n | tostring] += $c.ctx)) as $runs
       | map(. + (if .baseRefName != "main"
                     and (((.body // "") | contains($m))
                          or (((.author.login // "") | ascii_downcase) as $a | $w | index($a) != null))
                  then {ciDetail: true, statusCheckRollup: ($runs[.number | tostring] // [])}
-                 else {ciDetail: false, statusCheckRollup: null} end))' "$dir/board")
-  rm -rf "$dir"
+                 else {ciDetail: false, statusCheckRollup: null} end))')
   printf '%s' "$BOARD" | jq -e 'type == "array"' >/dev/null 2>&1 || { BOARD_ERR="board merge failed"; return 1; }
 }
 
@@ -756,7 +761,7 @@ FORGE_LINE=""
 forge_down() {
   local now f=0 s=0 a=0
   now=$(date +%s)
-  [ -f "$FORGE_STATE" ] && read -r f s a < "$FORGE_STATE"
+  [ -s "$FORGE_STATE" ] && read -r f s a < "$FORGE_STATE"
   f=$(( ${f:-0} + 1 )); [ "${s:-0}" -gt 0 ] 2>/dev/null || s=$now
   if [ "$f" -ge "$GATE_ERR_WAKE" ] && [ $(( now - ${a:-0} )) -ge 3600 ]; then
     FORGE_LINE="FORGE-DOWN $(( (now - s) / 60 ))m: $(printf '%s' "$BOARD_ERR" | tr '\n' ' ' | cut -c1-200)"
@@ -766,10 +771,11 @@ forge_down() {
 }
 forge_up() {
   local f=0 s=0 a=0
-  [ -f "$FORGE_STATE" ] || return 0
+  [ -s "$FORGE_STATE" ] || return 0
   read -r f s a < "$FORGE_STATE"
   [ "${a:-0}" -gt 0 ] 2>/dev/null && FORGE_LINE="FORGE-UP after $(( ($(date +%s) - ${s:-0}) / 60 ))m"
-  [ "$PEEK" = 1 ] || rm -f "$FORGE_STATE"
+  # Emptied, not deleted: an empty file reads as no failures.
+  [ "$PEEK" = 1 ] || : > "$FORGE_STATE"
 }
 
 NOREASON=""
@@ -889,12 +895,14 @@ probe() {
   # precisely as long as that slot's lock is alive. An agent that dies frees its
   # PR on the next probe; one that finishes frees it the moment its lock goes.
   # The 10-minute floor covers only the seconds between the spawn and the marker.
+  # A marker whose PR is free again is emptied, not deleted: an empty marker
+  # holds nothing, and the next dispatch to that PR writes it again.
   dispatch_dir="$HOME/.claude/watchloop/dispatched"
   mkdir -p "$dispatch_dir"
   now_s=$(date +%s)
   inhand=""
   for f in "$dispatch_dir"/*; do
-    [ -f "$f" ] || continue
+    [ -f "$f" ] && [ -s "$f" ] || continue
     slot=$(cat "$f" 2>/dev/null)
     lp=$(cat ~/.claude/agents/agent-$slot.lock 2>/dev/null)
     if { [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; } \
@@ -902,7 +910,7 @@ probe() {
       inhand="$inhand$(basename "$f")
 "
     else
-      rm -f "$f"
+      : > "$f"
     fi
   done
   inhand=$(printf '%s' "$inhand" | jq -Rsc '[ split("\n")[] | select(length>0) | tonumber ]')
