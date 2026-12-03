@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""A `gh` for gate-cases.py: serves one PR from the files of $GATE_CASE.
+
+  gh api user [--jq .login]                 $GATE_LOGIN
+  gh api repos/<r>/pulls/<n>                pull.json
+  gh api repos/<r>/issues/<n>/comments…     comments.json
+  gh api repos/<r>/pulls/<n>/reviews…       reviews.json
+  gh pr list …                              prs.json
+
+Every call is appended to $GATE_CASE/gh-calls. Anything else exits 1: these
+tests reach no network and no repository.
+"""
+import json
+import os
+import re
+import sys
+
+case = os.environ["GATE_CASE"]
+args = sys.argv[1:]
+with open(os.path.join(case, "gh-calls"), "a", encoding="utf-8") as f:
+    f.write(json.dumps(args) + "\n")
+
+
+def serve(name):
+    with open(os.path.join(case, name), encoding="utf-8") as f:
+        sys.stdout.write(f.read())
+    sys.exit(0)
+
+
+if args[:2] == ["api", "user"]:
+    print(os.environ.get("GATE_LOGIN", "acme-dev"))
+    sys.exit(0)
+if args[:1] == ["api"] and len(args) > 1:
+    path = args[1]
+    if re.fullmatch(r"repos/[^/]+/[^/]+/pulls/\d+", path):
+        serve("pull.json")
+    if re.match(r"repos/[^/]+/[^/]+/issues/\d+/comments(\?|$)", path):
+        serve("comments.json")
+    if re.match(r"repos/[^/]+/[^/]+/pulls/\d+/reviews(\?|$)", path):
+        serve("reviews.json")
+if args[:2] == ["pr", "list"]:
+    serve("prs.json")
+sys.stderr.write("fake-gh: no reply for %s\n" % " ".join(args))
+sys.exit(1)

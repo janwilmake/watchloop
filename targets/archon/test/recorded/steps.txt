@@ -1,0 +1,40 @@
+
+=== 1. register, validate, bindings
+  build-pr                                 WARNINGS
+  build-sweep                              ok
+  build-ticket                             WARNINGS
+Results: 25 valid, 0 with errors, 24 with warnings
+
+=== 2. ticket ENG-42 to a promoted PR: fire the poll binding
+
+Recent runs (3 of 3):
+
+  a53f755b  completed  build-pr · authored outcome: promoted  (42s)
+  2a8d6349  completed  build-ticket · authored outcome: handed-off  (1m)
+  3c23c0d3  completed  build-sweep  (1m)
+
+=== 2b. a stranger asks for a merge on PR 101; fire the poll binding
+3000002
+
+Recent runs (4 of 4):
+
+  903a1b65  completed  build-sweep  (10s)
+  a53f755b  completed  build-pr · authored outcome: promoted  (53s)
+  2a8d6349  completed  build-ticket · authored outcome: handed-off  (1m)
+  3c23c0d3  completed  build-sweep  (1m)
+
+=== 3. a person re-drafts PR 101 and asks a question; main moves under it
+3000003
+
+Recent runs (6 of 6):
+
+  fe15ef76  completed  build-pr · authored outcome: promoted  (1m)
+  1c3fb9ef  completed  build-sweep  (1m)
+  903a1b65  completed  build-sweep  (1m)
+  a53f755b  completed  build-pr · authored outcome: promoted  (2m)
+  2a8d6349  completed  build-ticket · authored outcome: handed-off  (2m)
+  3c23c0d3  completed  build-sweep  (2m)
+
+=== 4. the record
+PR 101 isDraft: false
+agent sessions that loaded the project's settings (the canary): 12

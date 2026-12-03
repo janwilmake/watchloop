@@ -1,0 +1,50 @@
+#!/bin/sh
+# A markdown-file tracker for the sandbox: one file per ticket in $TRACKER_DIR,
+# `status:`, `assignee:`, `branch:` and `project:` lines on top, the description
+# below. It answers the pack's tracker contract (targets/archon/README.md):
+#   tracker list              ready tickets, "<id> <version>" per line, oldest first
+#   tracker read <id>         the ticket as text
+#   tracker claim <id>        {"claimed": true|false, "branch": "..."}; Todo -> In Progress
+#   tracker search <words>    "<id> <status> <title>" per line
+#   tracker projects          "<project-id> <name>: <summary>" per line
+#   tracker create <title> <body-file> <project-id>   a Todo ticket; prints the new id
+# Ready (ticket-intake, as configured here): status Todo, assignee in $TRACKER_TIERS.
+set -eu
+dir=${TRACKER_DIR:?set TRACKER_DIR}
+tiers=${TRACKER_TIERS:-sandbox-bot}
+field() { sed -n "s/^$2: *//p" "$1" | head -1; }
+title() { sed -n 's/^# //p' "$1" | head -1; }
+case "${1:-}" in
+  list)
+    for f in "$dir"/*.md; do
+      [ -f "$f" ] || continue
+      [ "$(field "$f" status)" = Todo ] || continue
+      case ",$tiers," in *",$(field "$f" assignee),"*) ;; *) continue ;; esac
+      printf '%s %s\n' "$(basename "$f" .md)" "$(cksum < "$f" | cut -d' ' -f1)"
+    done ;;
+  read)
+    cat "$dir/$2.md" ;;
+  claim)
+    f="$dir/$2.md"
+    if [ -f "$f" ] && [ "$(field "$f" status)" = Todo ]; then
+      sed 's/^status: Todo$/status: In Progress/' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+      printf '{"claimed": true, "branch": "%s"}\n' "$(field "$f" branch)"
+    else
+      printf '{"claimed": false, "branch": ""}\n'
+    fi ;;
+  search)
+    for f in "$dir"/*.md; do
+      [ -f "$f" ] || continue
+      grep -qi -- "$2" "$f" || continue
+      printf '%s %s %s\n' "$(basename "$f" .md)" "$(field "$f" status | tr ' ' -)" "$(title "$f")"
+    done ;;
+  projects)
+    printf 'p-app App: the sandbox app and its pages\np-bugs Bugs: defects no topic owns\n' ;;
+  create)
+    [ -n "${4:-}" ] || { echo "tracker: create needs a project" >&2; exit 2; }
+    n=$(ls "$dir" | grep -c '\.md$' || true); id="ENG-$((100 + n))"
+    { printf 'status: Todo\nassignee: \nbranch: %s\nproject: %s\n\n# %s\n\n' \
+        "$(echo "$id" | tr 'A-Z' 'a-z')" "$4" "$2"; cat "$3"; } > "$dir/$id.md"
+    echo "$id" ;;
+  *) echo "usage: tracker list|read <id>|claim <id>|search <words>|projects|create <title> <body-file> <project-id>" >&2; exit 2 ;;
+esac

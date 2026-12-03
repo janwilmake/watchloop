@@ -16,9 +16,12 @@
     line 1, a `name` that matches its folder, a `description` that says when
     to use it. The `agentskills` validator runs too: from PATH, or else
     through `uvx --from skills-ref` when uvx is installed.
-(e) No private term in flows/ or tools/. The terms live in the git-ignored
-    tools/private-terms.local, one per line (see tools/private-terms.example).
-    Without that file the check is skipped with a warning.
+(e) No private term in flows/, tools/ or targets/. The terms live in the
+    git-ignored tools/private-terms.local, one per line (see
+    tools/private-terms.example). Without that file the check is skipped
+    with a warning.
+(f) tools/check-flow passes on flows/build/flow.yaml, and every target that
+    tools/build-target writes is up to date with it.
 
 Exit 0 when every check passes, 1 otherwise. Python standard library only.
 """
@@ -101,7 +104,7 @@ def check_extract():
     for path in stale:
         fail("flows/build/%s differs from what tools/extract-core writes;"
              " run tools/extract-core" % path)
-    known = set(files) | {"extract.yaml"}
+    known = set(files) | {"extract.yaml", "flow.yaml"}
     for dirpath, _, names in os.walk(extract.OUT_DIR):
         for name in names:
             path = os.path.relpath(os.path.join(dirpath, name), extract.OUT_DIR)
@@ -214,7 +217,7 @@ def term_regex(term):
 
 
 def check_private():
-    print("(e) no private term in flows/ or tools/")
+    print("(e) no private term in flows/, tools/, targets/ or checks/")
     if not os.path.exists(TERMS):
         warn("privacy check skipped: tools/private-terms.local is missing"
              " (copy tools/private-terms.example and fill it in)")
@@ -222,7 +225,7 @@ def check_private():
     terms = read_terms()
     patterns = [(t, term_regex(t)) for t in terms]
     hits = 0
-    for top in ("flows", "tools"):
+    for top in ("flows", "tools", "targets", "checks"):
         for dirpath, _, names in os.walk(os.path.join(ROOT, top)):
             for name in sorted(names):
                 path = os.path.join(dirpath, name)
@@ -237,6 +240,28 @@ def check_private():
                             fail("%s:%d: private term %r" % (os.path.relpath(path, ROOT), k, term))
     if not hits:
         print("  ok   none of %d terms found" % len(terms))
+
+
+# Each target's offline tests (no model, no network): what its own code decides.
+TARGET_TESTS = [["targets/archon/test/gate-cases.py"], ["targets/archon/test/tracker-linear.test.py"]]
+
+
+def check_flow_and_targets():
+    print("(f) the flow and the targets built from it")
+    for cmd in [["tools/check-flow"], ["tools/build-target", "--check"]] + TARGET_TESTS:
+        r = subprocess.run([sys.executable, os.path.join(ROOT, cmd[0])] + cmd[1:],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = r.stdout.decode(errors="replace").strip().splitlines()
+        for line in out:
+            if line.lstrip().startswith("WARN"):
+                warn(line.strip()[4:].strip())
+            elif line.lstrip().startswith("FAIL"):
+                print("  " + line.strip())
+        last = out[-1] if out else ""
+        if r.returncode == 0:
+            print("  ok   %s: %s" % (" ".join(cmd), last))
+        else:
+            fail("%s: %s" % (" ".join(cmd), last))
 
 
 def main(argv):
@@ -256,6 +281,7 @@ def main(argv):
         check_coverage(ranges, classes)
         check_skills(files)
     check_private()
+    check_flow_and_targets()
     print("check-core: %s, %d warning(s)"
           % ("FAILED (%d)" % len(failures) if failures else "passed", len(warnings)))
     return 1 if failures else 0

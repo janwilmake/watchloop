@@ -1,0 +1,687 @@
+#!/usr/bin/env python3
+"""Check flows/build/flow.yaml against the flow/v1 schema and the core beside it.
+
+    tools/check-flow              check flows/build/flow.yaml
+    tools/check-flow <flow.yaml>  check another flow file
+
+Checks:
+  - the schema: the top-level keys, each stage's kind (exactly one of role,
+    check, action), flat verdicts of scalars (at most 25 fields), contexts,
+    and `to` (a stage, `end`, or a switch);
+  - every referenced file exists: skills, briefs, the standing rules, the
+    record's contract and writer, each check's script, and every named
+    section (a heading or a `**bold**` paragraph start) inside its file;
+  - every switch is on an enum or boolean field of its stage's verdict (a
+    check stage reads its check's verdict), and covers every value;
+  - `continue` names the stage that routes into this one, with the same role;
+  - every stage is reachable from a trigger, and `end` is reachable;
+  - every setting of FLOW.md's settings table has one param;
+  - every runtime duty of FLOW.md ("### Runtime duties") has a holder in
+    `duties`, and every holder names a part of the flow that exists;
+  - the record's kinds are the log writer's kinds in one-log-comment.
+
+A check's script must be in the tree: a target is built from it.
+
+Exit 0 when every check passes, 1 otherwise. Python standard library only.
+The YAML reader is tools/extract-core's subset with two additions: keys may
+hold hyphens, and a one-line list (`[a, b-c, 2]`) of plain scalars.
+"""
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import os
+import re
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT = os.path.join(ROOT, "flows", "build", "flow.yaml")
+FORMAT = "flow/v1"
+
+TOP = {"flow", "format", "description", "params", "skills", "standing_rules", "roles",
+       "record", "checks", "triggers", "stages", "merge", "end", "not_in_flow", "duties"}
+REQUIRED_TOP = {"flow", "format", "description", "stages", "end", "duties"}
+STAGE_KINDS = ("role", "check", "action")
+CHECK_KEYS = {"run", "pinned", "readme", "rule", "rule_section", "env", "unknown_exits", "verdict", "answers"}
+NOT_IN_FLOW_KEYS = {"step", "why", "drop", "paragraph"}
+STAGE_KEYS = {"role", "check", "action", "context", "brief", "section", "until", "from",
+              "rule", "rule_section", "inputs", "leaves", "verdict", "to"}
+ACTIONS = {"ticket.claim", "pr.ready", "pr.draft"}
+SOURCES = {"tracker", "forge", "schedule"}
+MAX_FIELDS = 25
+
+
+class FlowError(Exception):
+    pass
+
+
+# --- The YAML subset ---------------------------------------------------------
+#
+# Block mappings, block lists, list items that open a mapping, single-quoted and
+# plain scalars, literal block scalars (`|`, `|-`), full-line comments. Added
+# here: hyphens in keys, and one-line lists of plain or single-quoted scalars,
+# where a plain integer is read as an integer. Anything else is an error.
+
+KEY_RE = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_-]*):(?: (.*))?$")
+NOT_A_STRING = re.compile(
+    r"^(?:[-+]?(?:[0-9][0-9_.]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|~|null|true|false"
+    r"|yes|no|on|off|y|n)$", re.IGNORECASE)
+INT_RE = re.compile(r"^-?[0-9]+$")
+
+
+def parse_yaml(text, path):
+    lines = text.replace("\r\n", "\n").split("\n")
+    name = os.path.relpath(path, ROOT)
+
+    def err(i, msg):
+        raise FlowError("%s:%d: %s" % (name, i + 1, msg))
+
+    for i, line in enumerate(lines):
+        if "\t" in line[: len(line) - len(line.lstrip())]:
+            err(i, "tab in indentation")
+
+    def skip(line):
+        s = line.strip()
+        return s == "" or s.startswith("#")
+
+    def indent(line):
+        return len(line) - len(line.lstrip(" "))
+
+    def next_content(i):
+        while i < len(lines) and skip(lines[i]):
+            i += 1
+        return i
+
+    def is_item(line, ind):
+        rest = line[ind:]
+        return rest == "-" or rest.startswith("- ")
+
+    def quoted(s, i):
+        if len(s) < 2 or not s.endswith("'"):
+            err(i, "unterminated single-quoted string (trailing comments are not supported)")
+        inner = s[1:-1]
+        if "'" in inner.replace("''", ""):
+            err(i, "a single quote inside a single-quoted string must be doubled")
+        return inner.replace("''", "'")
+
+    def plain(s, i, in_list=False):
+        if s.startswith('"'):
+            err(i, "double-quoted strings are not supported; use single quotes")
+        if " #" in s:
+            err(i, "trailing comments are not supported: %s" % s)
+        if s[0] in "-?:,[]{}#&*!|>%@`" or ": " in s or s.endswith(":"):
+            err(i, "quote this value with single quotes: %s" % s)
+        if in_list and ("," in s or "]" in s):
+            err(i, "list items with a comma or `]` must be quoted")
+        if s in ("true", "false"):
+            return s == "true"
+        if INT_RE.match(s):
+            return int(s)
+        if NOT_A_STRING.match(s):
+            err(i, "quote this value; YAML would not read it as a string: %s" % s)
+        return s
+
+    def scalar(s, i):
+        s = s.rstrip()
+        if s.startswith("'"):
+            return quoted(s, i)
+        if s.startswith("["):
+            if not s.endswith("]"):
+                err(i, "a one-line list must end on its line with `]`")
+            body = s[1:-1].strip()
+            if body == "":
+                return []
+            out = []
+            for part in re.findall(r"'(?:[^']|'')*'|[^,]+", body):
+                part = part.strip()
+                if part == "" or part == ",":
+                    continue
+                out.append(quoted(part, i) if part.startswith("'") else plain(part, i, True))
+            return out
+        return plain(s, i)
+
+    def block(i, ind, chomp):
+        body = []
+        j = i
+        while j < len(lines) and (lines[j].strip() == "" or indent(lines[j]) > ind):
+            body.append(lines[j])
+            j += 1
+        first = next((l for l in body if l.strip()), None)
+        if first is None:
+            err(i - 1, "empty block scalar")
+        bi = indent(first)
+        out = []
+        for k, line in enumerate(body):
+            if line.strip() == "":
+                out.append("")
+            elif indent(line) < bi:
+                err(i + k, "block line is less indented than the block's first line")
+            else:
+                out.append(line[bi:])
+        while out and out[-1] == "":
+            out.pop()
+        value = "\n".join(out)
+        if chomp == "|":
+            value += "\n"
+        return value, j
+
+    def node(i, ind):
+        return seq(i, ind) if is_item(lines[i], ind) else mapping(i, ind)
+
+    def seq(i, ind):
+        out = []
+        while True:
+            i = next_content(i)
+            if i >= len(lines) or indent(lines[i]) < ind:
+                return out, i
+            if indent(lines[i]) > ind:
+                err(i, "unexpected indentation")
+            if not is_item(lines[i], ind):
+                err(i, "expected a list item ('- ')")
+            rest = lines[i][ind + 2:]
+            if rest.strip() == "":
+                j = next_content(i + 1)
+                if j >= len(lines) or indent(lines[j]) <= ind:
+                    err(i, "empty list item")
+                value, i = node(j, indent(lines[j]))
+            elif KEY_RE.match(rest):
+                lines[i] = " " * (ind + 2) + rest
+                value, i = mapping(i, ind + 2)
+            else:
+                value = scalar(rest, i)
+                i += 1
+            out.append(value)
+
+    def mapping(i, ind):
+        out = {}
+        while True:
+            i = next_content(i)
+            if i >= len(lines) or indent(lines[i]) < ind:
+                return out, i
+            if indent(lines[i]) > ind:
+                err(i, "unexpected indentation")
+            m = KEY_RE.match(lines[i][ind:])
+            if not m:
+                err(i, "expected 'key: value'")
+            key, rest = m.group(1), (m.group(2) or "")
+            if key in out:
+                err(i, "duplicate key '%s'" % key)
+            if rest.strip() in ("|", "|-"):
+                value, i = block(i + 1, ind, rest.strip())
+            elif rest.strip() == "":
+                j = next_content(i + 1)
+                if j >= len(lines) or indent(lines[j]) <= ind:
+                    err(i, "'%s' has no value" % key)
+                value, i = node(j, indent(lines[j]))
+            else:
+                value = scalar(rest, i)
+                i += 1
+            out[key] = value
+
+    i = next_content(0)
+    if i >= len(lines):
+        raise FlowError("%s: empty file" % name)
+    if indent(lines[i]) != 0:
+        err(i, "the top level must not be indented")
+    value, i = node(i, 0)
+    i = next_content(i)
+    if i < len(lines):
+        err(i, "unexpected content")
+    return value
+
+
+def load_flow(path=DEFAULT):
+    with open(path, encoding="utf-8") as f:
+        return parse_yaml(f.read(), path)
+
+
+# --- What the core defines ----------------------------------------------------
+
+def flow_md(flow_dir):
+    with open(os.path.join(flow_dir, "FLOW.md"), encoding="utf-8") as f:
+        return f.read()
+
+
+def settings_of(text):
+    """The names in FLOW.md's settings table (`| \\`NAME\\` | is |`)."""
+    out = []
+    in_table = False
+    for line in text.split("\n"):
+        if re.match(r"^\| setting\s+\|", line):
+            in_table = True
+            continue
+        if in_table:
+            m = re.match(r"^\| `([A-Z0-9_/]+)`\s+\|", line)
+            if m:
+                out.append(m.group(1))
+            elif not line.startswith("|"):
+                in_table = False
+    return out
+
+
+def duties_of(text):
+    """The bold lead of each bullet under "### Runtime duties", without its period."""
+    m = re.search(r"^### Runtime duties\n(.*?)(?=^### |\Z)", text, re.M | re.S)
+    if not m:
+        return []
+    return [d.rstrip(".").strip() for d in re.findall(r"^- \*\*(.+?)\*\*", m.group(1), re.M)]
+
+
+def log_kinds(flow_dir):
+    """The kinds the log writer's contract lists in one-log-comment."""
+    path = os.path.join(flow_dir, "skills", "one-log-comment", "SKILL.md")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    m = re.search(r"Kinds:\s*((?:`[a-z-]+`,?\s*)+)", text)
+    return re.findall(r"`([a-z-]+)`", m.group(1)) if m else []
+
+
+def has_section(path, section):
+    """A heading whose text is the section, or a line that opens with **section**."""
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            h = re.match(r"^#+\s+(.*)$", line)
+            if h and h.group(1).strip() == section:
+                return True
+            if line.startswith("**%s**" % section):
+                return True
+    return False
+
+
+def section_text(path, section):
+    """The text of a section: from its heading or bold line to the next one of its kind."""
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    start = None
+    kind = None
+    for i, line in enumerate(lines):
+        h = re.match(r"^(#+)\s+(.*)$", line)
+        if h and h.group(2).strip() == section:
+            start, kind = i, ("h", len(h.group(1)))
+            break
+        if line.startswith("**%s**" % section):
+            start, kind = i, ("b", 0)
+            break
+    if start is None:
+        return None
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        line = lines[j]
+        h = re.match(r"^(#+)\s", line)
+        if h and len(h.group(1)) <= (kind[1] if kind[0] == "h" else 6):
+            end = j
+            break
+        if kind[0] == "b" and re.match(r"^\*\*[a-z][a-z-]*\*\* ", line):
+            end = j
+            break
+    return "\n".join(lines[start:end]).rstrip() + "\n"
+
+
+# --- The checks ----------------------------------------------------------------
+
+class Report:
+    def __init__(self):
+        self.failures = []
+        self.warnings = []
+
+    def fail(self, msg):
+        self.failures.append(msg)
+        print("  FAIL " + msg)
+
+    def warn(self, msg):
+        self.warnings.append(msg)
+        print("  WARN " + msg)
+
+    def ok(self, msg):
+        print("  ok   " + msg)
+
+
+def resolve(flow_dir, rel):
+    path = os.path.normpath(os.path.join(flow_dir, rel))
+    if not (path + os.sep).startswith(ROOT + os.sep):
+        raise FlowError("path %s leaves the repository" % rel)
+    return path
+
+
+def check_verdict(r, where, verdict):
+    """A flat object of scalars: enum lists or a scalar type."""
+    if not isinstance(verdict, dict) or not verdict:
+        r.fail("%s: verdict must be a non-empty mapping of fields" % where)
+        return {}
+    if len(verdict) > MAX_FIELDS:
+        r.fail("%s: verdict has %d fields, more than %d" % (where, len(verdict), MAX_FIELDS))
+    out = {}
+    for field, spec in verdict.items():
+        if not isinstance(spec, dict) or len(spec) != 1:
+            r.fail("%s.%s: give exactly one of enum or type" % (where, field))
+            continue
+        if "enum" in spec:
+            vals = spec["enum"]
+            if not isinstance(vals, list) or not vals or len(set(map(str, vals))) != len(vals):
+                r.fail("%s.%s: enum must be a non-empty list of distinct values" % (where, field))
+                continue
+            out[field] = ("enum", [str(v) for v in vals])
+        elif spec.get("type") in ("boolean", "integer", "string"):
+            out[field] = (spec["type"], None)
+        else:
+            r.fail("%s.%s: type must be boolean, integer or string" % (where, field))
+    return out
+
+
+def check(path=DEFAULT):
+    r = Report()
+    flow_dir = os.path.dirname(os.path.abspath(path))
+    print("check-flow: %s" % os.path.relpath(path, ROOT))
+    try:
+        flow = load_flow(path)
+    except (OSError, FlowError) as e:
+        r.fail(str(e))
+        return r, None
+
+    def exists(where, rel, kind="file"):
+        try:
+            p = resolve(flow_dir, rel)
+        except FlowError as e:
+            r.fail("%s: %s" % (where, e))
+            return None
+        ok = os.path.isdir(p) if kind == "dir" else os.path.isfile(p)
+        if not ok:
+            r.fail("%s: %s %s does not exist" % (where, kind, rel))
+            return None
+        return p
+
+    def section(where, rel, sec):
+        p = exists(where, rel)
+        if p and sec is not None and not has_section(p, sec):
+            r.fail("%s: %s has no section %r" % (where, rel, sec))
+        return p
+
+    print("(1) schema")
+    keys = set(flow)
+    for k in sorted(keys - TOP):
+        r.fail("unknown top-level key %r" % k)
+    for k in sorted(REQUIRED_TOP - keys):
+        r.fail("missing top-level key %r" % k)
+    if flow.get("format") != FORMAT:
+        r.fail("format must be %s, not %r" % (FORMAT, flow.get("format")))
+    if not r.failures:
+        r.ok("%s, format %s, %d stages" % (flow.get("flow"), FORMAT, len(flow.get("stages", {}))))
+
+    print("(2) settings, skills, roles, record")
+    fm = flow_md(flow_dir)
+    settings = settings_of(fm)
+    params = flow.get("params", {})
+    named = {}
+    for p, spec in params.items():
+        s = (spec or {}).get("setting")
+        if s not in settings:
+            r.fail("params.%s: setting %r is not in FLOW.md's settings table" % (p, s))
+        elif s in named:
+            r.fail("params.%s: setting %s already belongs to params.%s" % (p, s, named[s]))
+        else:
+            named[s] = p
+        if not (spec or {}).get("description"):
+            r.fail("params.%s: no description" % p)
+    for s in settings:
+        if s not in named:
+            r.fail("FLOW.md setting %s has no param" % s)
+    if settings and len(named) == len(settings):
+        r.ok("%d params cover FLOW.md's %d settings" % (len(params), len(settings)))
+
+    skill_names = set()
+    for rel in flow.get("skills", []):
+        d = exists("skills", rel, "dir")
+        if d and exists("skills", os.path.join(rel, "SKILL.md")):
+            skill_names.add(os.path.basename(rel.rstrip("/")))
+    r.ok("%d skills" % len(skill_names))
+    if "standing_rules" in flow:
+        exists("standing_rules", flow["standing_rules"])
+
+    roles = flow.get("roles", {})
+    for name, spec in roles.items():
+        for s in (spec or {}).get("skills", []):
+            if s not in skill_names:
+                r.fail("roles.%s: skill %r is not one of the flow's skills" % (name, s))
+
+    record = flow.get("record", {})
+    kinds = set()
+    want_kinds = log_kinds(flow_dir)
+    for name, spec in record.items():
+        section("record.%s" % name, spec.get("contract", ""), spec.get("section"))
+        if spec.get("reference_writer"):
+            exists("record.%s" % name, spec["reference_writer"])
+        ks = spec.get("kinds", [])
+        kinds |= set(ks)
+        if ks != want_kinds:
+            r.fail("record.%s: kinds %s differ from the log writer's %s in one-log-comment"
+                   % (name, ks, want_kinds))
+        else:
+            r.ok("record.%s: %d kinds, as one-log-comment lists them" % (name, len(ks)))
+
+    print("(3) checks")
+    checks = {}
+    for name, spec in flow.get("checks", {}).items():
+        where = "checks.%s" % name
+        script = spec.get("run", "").split(" ")[0]
+        try:
+            sp = resolve(flow_dir, script)
+        except FlowError as e:
+            r.fail("%s: %s" % (where, e))
+            sp = None
+        for k in sorted(set(spec) - CHECK_KEYS):
+            r.fail("%s: unknown key %r" % (where, k))
+        if sp and not os.path.isfile(sp):
+            r.fail("%s: %s does not exist" % (where, script))
+        elif sp and not os.access(sp, os.X_OK):
+            r.fail("%s: %s is not executable" % (where, script))
+        if spec.get("rule"):
+            section(where, spec["rule"], spec.get("rule_section"))
+        for env, param in (spec.get("env") or {}).items():
+            if param not in params:
+                r.fail("%s.env.%s: %r is not a param" % (where, env, param))
+        checks[name] = check_verdict(r, where, spec.get("verdict"))
+        if checks[name]:
+            r.ok("%s: verdict %s" % (where, ", ".join(checks[name])))
+        states = [str(v) for f in (spec.get("verdict") or {}).values() if isinstance(f, dict) for v in f.get("enum", [])]
+        for state, text in (spec.get("answers") or {}).items():
+            if state not in states:
+                r.fail("%s.answers.%s: not a value of the verdict" % (where, state))
+            elif not isinstance(text, str) or "`" not in text:
+                r.fail("%s.answers.%s: give the entry's exact shape, with the words in backticks" % (where, state))
+
+    print("(4) stages and routes")
+    stages = flow.get("stages", {})
+    verdicts = {}
+    edges = {}          # stage -> [(case or None, target)]
+    for name, st in stages.items():
+        where = "stages.%s" % name
+        if not isinstance(st, dict):
+            r.fail("%s: not a mapping" % where)
+            continue
+        for k in sorted(set(st) - STAGE_KEYS):
+            r.fail("%s: unknown key %r" % (where, k))
+        kinds_here = [k for k in STAGE_KINDS if k in st]
+        if len(kinds_here) != 1:
+            r.fail("%s: give exactly one of %s" % (where, ", ".join(STAGE_KINDS)))
+            continue
+        kind = kinds_here[0]
+        if kind == "role":
+            if st["role"] not in roles:
+                r.fail("%s: role %r is not defined" % (where, st["role"]))
+            if "brief" not in st:
+                r.fail("%s: a role stage names its brief" % where)
+            else:
+                p = section(where, st["brief"], st.get("section"))
+                if p and st.get("section"):
+                    text = section_text(p, st["section"]) or ""
+                    for cut in ("until", "from"):
+                        if cut in st and st[cut] not in text:
+                            r.fail("%s: %s %r is not in section %r" % (where, cut, st[cut], st["section"]))
+            ctx = st.get("context", "fresh")
+            if not (ctx == "fresh" or (isinstance(ctx, dict) and set(ctx) == {"continue"})):
+                r.fail("%s: context must be fresh or {continue: <stage>}" % where)
+            if "leaves" in st and st["leaves"] not in kinds:
+                r.fail("%s: leaves %r is not a record kind" % (where, st["leaves"]))
+            verdicts[name] = check_verdict(r, where, st["verdict"]) if "verdict" in st else {}
+        elif kind == "check":
+            if st["check"] not in checks:
+                r.fail("%s: check %r is not defined" % (where, st["check"]))
+            if "verdict" in st:
+                r.fail("%s: a check stage carries its check's verdict" % where)
+            verdicts[name] = checks.get(st["check"], {})
+        else:
+            if st["action"] not in ACTIONS:
+                r.fail("%s: action %r is not one of %s" % (where, st["action"], ", ".join(sorted(ACTIONS))))
+            verdicts[name] = check_verdict(r, where, st["verdict"]) if "verdict" in st else {}
+        if "rule" in st:
+            section(where, st["rule"], st.get("rule_section"))
+
+        to = st.get("to")
+        out = []
+        if isinstance(to, str):
+            out.append((None, to))
+        elif isinstance(to, dict):
+            for k in sorted(set(to) - {"switch", "cases", "default"}):
+                r.fail("%s.to: unknown key %r" % (where, k))
+            field = to.get("switch")
+            spec = verdicts[name].get(field)
+            cases = to.get("cases") or {}
+            if spec is None:
+                r.fail("%s.to: switch field %r is not in the stage's verdict" % (where, field))
+            elif spec[0] == "enum":
+                values = spec[1]
+                for v in values:
+                    if v not in cases and "default" not in to:
+                        r.fail("%s.to: switch on %s does not cover %r" % (where, field, v))
+                for v in cases:
+                    if v not in values:
+                        r.fail("%s.to: case %r is not a value of %s" % (where, v, field))
+            elif spec[0] == "boolean":
+                for v in ("true", "false"):
+                    if v not in cases and "default" not in to:
+                        r.fail("%s.to: switch on %s does not cover %s" % (where, field, v))
+                for v in cases:
+                    if v not in ("true", "false"):
+                        r.fail("%s.to: case %r is not a boolean" % (where, v))
+            else:
+                r.fail("%s.to: switch field %s is a %s, not an enum or boolean" % (where, field, spec[0]))
+            out += [(str(v), t) for v, t in cases.items()]
+            if "default" in to:
+                out.append(("*", to["default"]))
+        else:
+            r.fail("%s: `to` must be a stage, end, or a switch" % where)
+        for case, t in out:
+            if t != "end" and t not in stages:
+                r.fail("%s.to: %r is not a stage" % (where, t))
+        edges[name] = out
+
+    # continue: the stage it continues routes straight into this one, same role.
+    for name, st in stages.items():
+        ctx = st.get("context") if isinstance(st, dict) else None
+        if isinstance(ctx, dict) and "continue" in ctx:
+            prev = ctx["continue"]
+            where = "stages.%s.context" % name
+            if prev not in stages:
+                r.fail("%s: continues %r, which is not a stage" % (where, prev))
+            elif stages[prev].get("role") != st.get("role"):
+                r.fail("%s: continues %r, which has another role" % (where, prev))
+            elif name not in [t for _, t in edges.get(prev, [])]:
+                r.fail("%s: %r does not route into %r" % (where, prev, name))
+
+    print("(5) triggers and reachability")
+    starts = []
+    for name, tr in flow.get("triggers", {}).items():
+        where = "triggers.%s" % name
+        if tr.get("source") not in SOURCES:
+            r.fail("%s: source %r is not one of %s" % (where, tr.get("source"), ", ".join(sorted(SOURCES))))
+        if tr.get("start") not in stages:
+            r.fail("%s: start %r is not a stage" % (where, tr.get("start")))
+        else:
+            starts.append(tr["start"])
+        if "rule" in tr:
+            section(where, tr["rule"], tr.get("rule_section"))
+    seen, todo, end_seen = set(), list(starts), False
+    while todo:
+        s = todo.pop()
+        if s in seen or s not in stages:
+            continue
+        seen.add(s)
+        for _, t in edges.get(s, []):
+            if t == "end":
+                end_seen = True
+            else:
+                todo.append(t)
+    for s in stages:
+        if s not in seen:
+            r.fail("stages.%s: no trigger reaches it" % s)
+    if not end_seen:
+        r.fail("`end` is not reachable")
+    if not r.failures:
+        r.ok("%d triggers reach all %d stages, and end" % (len(starts), len(stages)))
+
+    for i, item in enumerate(flow.get("not_in_flow", []) or []):
+        where = "not_in_flow[%d]" % i
+        if not isinstance(item, dict) or not item.get("step") or not item.get("why"):
+            r.fail("%s: give step and why" % where)
+            continue
+        for k in sorted(set(item) - NOT_IN_FLOW_KEYS):
+            r.fail("%s: unknown key %r" % (where, k))
+        if ("drop" in item) != ("paragraph" in item):
+            r.fail("%s: drop and paragraph go together" % where)
+        elif "drop" in item:
+            try:
+                fp = resolve(flow_dir, item["drop"])
+                with open(fp, encoding="utf-8") as f:
+                    lines = f.read().split("\n")
+                hits = [l for l in lines if l.startswith(item["paragraph"])]
+                if len(hits) != 1:
+                    r.fail("%s: %d paragraphs of %s start with %r; want one"
+                           % (where, len(hits), item["drop"], item["paragraph"]))
+            except (FlowError, OSError) as e:
+                r.fail("%s: %s" % (where, e))
+
+    print("(6) merge, end, duties")
+    merge = flow.get("merge")
+    if merge:
+        section("merge", merge.get("rule", ""), merge.get("rule_section"))
+        if "pr-comment" not in merge.get("never_via", []):
+            r.fail("merge.never_via must name pr-comment: a PR comment never orders a merge")
+    never = flow.get("end", {}).get("never", [])
+    if "merge" not in never:
+        r.fail("end.never must name merge: no stage merges")
+    want = duties_of(fm)
+    if not want:
+        r.fail("FLOW.md has no \"### Runtime duties\" bullets to check against")
+    have = {}
+    for d in flow.get("duties", []):
+        have[d.get("duty")] = d
+        by = d.get("by", "")
+        head, _, rest = by.partition(".")
+        ok = (by == "runtime" and d.get("note")) \
+            or (by in ("roles", "standing_rules", "merge") and by in flow) \
+            or (head in ("stages", "checks", "record", "triggers") and rest in flow.get(head, {}))
+        if not ok:
+            r.fail("duties: %r is held by %r, which is not part of the flow"
+                   " (or `runtime` without a note)" % (d.get("duty"), by))
+    for w in want:
+        if w not in have:
+            r.fail("FLOW.md duty %r has no holder in `duties`" % w)
+    for h in have:
+        if h not in want:
+            r.fail("duties: %r is not a duty in FLOW.md" % h)
+    if want and set(want) == set(have):
+        r.ok("all %d runtime duties of FLOW.md have a holder" % len(want))
+    return r, flow
+
+
+def main(argv):
+    path = os.path.abspath(argv[0]) if argv else DEFAULT
+    r, _ = check(path)
+    print("check-flow: %s, %d warning(s)"
+          % ("FAILED (%d)" % len(r.failures) if r.failures else "passed", len(r.warnings)))
+    return 1 if r.failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

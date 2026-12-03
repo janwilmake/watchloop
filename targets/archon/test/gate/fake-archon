@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""An `archon` for gate-cases.py: records each call in $GATE_CASE/fired and
+starts nothing. `workflow get` answers that no run holds anything."""
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+if args[:2] == ["workflow", "get"]:
+    print(json.dumps({"run": {"status": "completed"}}))
+    sys.exit(0)
+with open(os.path.join(os.environ["GATE_CASE"], "fired"), "a", encoding="utf-8") as f:
+    f.write(json.dumps(args) + "\n")

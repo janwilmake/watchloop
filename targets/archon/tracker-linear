@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""tracker-linear — the Archon pack's tracker command, for Linear.
+
+Validated against a stub only (test/tracker-linear.test.py): it has never
+been run against Linear itself. One read-only `list`, `read` and `search` by
+you against your workspace is the check that remains. Read it before you give
+it a key, and give it the key of a dedicated Linear user who is a member of
+the one team only: the agents run as you and call this command themselves, so
+an agent that a ticket or a comment talks into it can use the key too.
+
+    tracker-linear list                    ready tickets, "<id> <version>" per line, in the order to take them
+    tracker-linear read <id>               the ticket as text: title, status, project, description
+    tracker-linear claim <id>              {"claimed": true|false, "branch": "<gitBranchName>"}
+    tracker-linear search <words>          "<id> <status> <title>" per line, open and recently closed
+    tracker-linear projects                "<project-id> <name>: <summary>" per line
+    tracker-linear create <title> <body-file> <project-id>
+                                           a ticket in the ready status, in that project; prints its id
+
+The rules it carries are ticket-intake's (flows/build/skills/ticket-intake):
+
+  list    2d: the team's tickets in the ready status (Todo; Backlog after it
+          only when nothing in Todo survives and LINEAR_ALLOW_BACKLOG=1), not
+          archived; assignee tiers in order, tier 1 before tier 2, unassigned only
+          with LINEAR_ALLOW_UNASSIGNED=1, anyone else's never; a ticket blocked by
+          one that is not Done or Canceled is dropped; with LINEAR_REPO set, a
+          ticket whose branch already has an open PR is dropped (through `gh`).
+          Then priority (1 Urgent to 4 Low, 0 None last), then the oldest update.
+          The version is the ticket's updatedAt.
+  claim   Step 3: read the ticket again; only while it is still ready and
+          within the tiers, move it to In Progress and assign it to tier 1 in one
+          write, and set LINEAR_DEFAULT_PROJECT when it has no project. A
+          compare-and-set as far as Linear allows: right before the write the
+          ticket is read once more, and when its status or assignee changed
+          since the first read it is not claimed. Linear has no conditional
+          update, so one round trip of a window remains. After the write the
+          ticket must show the status and assignee written, or claim fails.
+
+Not carried (a person or the agent owns them; targets/archon/README.md lists
+them): a ticket that is only a production write or needs an artifact no agent
+has, and a ticket blocked by a draft PR, which the reference cuts as a stack
+layer and this command holds back until its blocker is Done.
+
+Environment:
+  LINEAR_API_KEY           a Linear personal API key (required; a secret: keep
+                           it out of the pack's settings and out of any repo)
+  LINEAR_TEAM              the team key, which is also the ticket prefix (ENG)
+  LINEAR_TIER_IDS          ASSIGNEE_TIER_1_ID[,ASSIGNEE_TIER_2_ID]: user ids
+  LINEAR_ALLOW_UNASSIGNED  1 to take unassigned tickets after the tiers
+  LINEAR_ALLOW_BACKLOG     1 to fall to Backlog when Todo has nothing
+  LINEAR_READY_STATE       default Todo
+  LINEAR_BACKLOG_STATE     default Backlog
+  LINEAR_CLAIMED_STATE     default In Progress
+  LINEAR_DEFAULT_PROJECT   a project id for a claimed ticket that has none
+  LINEAR_REPO              owner/name: drop tickets whose branch has an open PR
+  LINEAR_API_URL           default https://api.linear.app/graphql. Only https:
+                           the key is never sent in clear text. The tests' stub
+                           on 127.0.0.1 is reached over http only with
+                           TRACKER_LINEAR_TEST=1, and only on the loopback.
+
+Exit 0 on success, 1 when Linear refuses or cannot be read, 2 on bad usage.
+Python standard library only.
+"""
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = os.environ.get("LINEAR_API_URL", "https://api.linear.app/graphql")
+PAGE = 100
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+class TrackerError(Exception):
+    pass
+
+
+def env(name, default=None, required=False):
+    v = os.environ.get(name, "")
+    if not v:
+        if required:
+            raise SystemExit(usage("set %s" % name))
+        return default
+    return v
+
+
+def usage(why=""):
+    sys.stderr.write("tracker-linear: %s\n" % why if why else "")
+    sys.stderr.write("usage: tracker-linear list | read <id> | claim <id> | search <words> | projects"
+                     " | create <title> <body-file> <project-id>\n")
+    return 2
+
+
+def api_url():
+    u = urllib.parse.urlsplit(API)
+    if u.scheme == "https" and u.hostname:
+        return API
+    if (u.scheme == "http" and u.hostname in LOOPBACK
+            and os.environ.get("TRACKER_LINEAR_TEST") == "1"):
+        return API
+    raise SystemExit(usage("LINEAR_API_URL must be an https URL: the key is not sent in clear text"))
+
+
+def gql(op, query, variables):
+    url = api_url()
+    body = json.dumps({"operationName": op, "query": query, "variables": variables}).encode()
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json",
+        "Authorization": env("LINEAR_API_KEY", required=True),
+        "User-Agent": "watchloop-tracker-linear",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = json.loads(r.read().decode())
+    except (urllib.error.URLError, ValueError, OSError) as e:
+        raise TrackerError("Linear could not be read: %s" % e)
+    if data.get("errors"):
+        raise TrackerError("Linear: %s" % "; ".join(e.get("message", "?") for e in data["errors"]))
+    return data.get("data") or {}
+
+
+ISSUE_FIELDS = """identifier title description branchName priority updatedAt archivedAt
+  state { id name type } assignee { id name } project { id name }
+  inverseRelations { nodes { type issue { identifier state { type } } } }"""
+
+
+def team():
+    key = env("LINEAR_TEAM", required=True)
+    d = gql("Team", """query Team($key: String!) {
+      teams(filter: {key: {eq: $key}}) { nodes { id key states { nodes { id name type } } } } }""", {"key": key})
+    nodes = (d.get("teams") or {}).get("nodes") or []
+    if len(nodes) != 1:
+        raise TrackerError("no team with the key %s" % key)
+    return nodes[0]
+
+
+def state_id(t, name):
+    for s in t["states"]["nodes"]:
+        if s["name"] == name:
+            return s["id"]
+    raise TrackerError("team %s has no status %r" % (t["key"], name))
+
+
+def tiers():
+    return [x.strip() for x in (env("LINEAR_TIER_IDS", "") or "").split(",") if x.strip()]
+
+
+def tier_of(issue):
+    """0, 1, … for the assignee tiers, len(tiers) for unassigned when allowed, None to never take it."""
+    ts = tiers()
+    a = issue.get("assignee")
+    if a is None:
+        return len(ts) if env("LINEAR_ALLOW_UNASSIGNED", "0") == "1" else None
+    return ts.index(a["id"]) if a["id"] in ts else None
+
+
+def blocked(issue):
+    for rel in (issue.get("inverseRelations") or {}).get("nodes", []):
+        if rel.get("type") == "blocks" and rel["issue"]["state"]["type"] not in ("completed", "canceled"):
+            return True
+    return False
+
+
+def open_branches():
+    repo = env("LINEAR_REPO")
+    if not repo:
+        return set()
+    try:
+        out = subprocess.run(["gh", "pr", "list", "--repo", repo, "--state", "open", "--limit", "500",
+                              "--json", "headRefName"], capture_output=True, text=True, timeout=120, check=True)
+        return {p["headRefName"] for p in json.loads(out.stdout)}
+    except (subprocess.SubprocessError, OSError, ValueError) as e:
+        raise TrackerError("open PRs could not be read: %s" % e)
+
+
+def paged(op, query, field, variables):
+    """Every node of a connection, page after page: a team with many tickets loses none."""
+    out, after = [], None
+    for _ in range(1000):
+        d = gql(op, query, dict(variables, first=PAGE, after=after))
+        conn = d.get(field) or {}
+        out += conn.get("nodes") or []
+        info = conn.get("pageInfo") or {}
+        if not info.get("hasNextPage"):
+            return out
+        after = info.get("endCursor")
+        if not after:
+            raise TrackerError("Linear said there is a next page of %s, but gave no cursor" % field)
+    raise TrackerError("more than %d pages of %s" % (1000, field))
+
+
+def issues_in(state):
+    nodes = paged("Ready", """query Ready($key: String!, $state: String!, $first: Int!, $after: String) {
+      issues(first: $first, after: $after, includeArchived: false,
+             filter: {team: {key: {eq: $key}}, state: {name: {eq: $state}}}) {
+        nodes { %s } pageInfo { hasNextPage endCursor } } }""" % ISSUE_FIELDS, "issues",
+                  {"key": env("LINEAR_TEAM", required=True), "state": state})
+    return [i for i in nodes if not i.get("archivedAt") and i["state"]["name"] == state]
+
+
+def take(issues, busy):
+    out = [i for i in issues if tier_of(i) is not None and not blocked(i) and i.get("branchName") not in busy]
+    out.sort(key=lambda i: (tier_of(i), i["priority"] or 5, i["updatedAt"]))
+    return out
+
+
+def cmd_list():
+    team()  # an unknown team fails here, not as an empty list
+    busy = open_branches()
+    got = take(issues_in(env("LINEAR_READY_STATE", "Todo")), busy)
+    if not got and env("LINEAR_ALLOW_BACKLOG", "0") == "1":
+        got = take(issues_in(env("LINEAR_BACKLOG_STATE", "Backlog")), busy)
+    for i in got:
+        print("%s %s" % (i["identifier"], i["updatedAt"]))
+
+
+def issue(ident):
+    d = gql("Issue", "query Issue($id: String!) { issue(id: $id) { id %s } }" % ISSUE_FIELDS, {"id": ident})
+    if not d.get("issue"):
+        raise TrackerError("no ticket %s" % ident)
+    return d["issue"]
+
+
+def cmd_read(ident):
+    i = issue(ident)
+    print("# %s %s" % (i["identifier"], i["title"]))
+    print("status: %s" % i["state"]["name"])
+    print("project: %s" % ((i.get("project") or {}).get("name") or "none"))
+    print("branch: %s" % (i.get("branchName") or ""))
+    print()
+    print(i.get("description") or "")
+
+
+def cmd_claim(ident):
+    ready = [env("LINEAR_READY_STATE", "Todo")]
+    if env("LINEAR_ALLOW_BACKLOG", "0") == "1":
+        ready.append(env("LINEAR_BACKLOG_STATE", "Backlog"))
+    i = issue(ident)
+    ts = tiers()
+    if i["state"]["name"] not in ready or tier_of(i) is None or not ts:
+        print(json.dumps({"claimed": False, "branch": ""}))
+        return
+    t = team()
+    patch = {"stateId": state_id(t, env("LINEAR_CLAIMED_STATE", "In Progress")), "assigneeId": ts[0]}
+    if not i.get("project") and env("LINEAR_DEFAULT_PROJECT"):
+        patch["projectId"] = env("LINEAR_DEFAULT_PROJECT")
+
+    def held(x):
+        return (x["state"]["id"], (x.get("assignee") or {}).get("id"))
+    # Compare, then set: the status and assignee read first must still be there.
+    now = issue(ident)
+    if held(now) != held(i):
+        sys.stderr.write("tracker-linear: %s changed while it was being claimed (%s, %s); not taken\n"
+                         % (ident, now["state"]["name"], (now.get("assignee") or {}).get("name") or "unassigned"))
+        print(json.dumps({"claimed": False, "branch": ""}))
+        return
+    d = gql("Claim", """mutation Claim($id: String!, $input: IssueUpdateInput!) {
+      issueUpdate(id: $id, input: $input) { success issue { branchName state { id } assignee { id } } } }""",
+            {"id": i["id"], "input": patch})
+    res = d.get("issueUpdate") or {}
+    got = res.get("issue") or {}
+    if not res.get("success"):
+        raise TrackerError("Linear did not claim %s" % ident)
+    if (got.get("state") or {}).get("id") != patch["stateId"] or (got.get("assignee") or {}).get("id") != ts[0]:
+        raise TrackerError("Linear's reply does not show %s claimed; look at the ticket" % ident)
+    print(json.dumps({"claimed": True, "branch": got.get("branchName") or i.get("branchName") or ""}))
+
+
+def cmd_search(words):
+    d = gql("Search", """query Search($term: String!, $key: String!) {
+      searchIssues(term: $term, first: 20, includeArchived: false, filter: {team: {key: {eq: $key}}}) {
+        nodes { identifier title state { name } } } }""", {"term": words, "key": env("LINEAR_TEAM", required=True)})
+    for i in (d.get("searchIssues") or {}).get("nodes", []):
+        print("%s %s %s" % (i["identifier"], i["state"]["name"].replace(" ", "-"), i["title"]))
+
+
+def cmd_projects():
+    nodes = paged("Projects", """query Projects($key: String!, $first: Int!, $after: String) {
+      projects(first: $first, after: $after, includeArchived: false,
+               filter: {accessibleTeams: {some: {key: {eq: $key}}}}) {
+        nodes { id name description } pageInfo { hasNextPage endCursor } } }""", "projects",
+                  {"key": env("LINEAR_TEAM", required=True)})
+    for p in nodes:
+        print("%s %s: %s" % (p["id"], p["name"], " ".join((p.get("description") or "").split())))
+
+
+def cmd_create(title, body_file, project):
+    with open(body_file, encoding="utf-8") as f:
+        body = f.read()
+    t = team()
+    d = gql("Create", """mutation Create($input: IssueCreateInput!) {
+      issueCreate(input: $input) { success issue { identifier } } }""", {"input": {
+        "teamId": t["id"], "title": title, "description": body,
+        "stateId": state_id(t, env("LINEAR_READY_STATE", "Todo")), "projectId": project}})
+    res = d.get("issueCreate") or {}
+    if not res.get("success"):
+        raise TrackerError("Linear did not create the ticket")
+    print(res["issue"]["identifier"])
+
+
+def main(argv):
+    if not argv:
+        return usage()
+    cmd, args = argv[0], argv[1:]
+    want = {"list": 0, "read": 1, "claim": 1, "search": 1, "projects": 0, "create": 3}
+    if cmd not in want or len(args) != want[cmd]:
+        return usage("%s takes %d argument(s)" % (cmd, want.get(cmd, 0)) if cmd in want else "unknown call %r" % cmd)
+    if cmd == "create" and not args[2]:
+        return usage("create needs a project: every ticket has one")
+    try:
+        {"list": cmd_list, "read": cmd_read, "claim": cmd_claim, "search": cmd_search,
+         "projects": cmd_projects, "create": cmd_create}[cmd](*args)
+    except TrackerError as e:
+        sys.stderr.write("tracker-linear: %s\n" % e)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
