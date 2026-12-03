@@ -33,7 +33,7 @@ inputs:
   tracker:
     type: string
     default: ""
-    description: "The tracker command: `<tracker> list | read <id> | claim <id> | search <words> | projects | create <title> <body-file> <project-id>`. targets/archon/README.md has the contract, and targets/archon/tracker-linear implements it for Linear. Empty: no ticket is taken."
+    description: "The tracker command: `<tracker> list | read <id> | claim <id> | search <words> | projects | create <title> <body-file> <project-id>`. targets/archon/README.md has the contract, and targets/shared/tracker-linear implements it for Linear. Empty: no ticket is taken."
   log_authors:
     type: string
     default: ""

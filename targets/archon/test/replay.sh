@@ -11,7 +11,8 @@
 #      the flow generates (the run's pack was generated from this commit's flow).
 #   3. gate-cases.py: the pack's node scripts on recorded replies (forks,
 #      strangers' comments, a stuck stage).
-#   4. tracker-linear.test.py: tracker-linear against a stub of Linear.
+#   4. targets/shared/test/tracker-linear.test.py: tracker-linear against a
+#      stub of Linear.
 #
 # classify-draft.sh defaults to the core's checks/classify-draft.sh; pass the
 # path of a pinned copy to use that one. Exit 0 when every verdict matches.
@@ -64,6 +65,6 @@ exec 3<&-
 "$root/tools/build-target" --check || fail=1
 # The pack's own decisions (B1, B2) and the Linear tracker, offline.
 python3 "$here/gate-cases.py" || fail=1
-python3 "$here/tracker-linear.test.py" || fail=1
+python3 "$here/../../shared/test/tracker-linear.test.py" || fail=1
 [ "$fail" = 0 ] && echo "replay: $n verdicts match ($later of them as a later rule changed them); the gate cases and the tracker pass" || echo "replay: FAILED"
 exit "$fail"

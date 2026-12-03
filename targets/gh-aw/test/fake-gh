@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""A `gh` for ghaw-cases.py: serves, and records writes to, one PR in $GATE_CASE.
+
+  gh api user [--jq .login]                         $GATE_LOGIN
+  gh api repos/<r>/pulls/<n>                        pull.json
+  gh api repos/<r>/issues/<n>/comments… [--jq q]    comments.json (q through jq)
+  gh api repos/<r>/pulls/<n>/reviews…               reviews.json
+  gh api repos/<r>/pulls/<n>/comments…              line-comments.json, or none
+  gh api graphql … (lastEditedAt)                   each comment's last_edited_at, from comments.json
+  gh api -X POST repos/<r>/issues/<n>/comments -F body=@<file>
+  gh api -X PATCH repos/<r>/issues/comments/<id> -F body=@<file>
+                                                    a comment by $GATE_LOGIN, written to comments.json
+  gh pr list … [--head <branch>]                    prs.json (those on <branch>)
+  gh pr view <n> … --json headRefOid|body --jq …
+  gh pr ready <n> … [--undo]                        pull.json and prs.json leave draft
+                                                    (or go back to it)
+  gh workflow run <file> … -f k=v …                 recorded only: no workflow runs; the run is
+                                                    added to dispatched.json, queued, named as the
+                                                    workflow's run-name names it (exit 1, and no
+                                                    run, while $GATE_CASE/workflow-fail exists)
+  gh run list --workflow <file> … --json …          runs.json, [] when there is none
+  gh api [--paginate] repos/<r>/actions/workflows/<file>/runs?…created=>=<t>…
+                                                    {workflow_runs}: dispatched.json and runs.json,
+                                                    that workflow's (by title), created at or after <t>;
+                                                    total_count from $GATE_CASE/runs-total when set
+
+Another writer, by hand: while $GATE_CASE/race.json lists {"when": <text>,
+"append": <text>, "times": <n>}, a POST or PATCH whose body holds <text> is
+lost to a writer that read the comment before it: the comment ends up as it
+was, plus <append>. Each hit counts one of <n> down.
+
+A failing read, by hand: $GATE_COMMENTS_READ_FAILS=always fails every read of
+a PR's comments (exit 1); =after-write fails them once the case has had a
+POST or PATCH (each is listed in $GATE_CASE/writes.json).
+$GATE_COMMENT_WRITE_AMBIGUOUS=<text>: a POST or PATCH whose body holds <text>
+is written, but answered with an error, as when the answer is lost: the
+caller cannot tell whether it was written.
+
+Every call is appended to $GATE_CASE/gh-calls. Anything else exits 1: these
+tests reach no network and no repository.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+
+case = os.environ["GATE_CASE"]
+args = sys.argv[1:]
+with open(os.path.join(case, "gh-calls"), "a", encoding="utf-8") as f:
+    f.write(json.dumps(args) + "\n")
+NOW = os.environ.get("CLASSIFY_NOW", "2026-12-02T10:00:00Z")
+# A write is stamped with the wall clock, as lo-log.sh stamps its entries: a log
+# comment is never older than the entries in it.
+import datetime
+WRITTEN = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def load(name):
+    with open(os.path.join(case, name), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def runs_file(name):
+    """A list kept in a file: none yet when the file is missing or empty (the
+    tests empty a case's files between runs instead of removing them)."""
+    p = os.path.join(case, name)
+    return load(name) if os.path.exists(p) and os.path.getsize(p) else []
+
+
+def save(name, data):
+    with open(os.path.join(case, name), "w", encoding="utf-8") as f:
+        json.dump(data, f)
+
+
+def opt(name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+def reply(data):
+    q = opt("--jq")
+    text = json.dumps(data)
+    if q is None:
+        sys.stdout.write(text)
+    else:
+        p = subprocess.run(["jq", "-c", "-r", q], input=text, capture_output=True, text=True)
+        if p.returncode:
+            sys.stderr.write(p.stderr)
+            sys.exit(1)
+        sys.stdout.write(p.stdout)
+    sys.exit(0)
+
+
+def lost_answer(body):
+    """$GATE_COMMENT_WRITE_AMBIGUOUS: the write is done, but its answer is an error."""
+    text = os.environ.get("GATE_COMMENT_WRITE_AMBIGUOUS")
+    if text and text in body:
+        sys.stderr.write("fake-gh: HTTP 502: the answer was lost (the comment was written)\n")
+        sys.exit(1)
+
+
+def raced(old, new):
+    """What another writer leaves in the comment, or `new` when no race is set."""
+    p = os.path.join(case, "race.json")
+    if not os.path.exists(p):
+        return new
+    races = load("race.json")
+    for r in races:
+        if r.get("times", 0) > 0 and r["when"] in new:
+            r["times"] -= 1
+            save("race.json", races)
+            return (old.rstrip() + "\n\n" + r["append"]) if r.get("append") else old
+    return new
+
+
+def body_arg():
+    for i, a in enumerate(args):
+        if a == "-F" and args[i + 1].startswith("body=@"):
+            with open(args[i + 1][len("body=@"):], encoding="utf-8") as f:
+                return f.read()
+    sys.stderr.write("fake-gh: a write without -F body=@<file>\n")
+    sys.exit(1)
+
+
+login = os.environ.get("GATE_LOGIN", "acme-dev")
+if args[:2] == ["api", "user"]:
+    reply({"login": login}) if "--jq" in args else print(login)
+    sys.exit(0)
+if args[:2] == ["api", "graphql"]:
+    # pr-gate.sh's read of when each comment was last edited: a comment's
+    # last_edited_at, or, when it has none, its updated_at if that differs
+    # from created_at (how the recorded REST replies show an edit). It fails
+    # as the REST read of the comments does.
+    fails = os.environ.get("GATE_COMMENTS_READ_FAILS", "")
+    if fails == "always" or (fails == "after-write" and runs_file("writes.json")):
+        sys.stderr.write("fake-gh: HTTP 502: the comments could not be read\n")
+        sys.exit(1)
+    nodes = [{"databaseId": c["id"],
+              "lastEditedAt": c["last_edited_at"] if "last_edited_at" in c else
+              (c.get("updated_at") if c.get("updated_at") and c.get("updated_at") != c.get("created_at") else None)}
+             for c in load("comments.json")]
+    json.dump({"data": {"repository": {"pullRequest": {"comments": {
+        "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}}, sys.stdout)
+    sys.exit(0)
+
+
+def wf_of(f):
+    f = f[len("watchloop-"):]
+    return f[:-len(".lock.yml")] if f.endswith(".lock.yml") else f[:-len(".yml")]
+
+
+def title(wf, i):
+    """The run-name of the generated workflows (checked against them in ghaw-cases.py)."""
+    if wf == "implement":
+        return "watchloop implement %s %s" % (i.get("ticket", ""), i.get("branch", ""))
+    return "watchloop %s #%s %s [%s] %s" % (wf, i.get("pr", ""), i.get("key", ""), i.get("slot", ""), i.get("nonce", ""))
+
+
+if args[:1] == ["api"]:
+    method = opt("-X") or "GET"
+    path = next(a for a in args[1:] if a.startswith("repos/"))
+    m = re.fullmatch(r"repos/[^/]+/[^/]+/actions/workflows/([^/?]+)/runs(\?.*)?", path)
+    if method == "GET" and m:
+        q = urllib.parse.parse_qs((m.group(2) or "?")[1:])
+        since = q.get("created", [">=0"])[0]
+        since = since[2:] if since.startswith(">=") else "0"
+        wf = wf_of(m.group(1))
+        old = [{"display_title": r.get("displayTitle", ""), "status": r.get("status", "completed"),
+                "conclusion": r.get("conclusion"), "created_at": r.get("createdAt", WRITTEN), "event": "workflow_dispatch"}
+               for r in runs_file("runs.json")]
+        mine = runs_file("dispatched.json")
+        rs = [r for r in old + mine if r["display_title"].startswith("watchloop %s " % wf) and r["created_at"] >= since]
+        # $GATE_CASE/runs-total: the count the API reports when it pages fewer (its 1,000-result limit).
+        t = os.path.join(case, "runs-total")
+        total = int(open(t).read().strip()) if os.path.exists(t) and os.path.getsize(t) else len(rs)
+        reply({"total_count": total, "workflow_runs": rs})
+    if method == "GET":
+        if re.fullmatch(r"repos/[^/]+/[^/]+/pulls/\d+", path):
+            reply(load("pull.json"))
+        if re.match(r"repos/[^/]+/[^/]+/issues/\d+/comments(\?|$)", path):
+            fails = os.environ.get("GATE_COMMENTS_READ_FAILS", "")
+            if fails == "always" or (fails == "after-write" and runs_file("writes.json")):
+                sys.stderr.write("fake-gh: HTTP 502: the comments could not be read\n")
+                sys.exit(1)
+            reply(load("comments.json"))
+        if re.match(r"repos/[^/]+/[^/]+/pulls/\d+/reviews(\?|$)", path):
+            reply(load("reviews.json"))
+        if re.match(r"repos/[^/]+/[^/]+/pulls/\d+/comments(\?|$)", path):
+            reply(runs_file("line-comments.json"))
+    if method in ("POST", "PATCH"):
+        save("writes.json", runs_file("writes.json") + [method])
+    if method == "POST" and re.fullmatch(r"repos/[^/]+/[^/]+/issues/\d+/comments", path):
+        cs = load("comments.json")
+        new = {"id": 9000000000 + len(cs), "user": {"login": login, "type": "Bot" if login.endswith("[bot]") else "User"},
+               "body": body_arg(), "created_at": WRITTEN, "updated_at": WRITTEN, "author_association": "NONE"}
+        save("comments.json", cs + [new])
+        lost_answer(new["body"])
+        reply(dict(new, html_url="https://github.invalid/c/%d" % new["id"]))
+    m = re.fullmatch(r"repos/[^/]+/[^/]+/issues/comments/(\d+)", path)
+    if method == "PATCH" and m:
+        cs = load("comments.json")
+        hit = [c for c in cs if str(c["id"]) == m.group(1)]
+        if not hit:
+            sys.exit(1)
+        hit[0]["body"] = raced(hit[0]["body"], body_arg())
+        hit[0]["updated_at"] = WRITTEN
+        save("comments.json", cs)
+        lost_answer(hit[0]["body"])
+        reply(dict(hit[0], html_url="https://github.invalid/c/%s" % m.group(1)))
+if args[:2] == ["pr", "list"]:
+    prs = load("prs.json")
+    if opt("--head") is not None:
+        prs = [x for x in prs if x.get("headRefName") == opt("--head")]
+    reply(prs)
+if args[:2] == ["pr", "view"] and opt("--json") == "headRefOid":
+    reply({"headRefOid": load("pull.json")["head"]["sha"]})
+if args[:2] == ["pr", "view"] and opt("--json") == "body":
+    reply({"body": load("pull.json")["body"]})
+if args[:2] == ["pr", "ready"]:
+    draft = "--undo" in args
+    p = load("pull.json")
+    p["draft"] = draft
+    save("pull.json", p)
+    save("prs.json", [dict(x, isDraft=draft) for x in load("prs.json")])
+    sys.exit(0)
+if args[:2] == ["workflow", "run"]:
+    if os.path.exists(os.path.join(case, "workflow-fail")):
+        sys.exit(1)
+    inputs = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a == "-f")
+    mine = runs_file("dispatched.json")
+    save("dispatched.json", mine + [{"display_title": title(wf_of(args[2]), inputs), "status": "queued",
+                                     "conclusion": None, "created_at": WRITTEN, "event": "workflow_dispatch"}])
+    sys.exit(0)
+if args[:2] == ["run", "list"]:
+    reply(runs_file("runs.json"))
+sys.stderr.write("fake-gh: no reply for %s\n" % " ".join(args))
+sys.exit(1)

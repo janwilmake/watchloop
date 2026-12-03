@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""tracker-linear.test.py — targets/archon/tracker-linear against a stub of Linear.
+"""tracker-linear.test.py — targets/shared/tracker-linear against a stub of Linear.
 
 A GraphQL stub on 127.0.0.1 holds one team and its tickets, answers the
 operations tracker-linear sends (by operation name), and checks the key on
 every request. Nothing reaches Linear: this is the only validation the command
 has. A fake `gh` serves the open PRs for LINEAR_REPO. Exit 0 when every case
-passes. Python standard library only.
+passes. Python standard library only. Each run writes its fake `gh` into a new
+folder in watchloop-tracker-linear-test (this user's own, mode 700), under
+$RUNNER_TEMP in GitHub Actions, ${XDG_CACHE_HOME:-~/.cache}/watchloop
+elsewhere; nothing is deleted.
 """
 import json
 import os
@@ -18,6 +21,23 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 CMD = os.path.join(os.path.dirname(HERE), "tracker-linear")
 KEY = "lin_api_stub"
+
+
+def own_base():
+    """<base>/watchloop-tracker-linear-test, where <base> is $RUNNER_TEMP or
+    ${XDG_CACHE_HOME:-~/.cache}/watchloop: made mode 700, and refused when it
+    is a link or another user's. <base> itself is left as it is."""
+    import stat
+    base = os.environ.get("RUNNER_TEMP") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "watchloop")
+    os.makedirs(base, exist_ok=True)
+    path = os.path.join(base, "watchloop-tracker-linear-test")
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        sys.exit("%s is not a folder of this user's own" % path)
+    os.chmod(path, 0o700)
+    return path
 
 STATES = {"Todo": ("s-todo", "unstarted"), "Backlog": ("s-backlog", "backlog"),
           "In Progress": ("s-prog", "started"), "Done": ("s-done", "completed")}
@@ -96,11 +116,12 @@ class Stub:
                 self.on_issue(v["id"])
             t = self.tickets.get(v["id"])
             return {"issue": None if t is None else self.view(t)}
-        if op == "Claim":
+        if op in ("Claim", "Unclaim"):
             t = next(x for x in self.tickets.values() if x["id"] == v["id"])
             inp = v["input"]
             t["state"] = next(n for n, (i, _) in STATES.items() if i == inp["stateId"])
-            t["assignee"] = inp["assigneeId"]
+            if "assigneeId" in inp:
+                t["assignee"] = inp["assigneeId"]
             if "projectId" in inp:
                 t["project"] = inp["projectId"]
             return {"issueUpdate": {"success": True, "issue": {
@@ -160,7 +181,7 @@ def ok(name, cond, detail=""):
 def main():
     stub = Stub()
     srv = serve(stub)
-    work = tempfile.mkdtemp(prefix="tracker-linear.")
+    work = tempfile.mkdtemp(prefix="tracker-linear.", dir=own_base())
     with open(os.path.join(work, "gh"), "w") as f:
         f.write('#!/bin/sh\necho \'[{"headRefName": "eng-11-ticket"}]\'\n')
     os.chmod(os.path.join(work, "gh"), 0o755)
@@ -220,6 +241,20 @@ def main():
        and [c for c, _ in stub.calls].count("Claim") == before and stub.tickets["ENG-2"]["assignee"] == "u-9",
        out + err)
     stub.tickets["ENG-2"]["assignee"] = "u-1"
+
+    # unclaim: ENG-1 is as claim left it (In Progress, tier 1).
+    code, out, err = run("unclaim", "ENG-1")
+    ok("unclaim: a claimed ticket goes back to the ready status, still tier 1's",
+       code == 0 and json.loads(out) == {"unclaimed": True} and stub.tickets["ENG-1"]["state"] == "Todo"
+       and stub.tickets["ENG-1"]["assignee"] == "u-1", out + err + str(stub.tickets["ENG-1"]))
+    stub.tickets["ENG-1"]["state"] = "In Progress"
+    stub.tickets["ENG-1"]["assignee"] = "u-9"
+    before = [c for c, _ in stub.calls].count("Unclaim")
+    code, out, err = run("unclaim", "ENG-1")
+    ok("unclaim: a ticket a person took is left alone, not written, exit 3",
+       code == 3 and json.loads(out) == {"unclaimed": False} and stub.tickets["ENG-1"]["state"] == "In Progress"
+       and [c for c, _ in stub.calls].count("Unclaim") == before, out + err)
+    stub.tickets["ENG-1"]["assignee"] = "u-1"
 
     code, out, _ = run("search", "ticket 3")
     ok("search: <id> <status> <title>, the status one word", out.strip() == "ENG-3 In-Progress Ticket 3", out)

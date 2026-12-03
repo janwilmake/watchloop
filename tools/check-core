@@ -246,8 +246,9 @@ def check_private():
 
 # Each target's offline tests (no model, no network): what its own code decides.
 TARGET_TESTS = [["checks/test/feedback-cross.py"],
-                ["targets/archon/test/gate-cases.py"], ["targets/archon/test/tracker-linear.test.py"],
-                ["tools/validate-warp"], ["targets/warp/test/warp-cases.py"]]
+                ["targets/archon/test/gate-cases.py"], ["targets/shared/test/tracker-linear.test.py"],
+                ["tools/validate-warp"], ["targets/warp/test/warp-cases.py"],
+                ["targets/gh-aw/test/ghaw-cases.py"]]
 
 
 def check_flow_and_targets():

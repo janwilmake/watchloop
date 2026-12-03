@@ -71,6 +71,8 @@ The mechanics — the shell gate, and how the loop tells your comments from its 
 are in [`HOW-IT-WORKS.md`](./HOW-IT-WORKS.md). To drive the same flow from another
 runtime (Archon, Warp Factories, GitHub Agentic Workflows), start at
 [`checks/README.md`](./checks/README.md): the draft gates as one deterministic check.
+[`TARGETS.md`](./TARGETS.md) compares the targets built from the flow,
+capability by capability.
 
 ## Who this is for
 

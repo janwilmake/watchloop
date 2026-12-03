@@ -8,7 +8,7 @@ It never merges.
 `pack/` is generated: `tools/build-target archon` writes it from `flows/build`
 (flow.yaml, the briefs and the skills) and from `checks/pr-gate.sh`, and
 `tools/build-target --check` (run by `tools/check-core`) fails when it is stale.
-Edit the flow or `src/`, never the pack.
+Edit the flow or `checks/pr-gate.sh`, never the pack.
 
 ## What is in the pack
 
@@ -25,7 +25,7 @@ path (`$PACK_DIR/.shared/skills/…`), the verdict the node answers with
 reviewer's session (`context: { resume: review }`); nothing else shares one.
 
 `.shared/bin/pr-gate.sh` is the pack's copy of `checks/pr-gate.sh`, which the
-Warp target shares. It is the pack's one program of its own, with no model.
+Warp and gh-aw targets share. It is the pack's one program of its own, with no model.
 Every node that reads a PR calls it: the polls, the start of `build-pr`, and
 the router, which runs the pinned `classify-draft.sh` through it. So they all
 apply one definition of "the loop's PR" and of "an unanswered comment".
@@ -90,6 +90,14 @@ These hold with no setting, on a public repository too.
   call with `gh auth token` or a bare `git push` with an upstream set pass the
   rules. The agents' copy of `draft-means-something` leaves out its merge
   procedure.
+- **A node's output is data in a bash node.** A bash node takes another
+  node's output field only as a whole assignment (`why=$held.output.why`).
+  Archon quotes the value itself: a string in single quotes, each `'` as
+  `'\''`, a number or boolean raw. So a reason or a request with an
+  apostrophe, `$( )` or backticks stays one value and never runs.
+  `archon validate` warns about any other form, and the pack has none.
+  `test/gate-cases.py` quotes as Archon 0.18.0 does and passes a `why` with
+  an apostrophe and shell syntax through.
 
 ## Install
 
@@ -99,6 +107,8 @@ Needs Archon 0.18.0 or later with the claude provider, the `claude` CLI logged i
 1. **The core, pinned and clean.** Check out a release of watchloop somewhere the
    PRs never touch: `git clone --branch <tag> https://github.com/janwilmake/watchloop ~/watchloop-core`,
    with `<tag>` the first release that has both `checks/` and `targets/archon/`.
+   No release has them yet: until one is tagged, clone `main` and check out a
+   commit that has them (`git -C ~/watchloop-core checkout <sha>`).
    The router runs its `checks/classify-draft.sh`, and every agent writes the log
    through its `lo-log.sh` (checks/README.md: a pinned copy, never the PR's own
    checkout). Use a clean checkout, not a live watchloop install: `lo-log.sh`
@@ -170,9 +180,11 @@ The pack reads no tracker itself. `tracker` names a command that answers:
 | `<tracker> projects` | `<project-id> <name>: <summary>` per line | the steward picks the ticket's project ("Every ticket has a project") |
 | `<tracker> create <title> <body-file> <project-id>` | the new ticket's id | the steward's "a ticket" answer (2a): ready status, in that project |
 
-**For Linear: `tracker-linear`.** It implements the contract against Linear's
-GraphQL API with a personal API key. **Validated against a stub only**
-(`test/tracker-linear.test.py`): it has not yet been run against real Linear.
+**For Linear: [`tracker-linear`](../shared/tracker-linear)**, in
+`targets/shared/` because the Warp and gh-aw targets ship it too. It
+implements the contract against Linear's GraphQL API with a personal API key.
+**Validated against a stub only**
+(`targets/shared/test/tracker-linear.test.py`): it has not yet been run against real Linear.
 One read-only `list`, `read <id>` and `search <words>` by you against your
 workspace is the check that remains; read it before you give it a key.
 
@@ -288,14 +300,17 @@ What the flow asks for, and how the pack does it.
   (outcome `stopped`); the log author's own plain comment is a request; a
   note that copies a stuck record neither holds nor releases a PR; a
   pack built with `--protect` denies that branch too.
-- `test/tracker-linear.test.py`, offline: `tracker-linear` against a stub of
+- `targets/shared/test/tracker-linear.test.py`, offline: `tracker-linear` against a stub of
   Linear's API: the order of `list`, every page past 250, a claim that a
   person beats between the reads, https only.
 - `test/replay.sh`: both, plus the recorded router verdicts and `--check`.
-- `test/` also holds a run of this pack end to end on a sandbox: real Archon,
-  real Claude Code agents on the local login, a fake `gh` and a markdown
-  tracker. `gh` and `git` cannot reach GitHub; an agent's `curl` is not
-  blocked. `test/README.md` says what ran and how to run
-  it again.
+- `test/` also holds a run of an earlier build of this pack (with a
+  `classify-draft.sh` from before the rework rule, the run's pinned `core_dir`)
+  end to end on a sandbox: real Archon, real Claude Code
+  agents on the local login, a fake `gh` and a markdown tracker. `gh` and
+  `git` cannot reach GitHub; an agent's `curl` is not blocked. `pr-gate.sh`
+  and the denied tools changed after that run, which was not repeated; the
+  offline tests above cover the current pack. `test/README.md` says what ran
+  and how to run it again.
 
 `tools/check-core` runs the first two and `tools/build-target --check`.

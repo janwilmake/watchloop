@@ -1,0 +1,7 @@
+# gh-aw v1.2.2: the release binaries the lock files are compiled with, as the
+# release's checksums.txt lists them (https://github.com/github/gh-aw/releases/tag/v1.2.2).
+# CI downloads linux-amd64 and refuses it unless it has this checksum.
+# tools/build-target refuses to build when this file names another release
+# than GHAW_VERSION.
+c2378d85466d29cdbdfebd0e513557b5cbec18d34f44e7cc00c2fa323687a153  linux-amd64
+aac1836c65bc8e2e6866ba4c9513e97b89b146c12e7238e1579996aecf40f610  darwin-arm64

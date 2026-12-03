@@ -1547,6 +1547,7 @@ forbid_names_from:
   - watch-ticket
 
 forbid_names_not:
+  - TARGETS.md
   - checks
   - flows
   - targets

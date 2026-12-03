@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""tracker-linear — the Archon pack's tracker command, for Linear.
+"""tracker-linear — the tracker command for Linear, shared by every target:
+the Archon pack's `tracker` setting points at it, and tools/build-target
+copies it into the Warp factory and the gh-aw repository.
 
 Validated against a stub only (test/tracker-linear.test.py): it has never
 been run against Linear itself. One read-only `list`, `read` and `search` by
@@ -11,6 +13,8 @@ an agent that a ticket or a comment talks into it can use the key too.
     tracker-linear list                    ready tickets, "<id> <version>" per line, in the order to take them
     tracker-linear read <id>               the ticket as text: title, status, project, description
     tracker-linear claim <id>              {"claimed": true|false, "branch": "<gitBranchName>"}
+    tracker-linear unclaim <id>            {"unclaimed": true|false}: a claimed ticket back to ready;
+                                           exit 3 when it was not moved
     tracker-linear search <words>          "<id> <status> <title>" per line, open and recently closed
     tracker-linear projects                "<project-id> <name>: <summary>" per line
     tracker-linear create <title> <body-file> <project-id>
@@ -35,6 +39,12 @@ The rules it carries are ticket-intake's (flows/build/skills/ticket-intake):
           update, so one round trip of a window remains. After the write the
           ticket must show the status and assignee written, or claim fails.
 
+  unclaim For a claim whose work never started (its dispatch failed, or the
+          run opened no PR): only while the ticket is still in the claimed
+          status and assigned to tier 1 (what claim wrote), move it back to the
+          ready status, compare-and-set as claim does. The assignee stays tier 1,
+          which list takes again. A ticket a person moved or took is left alone.
+
 Not carried (a person or the agent owns them; targets/archon/README.md lists
 them): a ticket that is only a production write or needs an artifact no agent
 has, and a ticket blocked by a draft PR, which the reference cuts as a stack
@@ -57,7 +67,8 @@ Environment:
                            on 127.0.0.1 is reached over http only with
                            TRACKER_LINEAR_TEST=1, and only on the loopback.
 
-Exit 0 on success, 1 when Linear refuses or cannot be read, 2 on bad usage.
+Exit 0 on success, 1 when Linear refuses or cannot be read, 2 on bad usage, 3
+when unclaim left the ticket where it was.
 Python standard library only.
 """
 import json
@@ -268,6 +279,33 @@ def cmd_claim(ident):
     print(json.dumps({"claimed": True, "branch": got.get("branchName") or i.get("branchName") or ""}))
 
 
+def cmd_unclaim(ident):
+    i = issue(ident)
+    ts = tiers()
+    claimed = env("LINEAR_CLAIMED_STATE", "In Progress")
+    if not ts or i["state"]["name"] != claimed or (i.get("assignee") or {}).get("id") != ts[0]:
+        sys.stderr.write("tracker-linear: %s is not as claim left it (%s); not moved\n" % (ident, i["state"]["name"]))
+        print(json.dumps({"unclaimed": False}))
+        return 3
+    t = team()
+    ready = state_id(t, env("LINEAR_READY_STATE", "Todo"))
+
+    def held(x):
+        return (x["state"]["id"], (x.get("assignee") or {}).get("id"))
+    now = issue(ident)
+    if held(now) != held(i):
+        sys.stderr.write("tracker-linear: %s changed while it was being moved back; not moved\n" % ident)
+        print(json.dumps({"unclaimed": False}))
+        return 3
+    d = gql("Unclaim", """mutation Unclaim($id: String!, $input: IssueUpdateInput!) {
+      issueUpdate(id: $id, input: $input) { success issue { branchName state { id } assignee { id } } } }""",
+            {"id": i["id"], "input": {"stateId": ready}})
+    res = d.get("issueUpdate") or {}
+    if not res.get("success") or ((res.get("issue") or {}).get("state") or {}).get("id") != ready:
+        raise TrackerError("Linear's reply does not show %s back in the ready status; look at the ticket" % ident)
+    print(json.dumps({"unclaimed": True}))
+
+
 def cmd_search(words):
     d = gql("Search", """query Search($term: String!, $key: String!) {
       searchIssues(term: $term, first: 20, includeArchived: false, filter: {team: {key: {eq: $key}}}) {
@@ -304,18 +342,18 @@ def main(argv):
     if not argv:
         return usage()
     cmd, args = argv[0], argv[1:]
-    want = {"list": 0, "read": 1, "claim": 1, "search": 1, "projects": 0, "create": 3}
+    want = {"list": 0, "read": 1, "claim": 1, "unclaim": 1, "search": 1, "projects": 0, "create": 3}
     if cmd not in want or len(args) != want[cmd]:
         return usage("%s takes %d argument(s)" % (cmd, want.get(cmd, 0)) if cmd in want else "unknown call %r" % cmd)
     if cmd == "create" and not args[2]:
         return usage("create needs a project: every ticket has one")
     try:
-        {"list": cmd_list, "read": cmd_read, "claim": cmd_claim, "search": cmd_search,
-         "projects": cmd_projects, "create": cmd_create}[cmd](*args)
+        rc = {"list": cmd_list, "read": cmd_read, "claim": cmd_claim, "unclaim": cmd_unclaim, "search": cmd_search,
+              "projects": cmd_projects, "create": cmd_create}[cmd](*args)
     except TrackerError as e:
         sys.stderr.write("tracker-linear: %s\n" % e)
         return 1
-    return 0
+    return rc or 0
 
 
 if __name__ == "__main__":

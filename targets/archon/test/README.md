@@ -68,8 +68,9 @@ No model, no Archon, no network. `tools/check-core` runs the first two.
   evidence ends the run `stuck`, and the record holds the PR in the router, the
   drafts poll and a comment's start until a push; an unchanged draft keeps its
   delivery id within the hour, so a failed run is fired again the next hour.
-- `tracker-linear.test.py`: `../tracker-linear` against a stub of Linear's
-  GraphQL API on 127.0.0.1. The only validation that command has.
+- `../../shared/test/tracker-linear.test.py`: `targets/shared/tracker-linear`
+  against a stub of Linear's GraphQL API on 127.0.0.1. The only validation
+  that command has.
 - `replay.sh [path/to/classify-draft.sh]`: passes each recorded GraphQL reply
   through `classify-draft.sh` again and checks the verdicts match, checks the
   pack is the one `tools/build-target` generates, then runs the two above. One

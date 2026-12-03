@@ -441,8 +441,9 @@ longer writes, for a person to delete.
 The targets' shared gate around `classify-draft.sh`, with no model: which PRs
 are the loop's, which comments are a trusted person's unanswered ones, and the
 stuck record. `tools/build-target` copies it into each target (the Archon
-pack's `.shared/bin/`, the Warp factory's `skills/watchloop/scripts/`), and
-its header holds the exact rules. Which feedback needs an answer is one rule, carried byte for byte by
+pack's `.shared/bin/`, the Warp factory's `skills/watchloop/scripts/`, the
+gh-aw repository's `.github/watchloop/`), and its header holds the exact
+rules. Which feedback needs an answer is one rule, carried byte for byte by
 both `classify-draft.sh` and `pr-gate.sh` (`JQ_FEEDBACK`);
 `test/feedback-cross.py` runs every fixture through both and fails when they
 list different comments, or when a `needs-answer` has nothing to answer.
