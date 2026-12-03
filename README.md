@@ -73,6 +73,8 @@ runtime (Archon, Warp Factories, GitHub Agentic Workflows), start at
 [`checks/README.md`](./checks/README.md): the draft gates as one deterministic check.
 [`TARGETS.md`](./TARGETS.md) compares the targets built from the flow,
 capability by capability.
+[`docs/the-flow.md`](./docs/the-flow.md) explains the flow's opinions: what
+each is, why, and what it costs.
 
 ## Who this is for
 
