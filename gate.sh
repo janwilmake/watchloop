@@ -718,12 +718,13 @@ fetch_board() {
     cur=(-f after="$(printf '%s' "$page" | jq -r '.pageInfo.endCursor')")
   done
   # The PRs whose `ci` something reads: the loop's own (REGATE, the drafts
-  # fingerprint) and the adopt candidates, both only off the base `main`, as in
-  # `verdicts` below. A PR with no rollup has no checks at all, which needs no
-  # second call: its verdict is "not-run" with an empty list.
-  for n in $(printf '%s' "$rows" | jq -r --arg m "$PR_MARKER" --arg who "$ADOPT_AUTHORS" '
+  # fingerprint) and the adopt candidates, both only off the base `main` while
+  # the trunk is another branch, as in `verdicts` below. A PR with no rollup has
+  # no checks at all, which needs no second call: its verdict is "not-run" with
+  # an empty list.
+  for n in $(printf '%s' "$rows" | jq -r --arg m "$PR_MARKER" --arg who "$ADOPT_AUTHORS" --arg b "$BASE" '
       ($who | ascii_downcase | split(",") | map(gsub("^ +| +$";"")) | map(select(length>0))) as $w
-      | select(.baseRefName != "main" and .rollupState != null)
+      | select(($b == "main" or .baseRefName != "main") and .rollupState != null)
       | select(((.body // "") | contains($m))
                or (((.author.login // "") | ascii_downcase) as $a | $w | index($a) != null))
       | .number'); do
@@ -741,11 +742,11 @@ fetch_board() {
       after=$(printf '%s' "$page" | jq -r '.pageInfo.endCursor // "null"')
     done
   done
-  BOARD=$(printf '%s' "$rows" | jq -s -c --arg m "$PR_MARKER" --arg who "$ADOPT_AUTHORS" \
+  BOARD=$(printf '%s' "$rows" | jq -s -c --arg m "$PR_MARKER" --arg who "$ADOPT_AUTHORS" --arg b "$BASE" \
       --slurpfile ctx <(printf '%s' "$ctxs") '
       ($who | ascii_downcase | split(",") | map(gsub("^ +| +$";"")) | map(select(length>0))) as $w
       | (reduce $ctx[] as $c ({}; .[$c.n | tostring] += $c.ctx)) as $runs
-      | map(. + (if .baseRefName != "main"
+      | map(. + (if ($b == "main" or .baseRefName != "main")
                     and (((.body // "") | contains($m))
                          or (((.author.login // "") | ascii_downcase) as $a | $w | index($a) != null))
                  then {ciDetail: true, statusCheckRollup: ($runs[.number | tostring] // [])}
@@ -1000,6 +1001,7 @@ probe() {
               else "green" end end ) } ]
       # A release PR from the trunk into main is no work of the loop while the
       # trunk is another branch. Once the trunk IS main, every PR targets it.
+      # fetch_board uses the same rule twice, to pick the PRs whose CI it reads.
       | map(select($b == "main" or .base != "main")) | sort_by(.pr)')
 
   # A stale board never re-drafts: the PR may have been fixed since, and a
