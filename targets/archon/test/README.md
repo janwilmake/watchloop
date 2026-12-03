@@ -50,7 +50,10 @@ the host name and the Archon user id replaced by placeholders:
 
 The run was made with a `classify-draft.sh` from before the rework rule (the
 run's pinned `core_dir`, an unpublished build; `replay.sh` below names the one
-verdict that rule changed).
+verdict that rule changed). The pack has changed
+since: `pr-gate.sh` moved to `checks/` and gained the log record and the
+shared feedback rule, and the agent nodes deny more tools. The run was not
+repeated; the offline tests below cover the current pack.
 
 ## The offline tests
 

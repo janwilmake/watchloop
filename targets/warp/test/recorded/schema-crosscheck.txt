@@ -1,0 +1,35 @@
+# targets/warp/test/schema-crosscheck.py, run 2026-12-03 on warp-factory-examples main e37a1a9 (16 examples)
+# and branch factory/blueprint-pattern-examples-workers 7a677a1 (19 examples, with blueprints).
+# (rerun after the network policies took the runner's package hosts)
+# 1. the generated factory: PyYAML and the subset reader read the same
+  16 documents read the same
+# 2. verdicts on the generated factory and on warp-factory-examples
+  218 documents in 36 definitions, 218 valid by both
+# 3. mutated copies of the generated documents
+  schemaVersion a number                   validate-warp rejects  jsonschema rejects
+  a credential strategy that does not exist validate-warp rejects  jsonschema rejects
+  no repositories                          validate-warp rejects  jsonschema rejects
+  an unknown top-level key                 validate-warp rejects  jsonschema rejects
+  workerDefaults with model and harness    validate-warp rejects  jsonschema rejects
+  workerDefaults with neither              validate-warp rejects  jsonschema rejects
+  a stage with prompt and stages           validate-warp rejects  jsonschema rejects
+  a stage named end                        validate-warp rejects  jsonschema rejects
+  an edge without when                     validate-warp rejects  jsonschema rejects
+  harness auth without secretName          validate-warp rejects  jsonschema rejects
+  a harness type that does not exist       validate-warp rejects  jsonschema rejects
+  a stage and a worker                     validate-warp accepts  jsonschema accepts
+  an unknown provider                      validate-warp rejects  jsonschema rejects
+  an unknown github event                  validate-warp rejects  jsonschema rejects
+  a filter key of another event            validate-warp rejects  jsonschema rejects
+  skip_bots a list                         validate-warp rejects  jsonschema rejects
+  a schedule with seconds                  validate-warp rejects  jsonschema rejects
+  a network policy with an unknown key     validate-warp rejects  jsonschema rejects
+  allowedHosts a string                    validate-warp rejects  jsonschema rejects
+  a worker role that does not exist        validate-warp rejects  jsonschema rejects
+  an idle timeout of 0                     validate-warp rejects  jsonschema rejects
+  a runner without platform                validate-warp rejects  jsonschema rejects
+  memory 6 GB                              validate-warp rejects  jsonschema accepts
+# result
+  schema v1alpha1 sha256 a5b087a76e23; jsonschema 4.26.0; PyYAML 6.0.4
+  only Warp's own keywords reject: mutation: memory 6 GB: $.instanceShape.memoryGb: 6 is not a power of two
+schema-crosscheck: 240 verdicts agree, 0 disagree

@@ -129,8 +129,8 @@
 #     (above); the reference does not look at who edited its log.
 #
 # Feedback (needs-answer), as the fixed gate.sh (fix/feedback-coverage
-# 75cd038, fix/trust-log-and-acks 7d515ab), through one feedback rule that
-# the targets' shared gate is to carry byte for byte (JQ_FEEDBACK below): a review that
+# 75cd038, fix/trust-log-and-acks 7d515ab), through the feedback rule that
+# checks/pr-gate.sh shares byte for byte (JQ_FEEDBACK below): a review that
 # requests changes, has only line comments or only an image counts, an empty
 # approval does not; a comment or review of the loop's login whose 🌙 is only
 # in quoted lines counts, and a 🌙 from anyone else never makes a comment the
@@ -396,13 +396,13 @@ JQ_WHO='
 
 '
 
-# --- the feedback rule: to stay byte for byte the same in every script that judges feedback ---
+# --- the feedback rule: byte for byte the same in checks/classify-draft.sh and checks/pr-gate.sh ---
 # What needs an answer, as the reference gate.sh fixed on fix/feedback-coverage
 # (75cd038) and fix/trust-log-and-acks (7d515ab). Each script turns what it
-# read (GraphQL here, REST in the targets' gate) into items
+# read (GraphQL in classify-draft.sh, REST in pr-gate.sh) into items
 #   {kind: "comment"|"review", id, login, key, bot, assoc, body, at, edited,
 #    state, lines, line_bodies}
-# and each applies this one rule to them, so they cannot disagree. at is the
+# and both apply this one rule to them, so they cannot disagree. at is the
 # date the 14-day window tests: a comment's updatedAt (gate.sh asks for the
 # comments updated since), a review's submittedAt. edited is when a comment
 # was last edited, null when never and for a review (REST shows no edit of a

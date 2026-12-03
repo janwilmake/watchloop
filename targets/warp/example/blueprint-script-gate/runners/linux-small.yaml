@@ -1,0 +1,13 @@
+description: >-
+  This small runner has gh and jq for the draft-gate script. The reviewer
+  reads code and writes findings, so no language toolchain is installed.
+setupCommands:
+  - apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates gh jq
+instanceShape:
+  vcpus: 2
+  memoryGb: 4
+platform:
+  os: linux
+  arch: x86_64
+  linux:
+    dockerImage: ubuntu:24.04

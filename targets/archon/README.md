@@ -6,7 +6,7 @@ finishes it, and promotes it only when `checks/classify-draft.sh` says `ready`.
 It never merges.
 
 `pack/` is generated: `tools/build-target archon` writes it from `flows/build`
-(flow.yaml, the briefs and the skills) and from `src/pr-gate.sh`, and
+(flow.yaml, the briefs and the skills) and from `checks/pr-gate.sh`, and
 `tools/build-target --check` (run by `tools/check-core`) fails when it is stale.
 Edit the flow or `src/`, never the pack.
 
@@ -24,7 +24,8 @@ path (`$PACK_DIR/.shared/skills/…`), the verdict the node answers with
 (`output_format`), and the standing rules appended. The fix pass resumes the
 reviewer's session (`context: { resume: review }`); nothing else shares one.
 
-`.shared/bin/pr-gate.sh` is the pack's one program of its own, with no model.
+`.shared/bin/pr-gate.sh` is the pack's copy of `checks/pr-gate.sh`, which the
+Warp target shares. It is the pack's one program of its own, with no model.
 Every node that reads a PR calls it: the polls, the start of `build-pr`, and
 the router, which runs the pinned `classify-draft.sh` through it. So they all
 apply one definition of "the loop's PR" and of "an unanswered comment".
@@ -48,17 +49,19 @@ These hold with no setting, on a public repository too.
 - **A stage that changes nothing stops.** The router compares each verdict
   with the one before it in the run: the same state, head, log entries,
   newest comment and body means the stage it sent the PR to left nothing the
-  check can read. The run ends `stuck`, the PR is recorded in
+  check can read. A `note` entry does not count as a log entry here: a stage
+  that only writes a note did nothing (`checks/README.md`, the progress rule
+  both targets share). The run ends `stuck`, the PR is recorded in
   `$STATE_DIR/watchloop-build/stuck/`, and no run sends it to that stage again
   until something on the PR changes. Archon lists a stuck PR in
   `archon workflow attention`. The screenshot and split agents are told the
   exact entry the router reads in place of the work (`Not visual:`,
   `Indivisible:`).
-  - **What releases it:** a push, a new log entry, a comment or review by a
-    trusted person (as above) or a log author, or an edit of the PR body. A
-    new verdict state does too.
+  - **What releases it:** a push, a new log entry other than a note, a comment or review by a
+    trusted person (as above), or an edit of the PR body. A new verdict
+    state does too.
   - **What does not:** a stranger's comment or review (so a stranger cannot
-    buy agent runs on a stuck PR), a CI re-run, or a fix on the base branch
+    buy agent runs on a stuck PR), a bot's comment, a CI re-run, or a fix on the base branch
     that leaves the verdict's state as it was. A red-CI `needs-mergeable`
     whose flake is fixed on `main` stays stuck until someone touches the PR.
   - **By hand:** comment on the PR, or empty its record,
@@ -74,15 +77,18 @@ These hold with no setting, on a public repository too.
   node (`strictMcpConfig`).
 - **No merge.** No node merges, and every agent node denies `gh pr merge`, the
   GitHub merge API (`pulls/<n>/merge`, `merges`, GraphQL `mergePullRequest`
-  and auto-merge) and a `git push` to `main`, `master`, `trunk`, `dev`,
+  and auto-merge), closing a PR (`gh pr close`, `state=closed`,
+  `closePullRequest`), approving one (`gh pr review --approve`/`-a`,
+  `APPROVE`), a force-push (`--force`, `-f`, a `+` refspec) and a `git push` to `main`, `master`, `trunk`, `dev`,
   `develop` and the flow's `base_branch` default (`denied_tools`). Archon does
   not fill settings into `denied_tools`, so a configured base branch or a
   repository default branch with another name is denied only in a pack you
-  build for it ("A pack that guards your base branch", under Install). Without
-  that, such a branch is guarded by the standing rules and the branch
-  protection alone. All of it is a speed bump, not a wall: the token can still
-  merge, and `bash -c`, an HTTP call with `gh auth token` or a bare `git push`
-  with an upstream set pass the rules. The agents' copy of `draft-means-something` leaves out its merge
+  build for it: `tools/build-target archon --protect <base> --protect <default>
+  --out <dir>`, and use `<dir>` where these steps name `targets/archon/pack`.
+  Without that, such a branch is guarded by the standing rules and the branch
+  protection alone. All of it is a speed bump, not a wall: the token can still merge, and `bash -c`, an HTTP
+  call with `gh auth token` or a bare `git push` with an upstream set pass the
+  rules. The agents' copy of `draft-means-something` leaves out its merge
   procedure.
 
 ## Install
@@ -147,27 +153,6 @@ Needs Archon 0.18.0 or later with the claude provider, the `claude` CLI logged i
    deleting that one folder, `<project>/.archon/workflows/watchloop-build`, by
    its literal path (`plugin remove` is only for a plugin install). Runs already
    started finish; nothing else is left running.
-
-### A pack that guards your base branch
-
-When the base branch or the repository's default branch is not one of `main`,
-`master`, `trunk`, `dev` and `develop`, build a pack of your own instead of
-step 2, from the same release of watchloop:
-
-```sh
-tools/build-target archon --protect release --protect stable --out ~/watchloop-pack
-```
-
-`--out` writes only to a new or empty directory, or to one an earlier build
-marked (its `.build-target` file), so a rebuild replaces its own pack and
-nothing else. Then, in the project:
-
-1. **Copy** the built directory's contents to `.archon/workflows/watchloop-build/`
-   (`mkdir -p .archon/workflows/watchloop-build && cp -R ~/watchloop-pack/. .archon/workflows/watchloop-build/`).
-2. **Settings** go in `.archon/packs/watchloop-build.yaml`, with the same keys
-   as step 3.
-3. **Bindings:** `archon pack bindings watchloop-build --repo github.com/acme/widgets`,
-   then steps 5 and 6 as written, with these binding files.
 
 No personal-settings step is needed: the pack sets `settingSources: [project]`
 on every agent node itself.
@@ -295,12 +280,14 @@ What the flow asks for, and how the pack does it.
 - `test/gate-cases.py`, offline: the pack's own node scripts on recorded
   replies. A fork's PR with the marker is ignored by both polls and by a
   comment's start; a stranger's comment dispatches nothing while a member's
-  fires the steward once; a stage that left no evidence ends the run `stuck`,
+  fires the steward once; a stage that left no evidence, or only a note, ends the run `stuck`,
   and the record holds the PR in the router, the drafts poll and a comment's
   start until a push or a member's comment, while a stranger's comment and
   review leave it in force; an unchanged draft keeps its delivery id within
   the hour; a steward's start with nothing left to answer runs no agent
-  (outcome `stopped`); a pack built with `--protect` denies that branch too.
+  (outcome `stopped`); the log author's own plain comment is a request; a
+  note that copies a stuck record neither holds nor releases a PR; a
+  pack built with `--protect` denies that branch too.
 - `test/tracker-linear.test.py`, offline: `tracker-linear` against a stub of
   Linear's API: the order of `list`, every page past 250, a claim that a
   person beats between the reads, https only.

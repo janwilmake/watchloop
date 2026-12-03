@@ -1,0 +1,440 @@
+#!/usr/bin/env python3
+"""validate-warp — check a Warp Factories definition offline.
+
+    tools/validate-warp [<factory-dir>]          default: targets/warp/factory
+    tools/validate-warp --fetch                  fetch Warp's schema into the cache
+
+**This is not Warp's validator.** Warp validates a definition on its server
+(scripts/validate_factory_files.py in warp-factory-examples posts the files to
+app.warp.dev). This tool runs two checks of its own, with no network:
+
+  structure  the layout rules Warp's docs state (docs.warp.dev/factories/
+             factory-as-code): one FOREMAN worker, which the blueprint names;
+             model or harness, not both; a runner that exists; blueprint stage
+             names (unique, not start/end/foreman, no `/`), workers that exist,
+             edges to sibling stages or `end`, `end` reachable from `start`,
+             prompt files that exist; an automation's `stage` in the blueprint,
+             and not with `worker`; a five-field cron; skills named as their
+             folder. Always run.
+  schema     Warp's published JSON schemas (draft 2020-12) for factory.yaml,
+             the worker frontmatter, automations and runners, by a small
+             validator of the keywords those schemas use, including Warp's
+             x-warp-power-of-two and x-warp-character-class. The schemas are
+             referenced, not vendored (no license is stated for them):
+             targets/warp/schema.lock names the URL and its sha256, and
+             --fetch keeps a copy in ~/.cache/watchloop (WATCHLOOP_CACHE).
+             Without that copy this check is skipped with a warning.
+
+The YAML is read by tools/check-flow's strict subset, which tools/build-target
+writes; a file outside it fails here even where real YAML would read it.
+Skills, routers, benchmarks and webhooks have no schema to check here.
+
+Exit 0 when the definition passes, 1 when it does not, 2 on an error of this tool.
+Python standard library only.
+"""
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import math
+import os
+import re
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_DIR = os.path.join(ROOT, "targets", "warp", "factory")
+LOCK = os.path.join(ROOT, "targets", "warp", "schema.lock")
+
+_loader = importlib.machinery.SourceFileLoader("check_flow", os.path.join(ROOT, "tools", "check-flow"))
+_spec = importlib.util.spec_from_loader("check_flow", _loader)
+cf = importlib.util.module_from_spec(_spec)
+_loader.exec_module(cf)
+
+
+class ToolError(Exception):
+    pass
+
+
+# --- the schema lock and cache ---------------------------------------------------
+
+def lock():
+    out = {}
+    with open(LOCK, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                k, v = line.split(None, 1)
+                out[k] = v
+    for k in ("version", "url", "sha256"):
+        if k not in out:
+            raise ToolError("%s: no %s line" % (LOCK, k))
+    return out
+
+
+def cache_path(lk):
+    base = os.environ.get("WATCHLOOP_CACHE") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "watchloop")
+    return os.path.join(base, "warp-schema-%s-%s.json" % (lk["version"], lk["sha256"][:12]))
+
+
+def fetch():
+    lk = lock()
+    req = urllib.request.Request(lk["url"], headers={"User-Agent": "schema-check", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        data = r.read()
+    got = hashlib.sha256(data).hexdigest()
+    if got != lk["sha256"]:
+        print("validate-warp: %s now has sha256 %s, not the locked %s. Warp changed its schema:"
+              % (lk["url"], got, lk["sha256"]))
+        print("  read what changed, then update targets/warp/schema.lock and the generated files.")
+        return 1
+    p = cache_path(lk)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "wb") as f:
+        f.write(data)
+    print("validate-warp: %s (sha256 %s) cached at %s" % (lk["url"], got[:12], p))
+    return 0
+
+
+def load_schemas():
+    """The schema documents keyed by file name, or None when no verified copy is cached."""
+    lk = lock()
+    p = cache_path(lk)
+    if not os.path.exists(p):
+        return None, lk
+    with open(p, "rb") as f:
+        data = f.read()
+    if hashlib.sha256(data).hexdigest() != lk["sha256"]:
+        raise ToolError("%s does not match the sha256 in targets/warp/schema.lock" % p)
+    return json.loads(data)["documents"], lk
+
+
+# --- a JSON Schema (2020-12) validator of the keywords Warp's schemas use -----------
+
+KNOWN = {"$ref", "type", "properties", "required", "additionalProperties", "const", "if", "then",
+         "else", "not", "enum", "items", "pattern", "allOf", "oneOf", "anyOf", "minimum", "maximum",
+         "propertyNames", "minItems", "maxItems", "uniqueItems", "minLength", "maxLength",
+         "minProperties", "x-warp-power-of-two", "x-warp-character-class",
+         # annotations: no assertion
+         "$comment", "$schema", "$id", "title", "description", "default", "deprecated", "examples", "$defs"}
+CHAR_CLASSES = {
+    # Letters, digits, spaces, '.', '_' and '-' (the alias field's description).
+    "unicode-letters-numbers-space-dot-underscore-hyphen":
+        lambda s: all(ch.isalpha() or ch.isdigit() or ch in " ._-" for ch in s),
+}
+
+
+def type_ok(v, t):
+    if t == "null":
+        return v is None
+    if t == "boolean":
+        return isinstance(v, bool)
+    if t == "integer":
+        return isinstance(v, int) and not isinstance(v, bool)
+    if t == "number":
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+    if t == "string":
+        return isinstance(v, str)
+    if t == "array":
+        return isinstance(v, list)
+    if t == "object":
+        return isinstance(v, dict)
+    raise ToolError("unknown type %r" % t)
+
+
+def equal(a, b):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    return a == b
+
+
+class Validator:
+    def __init__(self, docs):
+        self.docs = docs
+
+    def resolve(self, ref, doc):
+        file, _, frag = ref.partition("#")
+        doc = file or doc
+        if doc not in self.docs:
+            raise ToolError("$ref to an unknown document %s" % doc)
+        node = self.docs[doc]
+        for part in [p for p in frag.split("/") if p]:
+            node = node[part.replace("~1", "/").replace("~0", "~")]
+        return node, doc
+
+    def errors(self, v, s, doc, path="$"):
+        """Every error of value v against schema s, as 'path: message'."""
+        if s is True:
+            return []
+        if s is False:
+            return ["%s: not allowed here" % path]
+        unknown = set(s) - KNOWN
+        if unknown:
+            raise ToolError("schema keyword(s) this validator does not know: %s" % ", ".join(sorted(unknown)))
+        out = []
+        if "$ref" in s:
+            target, tdoc = self.resolve(s["$ref"], doc)
+            out += self.errors(v, target, tdoc, path)
+        if "type" in s:
+            ts = s["type"] if isinstance(s["type"], list) else [s["type"]]
+            if not any(type_ok(v, t) for t in ts):
+                return out + ["%s: %r is not of type %s" % (path, v, "/".join(ts))]
+        if "const" in s and not equal(v, s["const"]):
+            out.append("%s: must be %r" % (path, s["const"]))
+        if "enum" in s and not any(equal(v, e) for e in s["enum"]):
+            out.append("%s: %r is not one of %s" % (path, v, s["enum"]))
+        if isinstance(v, str):
+            if "minLength" in s and len(v) < s["minLength"]:
+                out.append("%s: shorter than %d" % (path, s["minLength"]))
+            if "maxLength" in s and len(v) > s["maxLength"]:
+                out.append("%s: longer than %d" % (path, s["maxLength"]))
+            if "pattern" in s and not re.search(s["pattern"], v):
+                out.append("%s: %r does not match %s" % (path, v, s["pattern"]))
+            cc = s.get("x-warp-character-class")
+            if cc is not None:
+                if cc not in CHAR_CLASSES:
+                    raise ToolError("unknown x-warp-character-class %r" % cc)
+                if not CHAR_CLASSES[cc](v):
+                    out.append("%s: %r has a character outside %s" % (path, v, cc))
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            if "minimum" in s and v < s["minimum"]:
+                out.append("%s: below %s" % (path, s["minimum"]))
+            if "maximum" in s and v > s["maximum"]:
+                out.append("%s: above %s" % (path, s["maximum"]))
+            if s.get("x-warp-power-of-two") and not (v > 0 and v == 2 ** int(round(math.log2(v)))):
+                out.append("%s: %r is not a power of two" % (path, v))
+        if isinstance(v, list):
+            if "minItems" in s and len(v) < s["minItems"]:
+                out.append("%s: fewer than %d items" % (path, s["minItems"]))
+            if "maxItems" in s and len(v) > s["maxItems"]:
+                out.append("%s: more than %d items" % (path, s["maxItems"]))
+            if s.get("uniqueItems"):
+                seen = [json.dumps(x, sort_keys=True) for x in v]
+                if len(set(seen)) != len(seen):
+                    out.append("%s: items are not unique" % path)
+            if "items" in s:
+                for i, x in enumerate(v):
+                    out += self.errors(x, s["items"], doc, "%s[%d]" % (path, i))
+        if isinstance(v, dict):
+            for k in s.get("required", []):
+                if k not in v:
+                    out.append("%s: %s is required" % (path, k))
+            if "minProperties" in s and len(v) < s["minProperties"]:
+                out.append("%s: fewer than %d properties" % (path, s["minProperties"]))
+            props = s.get("properties", {})
+            for k, x in v.items():
+                if k in props:
+                    out += self.errors(x, props[k], doc, "%s.%s" % (path, k))
+                elif "additionalProperties" in s:
+                    out += self.errors(x, s["additionalProperties"], doc, "%s.%s" % (path, k))
+                if "propertyNames" in s:
+                    out += self.errors(k, s["propertyNames"], doc, "%s{%s}" % (path, k))
+        for sub in s.get("allOf", []):
+            out += self.errors(v, sub, doc, path)
+        if "anyOf" in s and not any(not self.errors(v, sub, doc, path) for sub in s["anyOf"]):
+            out.append("%s: matches none of anyOf" % path)
+        if "oneOf" in s:
+            n = sum(1 for sub in s["oneOf"] if not self.errors(v, sub, doc, path))
+            if n != 1:
+                out.append("%s: matches %d of oneOf, not exactly one" % (path, n))
+        if "not" in s and not self.errors(v, s["not"], doc, path):
+            out.append("%s: matches a schema it must not" % path)
+        if "if" in s:
+            if not self.errors(v, s["if"], doc, path):
+                if "then" in s:
+                    out += self.errors(v, s["then"], doc, path)
+            elif "else" in s:
+                out += self.errors(v, s["else"], doc, path)
+        return out
+
+
+# --- reading a definition --------------------------------------------------------
+
+def frontmatter(text, path):
+    if not text.startswith("---\n"):
+        return None, text
+    end = text.find("\n---\n", 4)
+    if end < 0:
+        raise cf.FlowError("%s: frontmatter without a closing ---" % path)
+    return cf.parse_yaml(text[4:end + 1], path) or {}, text[end + 5:]
+
+
+def read_def(root):
+    """The documents of a definition: (kind, relpath) -> data, plus the texts."""
+    docs, texts = {}, {}
+    for dirpath, _, names in os.walk(root):
+        for n in sorted(names):
+            p = os.path.join(dirpath, n)
+            rel = os.path.relpath(p, root).replace(os.sep, "/")
+            with open(p, encoding="utf-8") as f:
+                texts[rel] = f.read()
+    for rel, text in texts.items():
+        path = os.path.join(root, rel)
+        if rel == "factory.yaml":
+            docs[("factory", rel)] = cf.parse_yaml(text, path)
+        elif re.fullmatch(r"(workers|agents)/[^/]+/(worker|agent)\.md", rel):
+            fm, _ = frontmatter(text, path)
+            docs[("agent", rel)] = fm or {}
+        elif re.fullmatch(r"automations/[^/]+/automation\.md", rel):
+            fm, _ = frontmatter(text, path)
+            docs[("automation", rel)] = fm or {}
+        elif re.fullmatch(r"runners/[^/]+\.yaml", rel):
+            docs[("runner", rel)] = cf.parse_yaml(text, path)
+    return docs, texts
+
+
+SCHEMA_OF = {"factory": "factory.schema.json", "agent": "agent.schema.json",
+             "automation": "automation.schema.json", "runner": "runner.schema.json"}
+
+
+# --- structure --------------------------------------------------------------------
+
+RESERVED = {"start", "end", "foreman"}
+
+
+def structure(docs, texts):
+    errs = []
+    fac = docs.get(("factory", "factory.yaml"))
+    if fac is None:
+        return ["factory.yaml: missing"]
+    for k in ("schemaVersion", "name", "repositories"):
+        if k not in fac:
+            errs.append("factory.yaml: %s is required" % k)
+    roots = {rel.split("/")[0] for (kind, rel) in docs if kind == "agent"}
+    if len(roots) > 1:
+        errs.append("workers/ and agents/ are both used; a definition uses one root")
+    workers = {rel.split("/")[1]: d for (kind, rel), d in docs.items() if kind == "agent"}
+    runners = {rel.split("/")[1][:-5] for (kind, rel) in docs if kind == "runner"}
+    foremen = [w for w, d in workers.items() if d.get("workerRole") in ("FOREMAN", "MAIN")]
+    if len(foremen) != 1:
+        errs.append("exactly one worker declares workerRole FOREMAN or MAIN, not %d (%s)"
+                    % (len(foremen), ", ".join(foremen) or "none"))
+    defaults = fac.get("workerDefaults") or fac.get("agentDefaults") or {}
+    if ("model" in defaults) == ("harness" in defaults):
+        errs.append("factory.yaml: workerDefaults declares exactly one of model or harness")
+    for w, d in workers.items():
+        if "model" in d and "harness" in d:
+            errs.append("workers/%s: model and harness are mutually exclusive" % w)
+        r = d.get("runner", defaults.get("runner"))
+        if r and r not in runners:
+            errs.append("workers/%s: runner %s has no runners/%s.yaml" % (w, r, r))
+    bp = fac.get("blueprint")
+    stage_names = set()
+    if bp:
+        if bp.get("worker") not in foremen:
+            errs.append("blueprint.worker %s is not the FOREMAN worker" % bp.get("worker"))
+        stages = bp.get("stages") or {}
+        stage_names = set(stages)
+        for n, st in stages.items():
+            if n in RESERVED or "/" in n or not n.strip():
+                errs.append("blueprint stage %r: a reserved or invalid name" % n)
+            if st.get("worker") not in workers:
+                errs.append("blueprint stage %s: worker %s does not exist" % (n, st.get("worker")))
+            prompt = st.get("prompt")
+            if isinstance(prompt, dict):
+                if prompt.get("file") not in texts:
+                    errs.append("blueprint stage %s: prompt file %s does not exist" % (n, prompt.get("file")))
+                elif "{{" in texts[prompt["file"]]:
+                    errs.append("%s: `{{` would be read as a parameter" % prompt["file"])
+            elif isinstance(prompt, str) and "{{" in prompt:
+                errs.append("blueprint stage %s: `{{` in its prompt would be read as a parameter" % n)
+
+        def targets(to):
+            return [to] if isinstance(to, str) else [e.get("stage") for e in to or []]
+        for t in targets((bp.get("start") or {}).get("to")):
+            if t not in stages:
+                errs.append("blueprint.start: %s is not a stage" % t)
+        for n, st in stages.items():
+            for t in targets(st.get("to")):
+                if t != "end" and t not in stages:
+                    errs.append("blueprint stage %s: edge to %s, which is neither a stage nor end" % (n, t))
+        seen, todo, ends = set(), list(targets((bp.get("start") or {}).get("to"))), False
+        while todo:
+            n = todo.pop()
+            if n == "end":
+                ends = True
+                continue
+            if n in seen or n not in stages:
+                continue
+            seen.add(n)
+            todo += targets(stages[n].get("to"))
+        if not ends:
+            errs.append("blueprint: end is not reachable from start")
+    for (kind, rel), d in docs.items():
+        if kind != "automation":
+            continue
+        if "stage" in d and ("worker" in d or "agent" in d):
+            errs.append("%s: stage with worker or agent" % rel)
+        if "stage" in d and d["stage"] not in stage_names:
+            errs.append("%s: stage %s is not in the blueprint" % (rel, d["stage"]))
+        if "worker" in d and d["worker"] not in workers:
+            errs.append("%s: worker %s does not exist" % (rel, d["worker"]))
+        for i, t in enumerate(d.get("triggers") or []):
+            sch = t.get("schedule")
+            if t.get("provider") == "schedule":
+                cron = (sch or {}).get("cron", "")
+                if not re.fullmatch(r"\s*(@(annually|yearly|monthly|weekly|daily|midnight|hourly)|@every\s+\S+|(\S+\s+){4}\S+)\s*", cron):
+                    errs.append("%s: trigger %d: schedule.cron %r is not five fields or a descriptor" % (rel, i, cron))
+            elif sch is not None:
+                errs.append("%s: trigger %d: schedule only on schedule.cron_fired" % (rel, i))
+    for rel, text in texts.items():
+        m = re.fullmatch(r"(?:(?:workers|agents)/[^/]+/)?skills/([^/]+)/SKILL\.md", rel)
+        if not m:
+            continue
+        # A skill's frontmatter is not a schema document, and the core's skills are
+        # copied as they are: read only its two keys.
+        head = text.split("\n---\n", 1)[0] if text.startswith("---\n") else ""
+        name = re.search(r"(?m)^name:\s*['\"]?([^'\"\n]+?)['\"]?\s*$", head)
+        if not name or name.group(1) != m.group(1) or not re.search(r"(?m)^description:\s*\S", head):
+            errs.append("%s: frontmatter needs name %s and a description" % (rel, m.group(1)))
+    return errs
+
+
+def check(root):
+    """(errors, number of documents, schema lock or None) for the definition at root."""
+    schemas, lk = load_schemas()
+    docs, texts = read_def(root)
+    errs = structure(docs, texts)
+    if schemas is not None:
+        v = Validator(schemas)
+        for (kind, rel), d in sorted(docs.items()):
+            errs += ["%s: %s" % (rel, e) for e in v.errors(d, schemas[SCHEMA_OF[kind]], SCHEMA_OF[kind])]
+    return errs, len(docs), (lk if schemas is not None else None)
+
+
+def main(argv):
+    if argv[:1] == ["--fetch"]:
+        try:
+            return fetch()
+        except (ToolError, OSError, ValueError) as e:
+            print("validate-warp: %s" % e)
+            return 2
+    root = os.path.abspath(argv[0]) if argv else DEFAULT_DIR
+    name = os.path.relpath(root, ROOT) if root.startswith(ROOT + os.sep) else root
+    try:
+        errs, n, lk = check(root)
+    except cf.FlowError as e:
+        print("  FAIL %s: %s" % (name, e))
+        return 1
+    except (ToolError, OSError, ValueError, KeyError) as e:
+        print("validate-warp: %s" % e)
+        return 2
+    if lk is None:
+        print("  WARN Warp's schema not checked: no cached copy (tools/validate-warp --fetch)")
+    for e in errs:
+        print("  FAIL %s: %s" % (name, e))
+    if errs:
+        print("validate-warp: %s fails (%d errors)" % (name, len(errs)))
+        return 1
+    print("validate-warp: %s passes (%d documents; structure%s; not Warp's own validator)" % (
+        name, n, ", Warp's schema %s sha256 %s" % (lk["version"], lk["sha256"][:12]) if lk else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

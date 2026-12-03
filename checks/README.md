@@ -422,6 +422,7 @@ minimized comment. The fixed gate.sh does none of these.
 ```bash
 checks/test/classify-draft.test.sh     # offline: fixtures, plus a stub gh (and timeout) on PATH
 checks/test/fixtures/build.sh          # regenerate the fixtures after a change
+checks/test/feedback-cross.py          # offline: every fixture through classify-draft.sh and pr-gate.sh
 ```
 
 Neither deletes anything. The suite works in one fixed directory per checkout,
@@ -434,3 +435,82 @@ the path is printed at the end. Two checkouts (two worktrees, a reviewer and
 the author) run side by side; one checkout runs one suite at a time. A test
 checks that the check itself writes no file. `build.sh` lists any fixture it no
 longer writes, for a person to delete.
+
+## pr-gate.sh
+
+The targets' shared gate around `classify-draft.sh`, with no model: which PRs
+are the loop's, which comments are a trusted person's unanswered ones, and the
+stuck record. `tools/build-target` copies it into each target (the Archon
+pack's `.shared/bin/`, the Warp factory's `skills/watchloop/scripts/`), and
+its header holds the exact rules. Which feedback needs an answer is one rule, carried byte for byte by
+both `classify-draft.sh` and `pr-gate.sh` (`JQ_FEEDBACK`);
+`test/feedback-cross.py` runs every fixture through both and fails when they
+list different comments, or when a `needs-answer` has nothing to answer.
+
+```bash
+PG_CLASSIFY=~/.watchloop/checks/classify-draft.sh LO_OWNER=night LO_LOG_AUTHORS=acme-dev \
+  ~/.watchloop/checks/pr-gate.sh classify acme/web 42
+```
+
+The stuck record says that a stage the router sent a PR to left no evidence (no
+push, no log entry other than a note, no trusted comment, no body edit), so no
+run sends it there again until the PR changes. `PG_RECORD=file` keeps it in
+`$PG_STATE` (a runtime with a disk that outlives its runs); `PG_RECORD=log`
+writes it as a `note` entry in the PR's own log through `PG_LOG_WRITER`, for a
+runtime whose runs keep no disk. Such a note is a record only in the exact
+form the gate writes, the whole summary `<time> · Stuck at <state> [<key>]: no
+new evidence; a person looks`, and only while `<key>` is the checksum of the
+current evidence. A note in any other form is an ordinary note, and a record
+with another key holds nothing. Every record at the current key holds its
+state (`stuck_in`), so a later one adds a state and takes none away. The gate
+cannot sign a record that an agent writing as the loop's own login could not
+copy, so the rule is built to fail closed: a record an agent writes past the
+gate can only hold the PR, never release it, and no later note can release a
+PR that the evidence still holds.
+
+**What counts as progress.** The evidence is the head, the number of log
+entries that are not notes, the newest comment or review of a trusted person,
+and the body. A note is never progress: a stage that only writes "could not do
+it" is a stage that did nothing, and the next pass finds the PR stuck. Neither
+is a bot's comment, a stranger's, or the loop's own log and lease comments.
+Both targets share this rule. With `PG_RECORD=log`, any comment by a
+`LO_LOG_AUTHORS` login is the loop's own too: that runtime writes as a login
+of its own, so such a comment is never a request and never progress. With
+`file` (Archon) the log author is the person whose login the loop borrows,
+and their comments count.
+
+**The lease** (`PG_RECORD=log` only), for a runtime that can start two runs on
+one PR and keeps no disk between them. `pr-gate.sh lease <repo> <n> <run>
+<ttl> [<state> <budget> [<per-day>]]` takes or renews the PR for one run, in a comment of
+the loop's own (a `log_authors` login's), one per run:
+
+```text
+<!-- 🌙 lo:night lease run=<run> -->
+<!-- 🌙 lo:night dispatch run=<run> state=<state> head=<sha> ids=<asks> ev=<evidence key> at=<time> until=<time> -->
+<!-- 🌙 lo:night renew run=<run> at=<time> until=<time> -->
+<!-- 🌙 lo:night release run=<run> at=<time> -->
+```
+
+A lease is live while its last line is not a `release` and its latest
+`until` is in the future. Of the live leases, the one in the comment with the
+lowest id holds the PR. A run writes its comment and then reads again; when
+another run's comment has a lower id, it deletes its own and answers `busy`.
+`pr-gate.sh release <repo> <n> <run>` lets go. An `until` more than
+`PG_LEASE_MAX` seconds (default 7200) ahead of now is ignored, so no comment
+holds the PR longer than that. A renewal (no state) keeps the run's live lease,
+or takes a PR the run never held (the author, right after opening it); it does
+not take back a lease that ended or was released, so a late agent learns that
+it no longer holds the PR. The `dispatch` lines are also the budget: with
+`<state> <budget>`, the lease is refused once that many dispatches name the
+same state, head and asks, so a stage that changes something (say, the body)
+without moving the PR cannot run forever; and with `<per-day>`, once that many
+name the same state in the last 24 hours at any head, so a stage that pushes a
+new head each time cannot either. And when
+the newest dispatch names the current state at the current evidence, the
+stage it started left nothing: stuck, even when the run that started it died.
+Comments by anyone else that look like a lease are ignored.
+
+This holds when GitHub lists comments in id order and a new comment is in the
+next read of the list. Two runs could both proceed only when neither one's
+comment is listed in the other's read after its own write. GitHub does not
+document that it cannot happen, so the lease is as sound as that read.

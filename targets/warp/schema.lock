@@ -1,0 +1,9 @@
+# Warp's published factory-file schemas (JSON Schema 2020-12), which
+# tools/validate-warp checks targets/warp/factory against. Referenced, not
+# vendored: the schemas state no license. `tools/validate-warp --fetch` fetches
+# the URL (no login), checks the sha256 and caches it outside the repository.
+# The catalogue https://app.warp.dev/api/v1/factory-files/schemas named
+# v1alpha1 current, and v1alpha2, when this was locked (2026-12-02).
+version v1alpha1
+url https://app.warp.dev/api/v1/factory-files/schemas/v1alpha1
+sha256 a5b087a76e2342211ed409d0333cd7c75736e04d0a058dcfb5fa73c8e825c85f

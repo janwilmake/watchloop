@@ -1,0 +1,65 @@
+schemaVersion: v1alpha1
+name: blueprint-script-gate
+description: >-
+  Route a draft pull request on a script's verdict, not on the foreman's
+  judgement: review it when it has no review at its head, mark it ready
+  when it has one and CI is green, and leave it alone otherwise.
+repositories:
+  - owner: acme
+    name: api-service
+workerDefaults:
+  model: auto
+  runner: linux-small
+blueprint:
+  worker: foreman
+  start:
+    to: gate
+  stages:
+    gate:
+      worker: foreman
+      inputs: >-
+        The pull request number from the triggering event, and, when the
+        review stage ran just before, the URL of the comment it reported.
+      prompt: |
+        Find the `draft-gate` skill's directory in `WARP_SKILL_DIRS` and run
+        its script on the pull request:
+        `scripts/draft-gate acme/api-service <number>`, adding
+        `--review <url>` with the review stage's comment URL when that stage
+        ran just before. It prints one line of
+        JSON with `state`, `head` and, for some states, `why`. Report the
+        fields unchanged.
+        Do not read the pull request yourself and do not judge it; if the
+        script fails or prints no JSON, report state `unknown`.
+      outputs: The script's `state` (skip, needs-review, waiting, ready, blocked, held or unknown), `head` and `why`.
+      to:
+        - stage: review
+          when: gate reported state needs-review.
+        - stage: mark-ready
+          when: gate reported state ready.
+        - stage: end
+          when: gate reported any other state, or failed.
+    review:
+      worker: reviewer
+      inputs: The pull request number and the head that gate reported.
+      prompt: |
+        Review the diff of the pull request at that head. Post one comment
+        whose first line is
+        `<!-- draft-gate review sha=<head> blockers=<n> -->`, where `<n>` is
+        the number of blocking findings (0 when there are none), with your
+        findings below it. Do not push, approve, or mark the PR ready.
+      outputs: The review comment's URL and the number of blocking findings.
+      to:
+        - stage: gate
+          when: review reported the URL of the comment it posted.
+        - stage: end
+          when: review reported no comment URL, or failed.
+    mark-ready:
+      worker: foreman
+      inputs: The pull request number and the head that gate reported.
+      prompt: |
+        Run the `draft-gate` skill's
+        `scripts/draft-gate acme/api-service <number> --ready <head>`.
+        It marks the PR ready only if the verdict is still `ready` at that
+        head, and prints `{"ready": true|false, "why": ...}`. Report it.
+      outputs: The script's `ready` and `why`.
+      to: end

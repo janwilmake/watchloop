@@ -5,6 +5,8 @@
   gh api repos/<r>/pulls/<n>                pull.json
   gh api repos/<r>/issues/<n>/comments…     comments.json
   gh api repos/<r>/pulls/<n>/reviews…       reviews.json
+  gh api repos/<r>/pulls/<n>/comments…      line-comments.json, or none
+  gh api graphql … (lastEditedAt)           each comment's last_edited_at, from comments.json
   gh pr list …                              prs.json
 
 Every call is appended to $GATE_CASE/gh-calls. Anything else exits 1: these
@@ -30,6 +32,19 @@ def serve(name):
 if args[:2] == ["api", "user"]:
     print(os.environ.get("GATE_LOGIN", "acme-dev"))
     sys.exit(0)
+if args[:2] == ["api", "graphql"]:
+    # pr-gate.sh's read of when each comment was last edited: a comment's
+    # last_edited_at, or, when it has none, its updated_at if that differs
+    # from created_at (how the recorded REST replies show an edit).
+    with open(os.path.join(case, "comments.json"), encoding="utf-8") as f:
+        cs = json.load(f)
+    nodes = [{"databaseId": c["id"],
+              "lastEditedAt": c["last_edited_at"] if "last_edited_at" in c else
+              (c.get("updated_at") if c.get("updated_at") and c.get("updated_at") != c.get("created_at") else None)}
+             for c in cs]
+    json.dump({"data": {"repository": {"pullRequest": {"comments": {
+        "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}}, sys.stdout)
+    sys.exit(0)
 if args[:1] == ["api"] and len(args) > 1:
     path = args[1]
     if re.fullmatch(r"repos/[^/]+/[^/]+/pulls/\d+", path):
@@ -38,6 +53,11 @@ if args[:1] == ["api"] and len(args) > 1:
         serve("comments.json")
     if re.match(r"repos/[^/]+/[^/]+/pulls/\d+/reviews(\?|$)", path):
         serve("reviews.json")
+    if re.match(r"repos/[^/]+/[^/]+/pulls/\d+/comments(\?|$)", path):
+        if os.path.exists(os.path.join(case, "line-comments.json")):
+            serve("line-comments.json")
+        print("[]")
+        sys.exit(0)
 if args[:2] == ["pr", "list"]:
     serve("prs.json")
 sys.stderr.write("fake-gh: no reply for %s\n" % " ".join(args))

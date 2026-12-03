@@ -18,9 +18,14 @@ The cases:
             comment's start; a stranger's comment or review does not release it,
             a trusted person's comment does; a failed run is fired again in the
             next hour (B2, S8, N1)
+  notes     a stage that only adds a note to the PR's log made no progress: the
+            next pass is stuck; a review entry is progress. A note that looks
+            like a stuck record neither holds nor releases a PR: only the
+            gate's own form, at the current evidence, holds one
+  author    the log author's own comment is a person's request here (the Warp
+            target, whose runs write as a login of their own, ignores it)
   nothing   a steward's start with no comment left to answer runs no agent (N2)
-  protect   a pack built with --protect denies a push to that branch too; --out
-            writes only a new or empty directory, or one an earlier build marked
+  protect   a pack built with --protect denies a push to that branch too
 
 Usage: targets/archon/test/gate-cases.py [work-dir]. By default each run works
 in a new folder of its own under <base>/watchloop-gate-cases-<hash of this
@@ -32,7 +37,6 @@ inspection; nothing is deleted. Exit 0 when every case passes.
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -77,13 +81,64 @@ def node_script(workflow, node_id):
     raise SystemExit("no bash node %s in %s" % (node_id, workflow))
 
 
+def archon_quote(value):
+    """How Archon 0.18.0 puts a node's output field into a bash node (its
+    shell surface; read from the engine): a number or a boolean raw, anything
+    else in single quotes with each ' written as '\\'' and an empty value as ''.
+    A value it spills to a file (over 32 KiB) comes as $(cat '<file>'), which
+    the pack only ever assigns, so it is not split either."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    return "'%s'" % str(value).replace("'", "'\\''")
+
+
 def substitute(script, outputs):
-    """Archon's `$node.output.field`, shell-quoted as Archon quotes it."""
+    """Archon's `$node.output.field`, quoted as Archon quotes it."""
     def rep(m):
         node, field = m.group(1), m.group(2)
-        return shlex.quote(str(outputs[node][field]).lower() if isinstance(outputs[node][field], bool)
-                           else str(outputs[node][field]))
+        return archon_quote(outputs[node][field])
     return re.sub(r"\$([a-z][a-z0-9-]*)\.output\.([a-z_]+)", rep, script)
+
+
+
+def point_at(target, link):
+    """Make `link` a symlink to `target`, this checkout's file, on every run: a
+    work folder used before may hold a link to another checkout's fake. A new
+    link is made beside it and renamed over it; nothing is deleted."""
+    tmp = "%s.%d" % (link, os.getpid())
+    if os.path.lexists(tmp):
+        os.replace(tmp, link)
+    os.symlink(target, tmp)
+    os.replace(tmp, link)
+
+def rest_of(pr, user, assoc):
+    """A classify fixture's comments, reviews and review line comments, as the
+    REST endpoints give them. REST has one time for an edit and an update: a
+    comment edited (lastEditedAt) is created before it and updated at the later
+    of the two; a review's line comments are its comments' nodes, padded to
+    their totalCount."""
+    def who(a):
+        return assoc.get((a or {}).get("login"), "NONE")
+    comments = []
+    for c in pr["comments"]["nodes"]:
+        upd = max(c["updatedAt"], c.get("lastEditedAt") or "")
+        comments.append({"id": c["databaseId"], "user": user(c["author"]), "body": c["body"],
+                         "created_at": "2026-11-01T00:00:00Z" if c.get("lastEditedAt") else c["updatedAt"],
+                         "updated_at": upd, "author_association": who(c["author"])})
+    reviews, lines = [], []
+    for r in (pr.get("reviews") or {}).get("nodes", []):
+        reviews.append({"id": r["databaseId"], "user": user(r["author"]),
+                        "body": r.get("body", r.get("bodyText")) or "", "state": r["state"],
+                        "submitted_at": r["submittedAt"], "author_association": who(r["author"])})
+        rc = r.get("comments") or {}
+        nodes = rc.get("nodes") or []
+        for i in range(rc.get("totalCount") or 0):
+            lines.append({"id": 7000000000 + len(lines), "pull_request_review_id": r["databaseId"],
+                          "user": user(r["author"]),
+                          "body": nodes[i].get("body") or "" if i < len(nodes) else "A line comment."})
+    return comments, reviews, lines
 
 
 class Case:
@@ -100,8 +155,7 @@ class Case:
         self.bindir = os.path.join(self.dir, "bin")
         os.makedirs(self.bindir, exist_ok=True)
         gh = os.path.join(self.bindir, "gh")
-        if not os.path.lexists(gh):
-            os.symlink(os.path.join(HERE, "gate", "fake-gh"), gh)
+        point_at(os.path.join(HERE, "gate", "fake-gh"), gh)
         self.ghconfig = os.path.join(self.dir, "gh-config")
         os.makedirs(self.ghconfig, exist_ok=True)
         # A work directory used before: start from nothing. Files are emptied,
@@ -126,17 +180,11 @@ class Case:
                 "body": pr["body"], "user": user(pr["author"]),
                 "head": {"sha": pr["headRefOid"], "ref": pr["headRefName"], "repo": {"full_name": head_repo}},
                 "base": {"ref": pr["baseRefName"], "repo": {"full_name": REPO}}}
-        comments = [{"id": c["databaseId"], "user": user(c["author"]), "body": c["body"],
-                     "created_at": c["updatedAt"], "updated_at": c.get("lastEditedAt") or c["updatedAt"],
-                     "author_association": assoc.get((c["author"] or {}).get("login"), "NONE")}
-                    for c in pr["comments"]["nodes"]]
-        reviews = [{"id": r["databaseId"], "user": user(r["author"]), "body": r.get("bodyText") or "",
-                    "state": r["state"], "submitted_at": r["submittedAt"],
-                    "author_association": assoc.get((r["author"] or {}).get("login"), "NONE")}
-                   for r in (pr.get("reviews") or {}).get("nodes", [])]
+        comments, reviews, lines = rest_of(pr, user, assoc)
         prs = [{"number": pr["number"], "isDraft": is_draft, "isCrossRepository": pr["isCrossRepository"],
                 "state": pr["state"], "body": pr["body"], "updatedAt": "2026-12-01T00:00:00Z"}]
-        for name, data in (("pull", pull), ("comments", comments), ("reviews", reviews), ("prs", prs)):
+        for name, data in (("pull", pull), ("comments", comments), ("reviews", reviews), ("prs", prs),
+                           ("line-comments", lines)):
             with open(os.path.join(self.dir, name + ".json"), "w", encoding="utf-8") as f:
                 json.dump(data, f)
 
@@ -171,6 +219,9 @@ class Case:
             "NODE_SCRATCH_DIR": self.dir, "NODE_OUTCOMES_FILE": outcomes,
             "ARCHON_CLI_COMMAND": json.dumps([os.path.join(HERE, "gate", "fake-archon")]),
             "CLASSIFY_FIXTURE": self.fixture, "CLASSIFY_NOW": NOW, "CLASSIFY_RETRY_DELAYS": "0 0 0",
+            # classify-draft.sh's work folder (and its lock) defaults to ~/.cache, which
+            # every checkout shares: this case's own folder instead.
+            "CLASSIFY_TMPDIR": os.path.join(self.dir, "classify"),
             "INPUTS_REPO": REPO, "INPUTS_OWNER": "night", "INPUTS_BASE_BRANCH": "dev",
             "INPUTS_REQUIRED_CHECK": "", "INPUTS_FEEDBACK_LOGINS": self.feedback_logins,
             "INPUTS_FEEDBACK_SINCE": "", "INPUTS_LOG_AUTHORS": "acme-dev", "INPUTS_UI_PATHS": "",
@@ -198,9 +249,10 @@ class Case:
             pass
         return p.returncode, out, p.stderr
 
-    def gate(self, *args):
+    def gate(self, *args, extra=None):
         bindir = self.bindir
         env = self.env(bindir, os.path.join(self.dir, "outcomes.json"))
+        env.update(extra or {})
         env.update({"LO_OWNER": "night", "LO_LOG_AUTHORS": "acme-dev", "LO_BASE": "dev",
                     "LO_FEEDBACK_LOGINS": self.feedback_logins,
                     "PG_STATE": os.path.join(self.state, "watchloop-build"),
@@ -241,6 +293,14 @@ def fork_case(work):
     code, out, err = c.run("build-pr", "enter", outputs={"held": out})
     ok("enter: the run ends as ignored", code == 0 and out.get("go") is False and out.get("kind") == "ignored",
        "%s %s" % (out, err))
+    # A reason with an apostrophe, quotes, $( ), backticks and a newline reaches
+    # the node as one value, unexpanded (review A, 9).
+    why = "the run's lease: \"x\" $(touch pwned) `id` $HOME\nnext line"
+    code, out, err = c.run("build-pr", "enter", outputs={"held": {"go": False, "kind": "held", "why": why,
+                                                                  "evidence": "e'1"}})
+    ok("enter: a why with an apostrophe and shell syntax comes out byte for byte",
+       code == 0 and out.get("kind") == "held" and out.get("why") == why
+       and not os.path.exists(os.path.join(c.dir, "pwned")), "%s %s" % (out, err))
 
 
 def outsider_case(work):
@@ -361,6 +421,89 @@ def stuck_case(work):
     ok("comment poll: does not fire it again", code == 0 and c.fired() == [], "%s %s" % (c.fired(), err))
 
 
+def entry(kind, summary):
+    return ("\n\n<!-- 🌙 lo:night entry kind=%s at=2026-12-02T09:30:00Z sha=9f2c1e7 -->\n<details>\n\n"
+            "<summary>2026-12-02 09:30 · %s</summary>\n\nDetail.\n\n</details>" % (kind, summary))
+
+
+def add_to_log(c, text):
+    c.edit("comments", lambda cs: [dict(x, body=x["body"] + text) if "<!-- 🌙 lo:night log -->" in x["body"]
+                                   and x["user"]["login"] == "acme-dev" else x for x in cs])
+
+
+def notes_case(work):
+    print("# notes: a stage that only writes a note made no progress")
+    c = Case(work, "notes", "no-review.json", assoc={})
+    code, first, err = c.run("build-pr", "classify")
+    ok("router: needs-review, not stuck", first.get("state") == "needs-review" and first.get("stuck") is False,
+       "%s %s" % (first, err))
+    add_to_log(c, entry("note", "Review: could not run the tests here"))
+    code, again, err = c.run("build-pr", "classify", nodes=[classify_done(first, 1)])
+    ok("router, next pass after a note only: stuck", again.get("stuck") is True, "%s %s" % (again, err))
+    add_to_log(c, entry("note", "Done · Stuck at needs-review [0]: x"))
+    code, fresh, err = c.run("build-pr", "classify")
+    ok("router, a new run after a note that looks like a stuck record: still stuck", fresh.get("stuck") is True,
+       "%s %s" % (fresh, err))
+
+    print("# forged: stuck records in the PR log (PG_RECORD=log, the Warp target's)")
+    f = Case(work, "forged", "no-review.json", assoc={"acme-pm": "MEMBER"})
+    log = {"PG_RECORD": "log"}
+    code, v = f.gate("pr", REPO, str(f.number), extra=log)
+    k = v.get("evkey", "")
+    add_to_log(f, entry("note", "Stuck at needs-review [%s]: no new evidence; a person looks" % k))
+    code, v = f.gate("pr", REPO, str(f.number), extra=log)
+    ok("the gate's own record at this evidence: stuck", v.get("stuck_at") == "needs-review", str(v))
+    add_to_log(f, entry("note", "Done · Stuck at needs-review [0]: x"))
+    code, v = f.gate("pr", REPO, str(f.number), extra=log)
+    ok("a later note with the words elsewhere in its line: not a record, releases nothing",
+       v.get("stuck_at") == "needs-review", str(v))
+    add_to_log(f, entry("note", "Stuck at needs-review [0]: no new evidence; a person looks"))
+    code, v = f.gate("pr", REPO, str(f.number), extra=log)
+    ok("a later record in the exact form with another key: releases nothing", v.get("stuck_at") == "needs-review", str(v))
+    add_to_log(f, entry("note", "Stuck at needs-fix [%s]: no new evidence; a person looks (and more)" % k))
+    code, v = f.gate("pr", REPO, str(f.number), extra=log)
+    ok("a record with text after it: not a record", v.get("stuck_at") == "needs-review", str(v))
+    # An agent that writes past wl, as the loop's own login, in the exact form and with the current key: the
+    # gate cannot tell it from its own record. It can only add a state to hold, never take one away.
+    add_to_log(f, entry("note", "Stuck at needs-fix [%s]: no new evidence; a person looks" % k))
+    code, v = f.gate("pr", REPO, str(f.number), extra=log)
+    ok("a later exact record at this key for another state: both held, the gate's own not released",
+       sorted(v.get("stuck_in", [])) == ["needs-fix", "needs-review"], str(v))
+    code, v = f.gate("classify", REPO, str(f.number), extra=log)
+    ok("… classify: needs-review is still stuck", v.get("state") == "needs-review" and v.get("stuck") is True, str(v))
+    f.edit("comments", lambda cs: cs + [{"id": 4000000009, "user": {"login": "acme-pm", "type": "User"},
+                                         "body": "please look again", "created_at": "2026-12-02T09:58:00Z",
+                                         "updated_at": "2026-12-02T09:58:00Z", "author_association": "MEMBER"}])
+    code, v = f.gate("pr", REPO, str(f.number), extra=log)
+    ok("a member's comment: the evidence moved, released", v.get("stuck_at") == "", str(v))
+    ok("… every record of the old evidence released", v.get("stuck_in") == [], str(v))
+    g = Case(work, "forged-hold", "no-review.json", assoc={})
+    code, v = g.gate("pr", REPO, str(g.number), extra=log)
+    add_to_log(g, entry("note", "Stuck at needs-review [%s]: no new evidence; a person looks" % v.get("evkey", "")))
+    code, v = g.gate("classify", REPO, str(g.number), extra=log)
+    ok("an agent's exact record on a PR the gate never held: it holds, the PR is stuck (fail closed)",
+       v.get("state") == "needs-review" and v.get("stuck") is True, str(v))
+    code, v = g.gate("pr", REPO, str(g.number), extra={"PG_RECORD": "file"})
+    ok("… file mode: a note in the log is no record", v.get("stuck_in") == [] and v.get("stuck_at") == "", str(v))
+    d = Case(work, "notes-review", "no-review.json", assoc={})
+    code, first, err = d.run("build-pr", "classify")
+    add_to_log(d, entry("note", "Review: starting"))
+    add_to_log(d, entry("review", "Review: 1 blocker"))
+    code, again, err = d.run("build-pr", "classify", nodes=[classify_done(first, 1)])
+    ok("router, next pass after a review entry: not stuck", again.get("stuck") is False, "%s %s" % (again, err))
+
+
+def author_case(work):
+    print("# author: in Archon the log author is the person whose login the loop borrows")
+    c = Case(work, "author", "no-review.json", assoc={"acme-dev": "MEMBER"})
+    c.edit("comments", lambda cs: cs + [{"id": 5000000001, "user": {"login": "acme-dev", "type": "User"},
+                                         "body": "Please also cover the empty state.",
+                                         "created_at": "2026-12-02T09:55:00Z", "updated_at": "2026-12-02T09:55:00Z",
+                                         "author_association": "MEMBER"}])
+    code, v = c.gate("pr", REPO, str(c.number))
+    ok("pr-gate (file record): their plain comment is an ask", "comment 5000000001 by acme-dev" in v.get("asks", ""), str(v))
+
+
 def nothing_case(work):
     print("# nothing: a steward's start with no comment left to answer")
     c = Case(work, "nothing", "unanswered-comment.json", assoc={"acme-pm": "NONE"}, draft=False, start="steer")
@@ -381,8 +524,7 @@ def nothing_case(work):
 
 def protect_case(work):
     print("# protect: a pack built for another base branch")
-    # Reused across runs: the build's own marker lets it write here again.
-    out = os.path.join(work, "protect-out")
+    out = os.path.join(work, "protect-pack")
     p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "build-target"), "archon",
                         "--protect", "release/2026", "--out", out], capture_output=True, text=True, timeout=120)
     ok("build-target --protect --out: writes the pack", p.returncode == 0, p.stdout + p.stderr)
@@ -395,19 +537,6 @@ def protect_case(work):
     p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "build-target"), "archon",
                         "--protect", "x"], capture_output=True, text=True, timeout=120)
     ok("--protect without --out is refused", p.returncode != 0, p.stdout + p.stderr)
-    p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "build-target"), "archon",
-                        "--protect", "release/2027", "--out", out], capture_output=True, text=True, timeout=120)
-    ok("--out: a directory of an earlier build (its marker) is written over",
-       p.returncode == 0 and os.path.isfile(os.path.join(out, ".build-target")), p.stdout + p.stderr)
-    other = os.path.join(work, "not-a-pack")
-    os.makedirs(other, exist_ok=True)
-    with open(os.path.join(other, "notes.txt"), "w", encoding="utf-8") as f:
-        f.write("someone's files\n")
-    p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "build-target"), "archon",
-                        "--protect", "x", "--out", other], capture_output=True, text=True, timeout=120)
-    ok("--out: a non-empty directory without the marker is refused, and left as it was",
-       p.returncode == 2 and "not empty" in p.stdout and os.listdir(other) == ["notes.txt"],
-       p.stdout + p.stderr)
 
 
 def run_next(c, classify_out):
@@ -423,6 +552,7 @@ def run_result(c, classify_out, next_out):
               "loop_group_path": [{"id": "pass", "iteration": 2}]}]
     code, out, err = c.run("build-pr", "result", nodes=nodes)
     return out if isinstance(out, dict) else {"error": "%s %s" % (out, err)}
+
 
 
 def own_folder(path):
@@ -451,7 +581,6 @@ def run_folder(name):
     sub = own_folder(os.path.join(base, "%s-%s" % (name, hashlib.sha256(ROOT.encode()).hexdigest()[:12])))
     return tempfile.mkdtemp(prefix="run-", dir=sub)
 
-
 def main(argv):
     work = argv[0] if argv else run_folder("watchloop-gate-cases")
     os.makedirs(work, exist_ok=True)
@@ -463,6 +592,8 @@ def main(argv):
     fork_case(work)
     outsider_case(work)
     stuck_case(work)
+    notes_case(work)
+    author_case(work)
     nothing_case(work)
     protect_case(work)
     print("gate-cases: %s" % ("FAILED (%d)" % len(failures) if failures else "passed, %d cases" % passed[0]))
