@@ -1520,7 +1520,9 @@ neutral:
 # runtime word. A path listed here that git no longer tracks stops the
 # extraction. `forbid_names_not` lists the portable parts at the root; a
 # top-level entry in neither list stops the extraction too, so a new runtime
-# script cannot slip past this list.
+# script cannot slip past this list. runtime/ holds another flow's runtime
+# (runtime/customer, a byte-identical copy of customer-watch), not this one's:
+# listed whole, the name of its folder would forbid the word "customer".
 
 forbid_names_from:
   - '.env.example'
@@ -1550,6 +1552,7 @@ forbid_names_not:
   - TARGETS.md
   - checks
   - flows
+  - runtime
   - targets
   - tools
 
