@@ -1514,15 +1514,14 @@ neutral:
 # name in SKILL.md that is not a setting of FLOW.md. `forbid_allow` names the
 # ones the units may use.
 #
-# `forbid_names_from` is the reference runtime: the files and folders at the
-# repo root that the local runtime is made of. It is a list to keep by hand,
-# never derived: what tools/, flows/, checks/, targets/ or tests hold is not a
-# runtime word. A path listed here that git no longer tracks stops the
-# extraction. `forbid_names_not` lists the portable parts at the root; a
-# top-level entry in neither list stops the extraction too, so a new runtime
-# script cannot slip past this list. runtime/ holds another flow's runtime
-# (runtime/customer, a byte-identical copy of customer-watch), not this one's:
-# listed whole, the name of its folder would forbid the word "customer".
+# `forbid_names_from` is the runtimes: the files and folders at the repo root
+# that the local runtime is made of, and runtime/customer, the customer
+# flow's runtime, whose file names do not belong in this flow either. It is
+# a list to keep by hand, never derived: what tools/, flows/, checks/,
+# targets/, .github/ or tests hold is not a runtime word. A path listed here
+# that git no longer tracks stops the extraction. `forbid_names_not` lists
+# the portable parts at the root; a top-level entry in neither list stops the
+# extraction too, so a new runtime script cannot slip past this list.
 
 forbid_names_from:
   - '.env.example'
@@ -1547,12 +1546,13 @@ forbid_names_from:
   - media-digest
   - watch-remote.sh
   - watch-ticket
+  - runtime/customer
 
 forbid_names_not:
+  - .github
   - TARGETS.md
   - checks
   - flows
-  - runtime
   - targets
   - tools
 

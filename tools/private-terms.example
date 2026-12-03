@@ -1,10 +1,23 @@
 # Private terms for tools/check-core. Copy this file to
 # tools/private-terms.local (git ignores it) and list your own terms there.
 #
-# One term per line; `#` starts a comment line. Matching ignores case. A
+# One term per line; a line that starts with `#` is a comment. Write a term
+# that starts with `#`, such as a channel name, as `\#name`. Matching ignores case. A
 # term that starts and ends with a letter or digit matches as a whole word,
 # so `Ann` does not match `annual`. Any other term matches as plain text,
 # so `ACME2-` matches every ticket key that starts with it.
+#
+# The scan covers the text and the name of every file git tracks or would
+# track.
+#
+# A line `[not runtime]` opens a block: the terms after it, up to the first
+# blank line or the end of the file, are not scanned inside a runtime folder
+# that runtime/upstream.txt pins and whose tree matches the pin, and are
+# scanned everywhere else, the rest of runtime/ included. Use it for a word
+# that a byte-identical copy of an upstream still holds, but nothing else may
+# repeat. A blank line ends the block, so a term added after it is scanned
+# everywhere again. `[not runtime]` is the only scope: any other bracket line,
+# or a scope line inside a block, fails the check.
 #
 # These are made-up examples:
 Alexandrina
@@ -13,4 +26,7 @@ AcmeCorp
 ACME2-
 app.acmecorp.example
 U00EXAMPLE1
-#acme-internal-channel
+\#acme-internal-channel
+
+[not runtime]
+Cornelius

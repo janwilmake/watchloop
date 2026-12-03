@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Extract watchloop's portable core from SKILL.md into flows/build/.
+"""Extract watchloop's portable cores from their SKILL.md into flows/.
+
+There is one flow per component, each with its own source and spec (FLOWS
+below): the build flow from SKILL.md into flows/build/, and the customer
+flow from runtime/customer/SKILL.md into flows/customer/. What follows says
+it for the build flow; the customer flow works the same way.
 
 SKILL.md stays the single source. flows/build/extract.yaml says which chunks
 of it make up each unit, by anchor text, never by line number, and which
@@ -13,9 +18,10 @@ and the words and step labels in the spec. This script reads the spec and the
 sources and writes the units. It uses the Python standard library, and git to
 list the repo's files for the forbid check.
 
-    tools/extract-core            write the units
+    tools/extract-core            write the units of every flow
     tools/extract-core --check    write nothing; exit 1 when a unit on disk differs
     tools/extract-core --ranges   print the source lines each unit holds
+    tools/extract-core --flow customer   only that flow (build, customer)
 
 Exit 0 on success, 1 when the units on disk are stale (--check), 2 on any
 error in the spec or the sources: a missing or ambiguous anchor, an end
@@ -26,15 +32,30 @@ runtime chunk.
 
 The forbid check has two parts: the spec's own list, and words taken from
 the repo: the name of every path the spec's `forbid_names_from` lists (the
-reference runtime's own scripts and folders, and every tracked file in such
-a folder), and every UPPER_CASE name in SKILL.md that is not a setting of
+runtimes' own scripts and folders, and every tracked file in such a
+folder), and every UPPER_CASE name in SKILL.md that is not a setting of
 FLOW.md. The spec's `forbid_allow` list names the few the units may use.
 
 Some rules are restated by hand from the reference's scripts (the gate's CI
 and restack readings, its unanswered comments). Each one is tied to the
-script by `gate_anchors`: strings that must still be in the script, so a
-change to the rule there stops the extraction and names the rule.
+script by `gate_anchors`, so a change to the rule there stops the extraction
+and names the rule. An anchor is one of two kinds:
+
+- `anchor`: a string that must still be in the script, at token boundaries:
+  an anchor that starts or ends with a letter, digit or `_` must not run on
+  into another one (or, at its end, into a `.`), so `X = 7` does not hold
+  for `X = 70`.
+- `block` and `sha256`: `block` picks one line of the script, as a chunk's
+  `from` does, and the block is that line and every line after it that is
+  blank or indented deeper (a function, a class, an indented clause). Its
+  sha256 must still be `sha256`, so any change inside the block stops the
+  extraction and prints the new hash, to record once the rule is restated.
+- `sha256` alone: the sha256 of the whole script. Any change to it, a
+  comment included, stops the extraction. Use it when a rule depends on
+  more of the script than one block.
 """
+
+import hashlib
 
 import argparse
 import difflib
@@ -44,15 +65,34 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MAIN = "SKILL.md"
-OUT_DIR = os.path.join(ROOT, "flows", "build")
-SPEC = os.path.join(OUT_DIR, "extract.yaml")
-SPEC_NAME = "flows/build/extract.yaml"
 ADDED = "<!-- added for portability, not in the reference -->"
+
+# Each flow: the runtime's SKILL.md it is extracted from, and its folder,
+# which holds its spec (extract.yaml) and the units. Both are relative to ROOT.
+FLOWS = {
+    "build": {"main": "SKILL.md", "out": "flows/build", "title": "build flow"},
+    "customer": {"main": "runtime/customer/SKILL.md", "out": "flows/customer",
+                 "title": "customer flow"},
+}
+
+
+def select(flow):
+    """Point MAIN, OUT_DIR, SPEC and SPEC_NAME at one flow."""
+    global FLOW, MAIN, OUT_DIR, SPEC, SPEC_NAME
+    if flow not in FLOWS:
+        raise SpecError("unknown flow %r; the flows are %s" % (flow, ", ".join(FLOWS)))
+    FLOW = flow
+    MAIN = FLOWS[flow]["main"]
+    SPEC_NAME = FLOWS[flow]["out"] + "/extract.yaml"
+    OUT_DIR = os.path.join(ROOT, *FLOWS[flow]["out"].split("/"))
+    SPEC = os.path.join(ROOT, *SPEC_NAME.split("/"))
 
 
 class SpecError(Exception):
     pass
+
+
+select("build")
 
 
 def rel(path):
@@ -312,7 +352,8 @@ def check_added(entry, where, path):
                             " marker; %r is not" % (rel(path), where, words(before)[:80]))
 
 
-def load_spec(path=SPEC):
+def load_spec(path=None):
+    path = path or SPEC
     try:
         with open(path, encoding="utf-8") as f:
             spec = parse_yaml_subset(f.read(), path)
@@ -419,9 +460,22 @@ def load_spec(path=SPEC):
         raise SpecError("%s: 'forbid_names_not' must be a list of top-level names" % rel(path))
     for n, entry in enumerate(spec.get("gate_anchors", []), 1):
         where = "gate anchor %d" % n
-        only(entry, ["unit", "rule", "source", "anchor"], where)
-        for key in ("unit", "rule", "source", "anchor"):
+        only(entry, ["unit", "rule", "source", "anchor", "block", "sha256"], where)
+        for key in ("unit", "rule", "source"):
             need(entry, key, str, where)
+        if "anchor" in entry and "block" in entry:
+            raise SpecError("%s: %s needs at most one of 'anchor' or 'block'" % (rel(path), where))
+        if "anchor" not in entry and "block" not in entry:
+            if not re.match(r"^[0-9a-f]{64}$", need(entry, "sha256", str, where)):
+                raise SpecError("%s: %s: sha256 must be 64 lowercase hex digits" % (rel(path), where))
+        elif "anchor" in entry:
+            need(entry, "anchor", str, where)
+            if "sha256" in entry:
+                raise SpecError("%s: %s: sha256 goes with block, not anchor" % (rel(path), where))
+        else:
+            need(entry, "block", str, where)
+            if not re.match(r"^[0-9a-f]{64}$", need(entry, "sha256", str, where)):
+                raise SpecError("%s: %s: sha256 must be 64 lowercase hex digits" % (rel(path), where))
         if entry["unit"] not in paths:
             raise SpecError("%s: %s names unknown unit %s" % (rel(path), where, entry["unit"]))
         src = entry["source"]
@@ -455,6 +509,38 @@ def read_sources(spec):
         except OSError as e:
             raise SpecError("cannot read %s: %s" % (name, e.strerror))
     return out
+
+
+def anchor_regex(anchor):
+    """An anchor as a regex that matches at token boundaries only."""
+    body = re.escape(anchor)
+    if re.match(r"\w", anchor[0]):
+        body = r"(?<![\w])" + body
+    if re.match(r"\w", anchor[-1]):
+        body = body + r"(?![\w.])"
+    return re.compile(body)
+
+
+def block_of(lines, start_text, source):
+    """The lines of one block: the line that holds start_text, and every line
+    after it that is blank or indented deeper. Trailing blank lines are dropped."""
+    hits = hits_of(lines, start_text, False)
+    if len(hits) != 1:
+        raise SpecError("%s: gate anchor block %r matches %s"
+                        % (source, start_text, "no line" if not hits else
+                           "lines %s" % ", ".join(str(h + 1) for h in hits)))
+    a = hits[0]
+    ind = len(lines[a]) - len(lines[a].lstrip())
+    b = a + 1
+    while b < len(lines) and (lines[b].strip() == "" or len(lines[b]) - len(lines[b].lstrip()) > ind):
+        b += 1
+    while b > a + 1 and lines[b - 1].strip() == "":
+        b -= 1
+    return lines[a:b]
+
+
+def block_sha256(lines):
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
 def hits_of(lines, anchor, whole, start=0):
@@ -684,7 +770,7 @@ def terms_section(path, text, terms, settings):
     used_words = [w for w in terms["words"] if re.search(w["uses"], text)]
     used_steps = [s for s in terms["steps"] if step_regex(s["label"]).search(text)]
     out = ["## Terms", "",
-           "The settings, words and step labels this file uses, as the build flow's",
+           "The settings, words and step labels this file uses, as the %s's" % FLOWS[FLOW]["title"],
            "`FLOW.md` defines them. Generated with this file, so it stands alone."]
     if used_settings:
         out += ["", "**Settings**, which each runtime maps from its own configuration:", ""]
@@ -703,13 +789,15 @@ def terms_section(path, text, terms, settings):
 def repo_forbids(spec, sources, settings):
     """Runtime words taken from the repo: (label, compiled regex) pairs.
 
-    The name of every path in `forbid_names_from`, the reference runtime's own
-    files and folders, and of every tracked file in such a folder; and every
-    UPPER_CASE name in SKILL.md that is not one of the settings. Nothing else
-    in the repo (targets, tests, checks, tools, flows) adds a word. A listed
-    path that git does not track stops the extraction, and so does a top-level
-    entry in neither `forbid_names_from` nor `forbid_names_not`.
-    `forbid_allow` exempts a name.
+    The name of every path in `forbid_names_from`, the runtimes' own files
+    and folders (a top-level one by its name; a deeper one, such as
+    runtime/customer, only by the files in it), and of every tracked file in
+    such a folder; and every UPPER_CASE name in the flow's SKILL.md that is
+    not one of the settings. Nothing else in the repo (targets, tests,
+    checks, tools, flows) adds a word. A listed path that git does not track
+    stops the extraction, and so does a top-level entry in neither
+    `forbid_names_from` nor `forbid_names_not`. `forbid_allow` exempts a
+    name.
     """
     allow = set(spec.get("forbid_allow", []))
     try:
@@ -720,24 +808,25 @@ def repo_forbids(spec, sources, settings):
         raise SpecError("cannot list the repo's files with git: %s"
                         % (err.decode(errors="replace").strip() or e))
     tracked = [p for p in out.split("\0") if p]
-    # Every top-level entry is sorted by hand: the reference runtime's (its
-    # names are forbidden) or the portable parts' (`forbid_names_not`). A new
-    # runtime script stops the extraction until it is listed.
+    # Every top-level entry is sorted by hand: a runtime's (its names are
+    # forbidden) or the portable parts' (`forbid_names_not`). A new runtime
+    # script stops the extraction until it is listed.
     runtime_top = {e.rstrip("/").split("/")[0] for e in spec["forbid_names_from"]}
     portable = set(spec.get("forbid_names_not", []))
     for top in sorted({p.split("/")[0] for p in tracked}):
         if top in runtime_top and top in portable:
             raise SpecError("%s is in both forbid_names_from and forbid_names_not" % top)
         if top not in runtime_top and top not in portable:
-            raise SpecError("%s is tracked at the repo root but in neither forbid_names_from (the reference "
-                            "runtime's files) nor forbid_names_not (the portable parts): list it in one" % top)
+            raise SpecError("%s is tracked at the repo root but in neither forbid_names_from (the runtimes' "
+                            "files) nor forbid_names_not (the portable parts): list it in one" % top)
     names = set()
     for entry in spec["forbid_names_from"]:
         entry = entry.rstrip("/")
         inside = [p for p in tracked if p == entry or p.startswith(entry + "/")]
         if not inside:
             raise SpecError("forbid_names_from: %s is not a tracked file or folder" % entry)
-        names.add(entry.split("/")[-1])
+        if "/" not in entry:
+            names.add(entry)
         names.update(p.split("/")[-1] for p in inside)
     found = []
     for name in sorted(names - allow):
@@ -755,7 +844,7 @@ def repo_forbids(spec, sources, settings):
 # --- Rendering -----------------------------------------------------------------
 
 def render(spec, sources):
-    """Every unit's file content, keyed by its path under flows/build/."""
+    """Every unit's file content, keyed by its path under the flow's folder."""
     ranges, bodies = {}, {}
     for unit in spec["units"]:
         owner = "unit %s" % unit["path"]
@@ -806,7 +895,25 @@ def render(spec, sources):
         if entry["rule"] not in files[entry["unit"]]:
             problems.append("%s: the rule a gate anchor backs went missing: %r"
                             % (entry["unit"], entry["rule"]))
-        if entry["anchor"] not in "\n".join(sources[entry["source"]]):
+        if "anchor" not in entry and "block" not in entry:
+            digest = block_sha256(sources[entry["source"]])
+            if digest != entry["sha256"]:
+                problems.append("%s changed (its sha256 is now %s), and it backs the rule %r in"
+                                " %s; check the rule against the new code, then record the new"
+                                " sha256" % (entry["source"], digest, entry["rule"], entry["unit"]))
+        elif "block" in entry:
+            try:
+                digest = block_sha256(block_of(sources[entry["source"]], entry["block"],
+                                               entry["source"]))
+            except SpecError as e:
+                problems.append("%s, which backs the rule %r in %s" % (e, entry["rule"], entry["unit"]))
+                continue
+            if digest != entry["sha256"]:
+                problems.append("%s: the block %r changed (its sha256 is now %s), and it backs the"
+                                " rule %r in %s; restate the rule from the new code, then record"
+                                " the new sha256"
+                                % (entry["source"], entry["block"], digest, entry["rule"], entry["unit"]))
+        elif not anchor_regex(entry["anchor"]).search("\n".join(sources[entry["source"]])):
             problems.append("%s no longer holds %r, which backs the rule %r in %s;"
                             " restate the rule from the new code, then update the anchor"
                             % (entry["source"], entry["anchor"], entry["rule"], entry["unit"]))
@@ -825,8 +932,9 @@ def build(spec=None):
     return render(spec, read_sources(spec))
 
 
-def stale(files, out_dir=OUT_DIR):
+def stale(files, out_dir=None):
     """Units whose file on disk differs from what extraction gives."""
+    out_dir = out_dir or OUT_DIR
     out = []
     for path, text in sorted(files.items()):
         full = os.path.join(out_dir, path)
@@ -840,7 +948,8 @@ def stale(files, out_dir=OUT_DIR):
     return out
 
 
-def write(files, out_dir=OUT_DIR):
+def write(files, out_dir=None):
+    out_dir = out_dir or OUT_DIR
     for path, text in sorted(files.items()):
         full = os.path.join(out_dir, path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -869,25 +978,34 @@ def main(argv):
                     help="write nothing; exit 1 when a unit on disk differs")
     ap.add_argument("--ranges", action="store_true",
                     help="print the source lines each unit holds")
+    ap.add_argument("--flow", choices=sorted(FLOWS), action="append",
+                    help="only this flow (repeatable); default: every flow")
     args = ap.parse_args(argv)
-    try:
-        files, ranges, _, _ = build()
-    except SpecError as e:
-        print("extract-core: error: %s" % e, file=sys.stderr)
-        return 2
-    if args.ranges:
-        for path in ranges:
-            print("%s: %s" % (path, describe(ranges[path])))
-        return 0
-    if args.check:
-        diff = stale(files)
-        for path in diff:
-            print("extract-core: stale: flows/build/%s" % path, file=sys.stderr)
-        return 1 if diff else 0
-    write(files)
-    for path in sorted(files):
-        print("wrote flows/build/%s" % path)
-    return 0
+    code = 0
+    for flow in args.flow or list(FLOWS):
+        select(flow)
+        out = FLOWS[flow]["out"]
+        try:
+            files, ranges, _, _ = build()
+        except SpecError as e:
+            print("extract-core: error in the %s flow: %s" % (flow, e), file=sys.stderr)
+            code = 2
+            continue
+        if args.ranges:
+            for path in ranges:
+                print("%s/%s: %s" % (out, path, describe(ranges[path])))
+            continue
+        if args.check:
+            diff = stale(files)
+            for path in diff:
+                print("extract-core: stale: %s/%s" % (out, path), file=sys.stderr)
+            if diff and code == 0:
+                code = 1
+            continue
+        write(files)
+        for path in sorted(files):
+            print("wrote %s/%s" % (out, path))
+    return code
 
 
 if __name__ == "__main__":

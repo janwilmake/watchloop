@@ -1,0 +1,106 @@
+# Checks that need no secret and no network beyond the checkout, but one
+# read-only API read: the customer-watch tests and demo (runtime/customer),
+# the tests of the two core tools, the portable cores of both flows, the
+# targets built from the build flow with their offline suites (check-core
+# (g), with the pinned gh aw installed from its release and checksum-checked,
+# so the gh-aw lock files are compiled and compared; actionlint is not
+# installed here, so that part only warns), the pinned runtime against its
+# upstream commit's tree and branch, and the build runtime's shell scripts
+# parse.
+# runtime/customer/.github/workflows/test.yml is the upstream repo's own
+# workflow; below the repo root it does not run.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels its older run; pushes to a
+# branch all run to the end.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  customer:
+    name: customer-watch (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ["3.10", "3.13"]
+    defaults:
+      run:
+        working-directory: runtime/customer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover tests -v
+      - name: The demo renders
+        env:
+          CUSTOMER_WATCH_HOME: examples/demo
+          CUSTOMER_WATCH_NOW: "2026-11-12T15:00:00Z"
+        run: |
+          python note.py demo
+          python nextstep.py acme-staffing > /dev/null
+          python trust.py --days 30
+          python report.py daily
+          python report.py weekly
+
+  cores:
+    name: portable cores, targets and build runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Tests of extract-core and check-core
+        run: python -m unittest discover -s tools/tests -v
+      - name: The units of every flow are up to date
+        run: tools/extract-core --check
+      # The pinned gh aw, so that check-core compiles the gh-aw workflows and
+      # compares the lock files; under CI, build-target fails without it. The
+      # release binary is refused unless its sha256 is the one
+      # targets/gh-aw/gh-aw.sha256 records for the release it names.
+      - name: Install the pinned gh aw, checksum checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver=$(sed -n 's/^# gh-aw \(v[0-9][0-9.]*\): .*/\1/p' targets/gh-aw/gh-aw.sha256)
+          want=$(awk '$2 == "linux-amd64" {print $1}' targets/gh-aw/gh-aw.sha256)
+          [ -n "$ver" ] && [ -n "$want" ] || { echo "targets/gh-aw/gh-aw.sha256 names no release or checksum" >&2; exit 1; }
+          dir="$RUNNER_TEMP/gh-aw"
+          mkdir -p "$dir"
+          chmod 700 "$dir"
+          gh release download "$ver" --repo github/gh-aw --pattern linux-amd64 --dir "$dir" --clobber
+          echo "$want  $dir/linux-amd64" | sha256sum -c -
+          mv "$dir/linux-amd64" "$dir/gh-aw"
+          chmod 700 "$dir/gh-aw"
+          (cd "$dir" && gh extension install .)
+          gh aw version
+      - name: check-core, without the private-term list
+        run: tools/check-core --terms none --offline
+      # The one step that reads the network: the pinned upstream commit's
+      # tree, through GitHub's REST API, read-only. Unreachable fails here.
+      - name: Each pinned runtime is its upstream commit's tree
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tools/check-core --upstream-only
+      - name: The build runtime's shell scripts parse
+        run: |
+          for f in gate.sh lo-*.sh watch-remote.sh media-digest watch-ticket/hook-add.sh; do
+            bash -n "$f"
+          done

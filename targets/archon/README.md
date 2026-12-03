@@ -313,4 +313,4 @@ What the flow asks for, and how the pack does it.
   offline tests above cover the current pack. `test/README.md` says what ran
   and how to run it again.
 
-`tools/check-core` runs the first two and `tools/build-target --check`.
+`tools/check-core` runs the first three and `tools/build-target --check`.

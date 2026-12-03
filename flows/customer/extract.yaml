@@ -1,0 +1,709 @@
+# What tools/extract-core takes from runtime/customer/SKILL.md for the
+# customer flow, and how it words it.
+#
+# The format is the build flow's: see flows/build/extract.yaml for every key.
+# In short: a unit is an ordered list of chunks found by anchor text; `source`
+# names another file of the repo (paths from the repo root); a `text` chunk
+# is added here and starts with the added marker; the `runtime` list names
+# every other part of the source, so each content line of
+# runtime/customer/SKILL.md is core or runtime, never both and never neither;
+# `neutral` rewrites runtime words in the extracted copy only, in order;
+# `gate_anchors` ties a rule restated by hand to the code that computes it;
+# `keep` checks that the ledger's field names survive.
+#
+# runtime/customer/SKILL.md is customer-watch's own SKILL.md, byte for byte.
+# Never edit it for this file: change the spec.
+
+units:
+  - path: FLOW.md
+    header: |
+      # The customer flow
+
+      The second half of the factory: what customers say comes in, the work
+      the build flow ships goes back out to them, with one personal step
+      that builds the relationship. This file and the units beside it are
+      extracted from customer-watch's procedure, the local runtime in
+      `runtime/customer/`. They hold only what is true on any runtime. A
+      runtime adds how it finds new items, where it keeps the ledgers, and
+      how it shows the note, and it owes the duties under "Runtime duties"
+      below. Text that the reference does not have is marked
+      `added for portability, not in the reference`, and the mark comes
+      before the text it marks.
+
+      | unit | what it holds |
+      | --- | --- |
+      | `FLOW.md` | this overview: the words, Late, the sources, the start, the order of a tick, the rules, what a runtime owes |
+      | `ledger.md` | the ledger: one record per customer, its fields, hand-overs, work in progress, wishes, the standing questions |
+      | `skills/draft-never-send` | how a draft is made, how the queue is cleared, and the one way a draft is sent: the user's own order |
+      | `skills/trust-moves` | the trust log, the trust facts per contact, the told loop, the trust moves, meeting prep and the trust count |
+      | `skills/next-best-step` | the one next step per contact: the ask, the call, the line for a draft, and when not to ask |
+
+      The headers, the Terms and the rewordings of runtime words are the
+      spec's (`extract.yaml`), and the larger rewordings have a note there.
+      Each skill ends with a Terms section, generated with it, so it stands
+      alone.
+
+      Words the units use:
+
+      {{words}}
+
+      The section names come from the reference. They stay as labels, so a
+      name in parentheses means the same section in every file:
+
+      {{steps}}
+
+      The steps of Start and Tick keep the reference's numbers: a missing
+      number is a runtime step.
+
+      The reference computes Late, the trust moves and the next step in
+      code, with tests. The Late table and the restated rules in
+      `skills/trust-moves` and `skills/next-best-step` come from three of
+      its source files: the note renderer, the next-step code, and the
+      shared code with the defaults. The spec pins the sha256 of each of
+      those whole files, so any change to one, even a comment, stops the
+      extraction until someone checks the restatement and records the new
+      hash; the constants a rule names are also matched at token
+      boundaries. That is the whole check: it says the restatement was
+      checked against these exact files, not that it is right, and it
+      covers nothing the reference does outside them.
+    chunks:
+      - from: 'Watch customers, keep the Roost note true'
+        to: 'or orders the session that runs the reports to send it'
+      - text: |
+          ## Late
+
+          <!-- added for portability, not in the reference -->
+          A thing is Late by these rules, from the reference's README. Working
+          hours are every hour of Monday to Friday in the user's time zone
+          (from the configuration), not office hours: 24 working hours is one
+          weekday. A deadline worked out from a rule ends at 18:00 of its
+          working day (`ledger.md`).
+      - source: runtime/customer/README.md
+        from: '| Late, when… | |'
+        to: '| there is no contact | for 7 days and no meeting is planned |'
+      - from: '## Sources'
+        to: '`"external": true`.'
+      - text: |
+          <!-- added for portability, not in the reference -->
+          The adapter's instructions and the playbook win where they are more
+          specific than these units. Read them at Start and on every full
+          tick.
+      - line: '## Start'
+        match: whole
+      - from: '1. For each name: find or create the ledger.'
+        to: 'Then set each key contact''s `trust` facts (Trust layer).'
+      - line: '## Tick'
+        match: whole
+      - from: 'Runs on every gate exit.'
+        to: 'next time).'
+      - from: '5. **Clear the queue** (see Clearing the queue)'
+        to: 'draft every one that needs no code and no decision. At most 10 items a tick, oldest first.'
+        join: tight
+      - from: '7. Trust: for each item with `"from_me": true`'
+        to: '`usage.at`, so each tick stays small.'
+        join: tight
+      - from: '11. Set `changed` to the one most valuable change'
+        to: '"champion left", "sync coverage fell to 40%", "asked for a price for 5 more seats".'
+        join: tight
+      - from: '## Rules'
+        to: 'do not post notes by hand.'
+      - text: |
+          ## Out of scope: topic and roster watches
+
+          <!-- added for portability, not in the reference -->
+          The reference has two more kinds of watch: a topic watch, which owns
+          what every customer says about one topic (its wishes, their order,
+          the tickets), and a roster watch, which watches every customer that
+          has no watch of its own. Both are extensions of the local runtime,
+          not part of this core: they need a way to list the live watches and
+          to message one, which a port may not have. Without them, each
+          customer watch owns all of its customer's wishes, and a customer
+          with no watch is not watched.
+      - text: |
+          ## Runtime duties
+
+          <!-- added for portability, not in the reference -->
+          The units rely on a runtime that provides these:
+
+          - **A gate** that finds new items without a model call: every source
+            about once a minute, slow sources (meetings, calls) every few
+            minutes, a pull request in a wish's `prs` that merged, a reply
+            from a teammate in a hand-over's thread. It matches an item to a
+            customer by address, name, domain and ids, wakes the watch only
+            when something is new or the full tick is due, and renders the
+            note again every so often, so Late grows with time alone.
+          - **My own messages**: the gate reports a message I sent myself as
+            an item with `"from_me": true`. Tick step 7, Drafting step 8 (a
+            draft turns `sent`) and the trust log rely on it.
+          - **A backfill of my sent messages**: the adapter lists my own sent
+            messages since a date, so Start step 3 can fill the trust log.
+          - **The clock**: the user's time zone, from the configuration. Late
+            and every deadline count working hours in it.
+          - **The list of wish names in use**: one per installation, shared by
+            every ledger, each name with a one-line meaning.
+          - **A local ledger store**: one ledger per customer, and a home
+            for everything that names a company or a person. Never the code's
+            repository, never a ticket, log or chat message.
+          - **A note renderer and a note surface**: Late, the trust moves and
+            the calls to make, computed in code from the ledger and the
+            clock, the same way on every render.
+          - **A draft tool per channel**, through the adapter. No send tool,
+            except for the numbers the user orders sent from the drafts list.
+          - **The drafts list**: every open draft of every customer, read by
+            the user once a day, numbered in this order: the admin changes
+            that must come before a draft, the drafts ready to send, the
+            hand-overs to teammates, and the decisions only the user can take.
+            Each entry shows its context and full text. The list keeps which
+            draft each number stands for, so "send all", "send 3 5" and the
+            later marking as sent all name the same drafts, and the user
+            answers a decision there.
+          - **After Start and after every tick**: render the note, then wake
+            the gate again.
+
+  - path: ledger.md
+    header: |
+      # The ledger
+
+      Part of the customer flow (`FLOW.md`), extracted from customer-watch's
+      procedure. One ledger per customer; every watch of that customer
+      shares it. The words and section names are defined in `FLOW.md`.
+    chunks:
+      - from: '## Ledger'
+        to: '`ball: them`.'
+      - from: '### Delegating'
+        to: 'until` only when the user agrees to more time.'
+
+  - path: skills/draft-never-send/SKILL.md
+    name: draft-never-send
+    description: How a customer watch drafts every message from me with the next best step, clears the queue of items that need no code, and sends only the numbers the user orders sent. Use when drafting a message to a customer, researching an open customer item, or acting on a "send all" or "send 3 5" order.
+    header: |
+      Part of the customer flow, extracted from customer-watch's procedure.
+      The words and section names it uses are under Terms at the end.
+    chunks:
+      - source: runtime/customer/README.md
+        from: '- **Draft, never send.** The only write is a draft'
+        to: 'the ledgers when you leave.'
+      - from: '## Drafting'
+        to: 'If the user throws the draft away, set `discarded` and log no ask.'
+      - from: '## Clearing the queue'
+        to: '5. **`needs: code`**: the wish holds its ticket'
+      - text: |
+          ## Sending the list
+
+          <!-- added for portability, not in the reference -->
+          The drafts list is the runtime's (`FLOW.md`, "Runtime duties"):
+          every open draft of every customer, numbered, with its context and
+          full text.
+      - from: '**Sending the list.** The user answers'
+        to: 'It sends the report and nothing else.'
+      - from: '## Rules'
+        to: 'do not post notes by hand.'
+
+  - path: skills/trust-moves/SKILL.md
+    name: trust-moves
+    description: The personal trust layer of a customer watch, with my own trust log, the trust facts per contact, the told loop for shipped fixes, meeting prep and the weekly trust count. Use when logging a personal move with a customer contact, when a customer's fix ships, before a meeting with a key contact, or when asked for the trust count.
+    header: |
+      Part of the customer flow, extracted from customer-watch's procedure.
+      The words and section names it uses are under Terms at the end.
+    chunks:
+      - from: '## Trust layer'
+        to: 'it can go into a post as it is.'
+      - text: |
+          ### The trust moves as the reference's code picks them
+
+          <!-- added for portability, not in the reference -->
+          The bullet "Trust moves in the note" above is the reference's prose,
+          and its code has moved past it: a known mismatch in the reference,
+          kept here as it is. Restated from the code, which is what the note
+          shows:
+
+          1. each fix that is live and untold, while its telling deadline is
+             still ahead: tell the reporter yourself (a short video works
+             best). Past the deadline it is Late instead.
+          2. then each key contact who has no untold fix and no open call to
+             make, with the first that holds: their `next_move`; an ask of
+             theirs with no answer for 14 days or more ("follow up once, or
+             close it"); the next step (`next-best-step`) unless it is "no
+             ask", so a call, an ask, or for a key contact I never touched a
+             short personal message with no ask yet; no personal touch from
+             me in `touch_every_days` (21 by default).
+
+          Not connected on LinkedIn and never met in person are no moves of
+          their own in the code: they reach the user through the next step (a
+          LinkedIn connect beside the message, a visit ask).
+
+  - path: skills/next-best-step/SKILL.md
+    name: next-best-step
+    description: The one next personal step with a customer contact, with the ask (a visit, a meeting, an intro), the call and the line for a draft, and when not to ask. Use when drafting any message to a customer contact, on every full tick of a customer watch, or when deciding whether to call instead of writing.
+    header: |
+      Part of the customer flow, extracted from customer-watch's procedure.
+      The words and section names it uses are under Terms at the end. The
+      reference computes this rule in code, with no model, before every
+      draft; "The rule in full" below is tied to that code.
+    chunks:
+      - source: runtime/customer/README.md
+        from: '| The next step, in order | When |'
+        to: 'them.'
+      - from: '## Calls'
+        to: 'does not want.'
+      - text: |
+          ## The rule in full
+
+          <!-- added for portability, not in the reference -->
+          Restated from the reference's code, per contact of one customer.
+          The input is the ledger, my trust log in it, and the profile.
+
+          **Signals.** A contact is key when their role names one of the
+          profile's `trust_roles` (champion and decision maker by default).
+          From the trust log with them: met in person (a `visit`), the last
+          meeting or call (a `visit`, `call` or `booked`), the calls with me,
+          the open ask (an `ask` with no `outcome`) and the last ask. From the
+          ledger: their open problems (open conversations with them where
+          `ball` is `us`, not handed over); the conversations that wait on
+          them, in working days since `waiting_since`; their untold fixes (a
+          shipped wish they reported, with no `told_at`); a value moment (a
+          wish of theirs shipped, or a `told` or `help` entry, in the last 7
+          days); what we owe them late (an open promise to them, or to the
+          champion when it names nobody, past its `due` and not handed over,
+          and their conversations past the reply deadline); a usage drop
+          (`active_users_14d` under half of `active_users_prev_14d`, when that
+          was 2 or more); and the commercial owner: an owner of the customer
+          who is not me and whose entry names sales work (commercial, sales,
+          deal, renewal, account) or who is in the profile's
+          `commercial_team`.
+
+          **The ask.** Its kind: `visit` when we never met in person; else
+          `meeting` when there was no meeting or call with me in 30 days; else
+          `referral` when they know me (`worked together` or `would take my
+          call`) and just had a value moment. There is no ask when the
+          contact is not key, when we owe them something late, while an ask
+          of the last 14 days has no answer, or within `ask_every_days` (28 by
+          default) of the last ask, and none when no kind applies (we met in
+          person, met or called in the last 30 days, and they do not know me
+          well or had no value moment). With a value moment the ask is the main
+          point; without one, it is a light P.S. A visit or referral ask names
+          the commercial owner to check with first. While a problem of theirs
+          is open, the ask goes only in a message that resolves it.
+
+          **The call** is suggested when the contact has a phone number and
+          one of these holds: no answer from them for 5 working days or more;
+          a promise to them 2 working days late or more; usage fell by more
+          than half and they are the champion; they talk with me by phone (2
+          calls or more) and a problem is open; 3 open problems or more.
+
+          **The step**, the first that holds:
+
+          1. a fix of theirs is live and untold: tell them yourself (a short
+             video works best);
+          2. a call is suggested: call, with the first reason;
+          3. an ask is allowed: a visit (a coffee at the office, or offer to
+             come to them), a meeting (15 minutes through the booking link),
+             or a referral (whether they know someone else with the same
+             problem);
+          4. a key contact I never touched: a short personal message, no ask
+             yet;
+          5. else no ask: answer well, and sign as yourself.
+
+          **Also**, outside the message: connect on LinkedIn, for a key
+          contact who is not connected. Mention it to the user; it never goes
+          in the draft.
+
+# --- Every other line of runtime/customer/SKILL.md is the local runtime's ---
+
+runtime:
+  - from: 'name: customer-watch'
+    to: 'description: Watch one or more customers in this session'
+  - line: '# customer-watch'
+    match: whole
+  - from: 'Modes: `/customer-watch <name> [<name>…]` (start)'
+    to: '`tick`, `status`, `trust`, `stop`.'
+  - from: '## Setup: the watch home'
+    to: 'backfill), `core.py` (shared by all of them).'
+  - from: '## Connector mode'
+    to: 'could not be read.'
+  - from: '4. Write `watch.json`, with what the adapter needs.'
+    to: '7. Arm the gate (below).'
+  - from: '## Topic watch'
+    to: 'at most once per 30 minutes.'
+  - from: '**Topics** (`python3 topic.py list`, once per tick)'
+    to: 'SendMessage the question to `topic.py owner <topic>`.'
+  - from: '6. **Task adapter** (such as `adapters/asana`) in `config.json`: on every tick'
+    to: 'while an item has no task.'
+  - line: '10. On `roster due (daily)`: follow Roster session → Every day.'
+  - from: '12. `python3 note.py <session-id> --post`.'
+    to: '(Picture). Then arm the gate again.'
+  - from: '## Reports'
+    to: '`report.py roost <session-id>`: the daily overview'
+  - from: '## Status'
+    to: 'Keep the ledgers.'
+
+# --- Terms: FLOW.md lists them all; each skill gets the ones it uses --------
+#
+# `uses` is a regular expression: a skill's Terms section defines a word
+# when its text matches. A step label is matched as a whole word.
+
+terms:
+  settings: FLOW.md
+  words:
+    - term: a watch
+      text: one long-running agent session that watches one or more customers.
+      uses: '\bwatch(?:es)?\b'
+    - term: the gate
+      text: the runtime's cheap watcher. It probes every source about once a minute, with no model call, and wakes the watch with one `NEW` item per new thing, or when the full tick is due.
+      uses: '\bgate\b'
+    - term: a tick
+      text: what the watch does when the gate wakes it. The full tick runs every few hours (6 by default) and answers every standing question again.
+      uses: '\btick\b'
+    - term: the ledger
+      text: everything known about one customer, kept locally, shared by every watch of that customer (`ledger.md`).
+      uses: '\bledgers?\b'
+    - term: the note
+      text: the short status the user sees for a watch, with the Late badge. The note renderer is code that computes Late and the trust moves from the ledger and the clock and writes the note, never the model; the note surface is where the runtime shows it.
+      uses: '\bnote\b'
+    - term: Late
+      text: an item past its deadline by the rules in `FLOW.md` ("Late"); the badge counts them.
+      uses: '\bLate\b'
+    - term: working hours
+      text: every hour of Monday to Friday in the user's time zone, so 24 working hours is one weekday. A deadline worked out from a rule ends at 18:00 of its working day.
+      uses: '\bworking (?:hours?|days?)\b'
+    - term: the adapter
+      text: the code and instructions that read one system of record (mail, calendar, a CRM, a task board) and make drafts there. Its instructions say how to resolve a customer, where usage comes from, and how to draft and send.
+      uses: '\badapter'
+    - term: the profile
+      text: who "me" is, with names, addresses, chat ids, phone, booking links, office, and the trust and ask cadence.
+      uses: '\bprofile\b'
+    - term: the playbook
+      text: how I work with customers, in my own words, with my voice, the wording of each ask, my cadence and my boundaries.
+      uses: '\bplaybook\b'
+    - term: '`ball`'
+      text: who must act next in a conversation, `us`, `them` or `none`.
+      uses: '\bball\b'
+    - term: a key contact
+      text: a contact whose role names one of the profile's `trust_roles` (champion and decision maker by default).
+      uses: '\bkey contacts?\b'
+    - term: the drafts list
+      text: every open draft of every customer, numbered, that the user reads once a day and answers with "send all" or the numbers to send (`FLOW.md`, "Runtime duties").
+      uses: 'drafts list'
+  steps:
+    - label: Start
+      step: what a watch does once, for each new customer
+      where: '`FLOW.md`'
+    - label: Tick
+      step: what a watch does on every wake of the gate, step by step
+      where: '`FLOW.md`'
+    - label: Drafting
+      step: how a draft is made
+      where: '`skills/draft-never-send`'
+    - label: Clearing the queue
+      step: researching and drafting the open items that need no code
+      where: '`skills/draft-never-send`'
+    - label: Sending the list
+      step: sending exactly the numbers the user orders sent
+      where: '`skills/draft-never-send`'
+    - label: Trust layer
+      step: my own trust log, the trust facts, the told loop and the trust moves
+      where: '`skills/trust-moves`'
+    - label: Calls
+      step: when a call beats a message, and its notes
+      where: '`skills/next-best-step`'
+    - label: Delegating
+      step: an item handed to a teammate
+      where: '`ledger.md`'
+    - label: In progress
+      step: an item the user handed to this watch
+      where: '`ledger.md`'
+    - label: Runtime duties
+      step: what a runtime owes the units
+      where: '`FLOW.md`'
+
+# --- Runtime words, rewritten in the extracted copy only ----------------------
+
+neutral:
+  - find: 'keep the Roost note true'
+    replace: 'keep the note true'
+  - find: '(Reports → Sending the list)'
+    replace: '(`draft-never-send`, "Sending the list")'
+  - find: '(`slack_search_channels` on the name, or a channel'
+    replace: '(search Slack''s channels for the name, or a channel'
+  - find: '`slack_search_users`'
+    replace: 'a Slack user search'
+  - find: '(`slack_search_public_and_private`)'
+    replace: '(a Slack message search)'
+  - find: 'the trust log: `python3 trust.py --backfill 30` (it logs'
+    replace: 'the trust log for the last 30 days (it logs'
+  - find: '`/customer-watch trust` runs `python3 trust.py --days 7`:'
+    replace: 'On request, the trust count over 7 days:'
+  - find: '`--names` it holds'
+    replace: 'names it holds'
+  - find: '(`adapters/linear`)'
+    replace: '(a tracker adapter)'
+  - find: 'task adapter (such as `adapters/asana`) keeps'
+    replace: 'task adapter (one for a team''s task board, say) keeps'
+  - find: '`ADAPTER.md` says how to tell'
+    replace: 'The adapter''s instructions say how to tell'
+  - find: '`ADAPTER.md` says'
+    replace: 'the adapter''s instructions say'
+  - find: '(`ADAPTER.md` →'
+    replace: '(its instructions →'
+  - find: '(`ADAPTER.md`)'
+    replace: '(see its instructions)'
+  - find: '`config.json` →'
+    replace: 'the configuration →'
+  - find: '`me.json`'
+    replace: 'the profile'
+  - find: '`me.md`'
+    replace: 'the playbook'
+  - find: '2. Run `python3 nextstep.py <slug> "<contact>"`. Its `step`'
+    replace: '2. Work out the next step for the contact (`next-best-step`). Its `step`'
+  - find: 'Run `nextstep.py <slug>`: for each contact with'
+    replace: 'Work out the next step (`next-best-step`): for each contact with'
+  - find: 'when `nextstep.py` says'
+    replace: 'when the next step says'
+  - find: '`nextstep.py` proposes a call'
+    replace: 'the next step proposes a call'
+  - find: 'that `note.py` would not pick itself'
+    replace: 'that the note renderer would not pick itself'
+  - find: '`note.py` then counts'
+    replace: 'the note renderer then counts'
+  - note: the reference posts each deadline to its note surface's agenda; the long source line is broken up
+    find: 'ends at 18:00. `note.py --post` also sends Roost every open item with its deadline as data, so Roost''s agenda holds them all. Give every promise a `due`. Do not record one'
+    replace: |-
+      ends at 18:00. Posting the note also hands the
+      note surface every open item with its deadline as data, so an agenda can hold them all. Give
+      every promise a `due`. Do not record one
+  - find: '`note.py`'
+    replace: 'The note renderer'
+  - find: 'Roost then shows a blue dot'
+    replace: 'The note surface then shows a blue dot'
+  - find: 'Roost shows the gray `wip`'
+    replace: 'the note surface shows the gray `wip`'
+  - find: 'the Roost note'
+    replace: 'the note'
+  - find: '`report.py drafts` mails'
+    replace: 'The drafts list mails'
+  - find: '`report.py drafts`'
+    replace: 'the drafts list'
+  - regex: 'Then `report\.py sent <n> \[<n>…\]` for the drafts\nthat went out'
+    replace: |-
+      Then record the drafts
+      that went out as sent in the list
+  - find: 'from the drafts list (Reports).'
+    replace: 'from the drafts list ("Sending the list").'
+  - note: the list of wish names is a runtime duty (FLOW.md)
+    find: 'read `wish-names.json`.'
+    replace: 'read the list of wish names in use.'
+  - find: 'The gate reads `via` and its thread every 60 s.'
+    replace: 'The gate watches `via` and its thread.'
+  - find: 'Keep this format stable: a weekly roll-up session groups wishes across all ledgers.'
+    replace: 'Keep this format stable: whatever groups wishes across all ledgers reads it.'
+  - note: topic and roster watches are out of scope (FLOW.md)
+    find: 'In a roster session, refresh'
+    replace: 'In a watch of many customers, refresh'
+  - find: '(one line in a roster note)'
+    replace: '(one line when the note covers many customers)'
+  - find: 'and that no topic owns:'
+    replace: 'and that no other watch owns:'
+  - find: 'Ledgers live in your watch home, never in this repo'
+    replace: 'Ledgers live in your watch home, never in the code''s repository'
+  # The reference's examples name people. The units say a role instead, so
+  # no name travels further than the reference. The names themselves are
+  # not written here: check-core's private-term scan holds them.
+  - note: the people in the reference's examples become roles
+    regex: '"who": "\w+ with Tom \(Acme\)"'
+    replace: '"who": "a colleague with Tom (Acme)"'
+  - regex: '"delegated": \{"to": "\w+",'
+    replace: '"delegated": {"to": "a teammate",'
+  - regex: '\(late:\n  \w+ has not replied'
+    replace: |-
+      (late:
+        a teammate has not replied
+  - regex: '\("I sent\n  \w+ a video", "coffee with \w+ on Tuesday"\)'
+    replace: |-
+      ("I sent
+        the champion a video", "coffee with the decision maker on Tuesday")
+  - regex: '\("reply to \w+", "draft the update for \w+"\)'
+    replace: '("reply to the champion", "draft the update for the account owner")'
+
+# --- Runtime words that must not be left in any unit -------------------------
+#
+# The repo adds more at run time: the name of every tracked file in a path
+# `forbid_names_from` lists (and of a listed top-level path itself), and
+# every UPPER_CASE name in runtime/customer/SKILL.md.
+#
+# `forbid_names_from` is the runtimes: runtime/customer, this flow's own, and
+# the build flow's local runtime at the repo root, whose file names do not
+# belong in this flow either. The list is kept by hand and matches the one in
+# flows/build/extract.yaml; tools/, flows/, checks/, targets/ and .github/
+# hold no runtime word. `forbid_names_not` lists the portable parts at the
+# root; a top-level entry in neither list stops the extraction.
+
+forbid_names_from:
+  - runtime/customer
+  - '.env.example'
+  - '.gitignore'
+  - HOW-IT-WORKS.md
+  - LICENSE
+  - README.md
+  - SKILL.md
+  - TROUBLESHOOTING.md
+  - demo.gif
+  - gate.sh
+  - gh-attach
+  - hero.svg
+  - lo-allowlist.sh
+  - lo-log.sh
+  - lo-prod-read.cjs
+  - lo-research.sh
+  - lo-schedule.sh
+  - lo-spawn.sh
+  - lo-usage.sh
+  - lo-weekly.sh
+  - media-digest
+  - watch-remote.sh
+  - watch-ticket
+
+forbid_names_not:
+  - .github
+  - TARGETS.md
+  - checks
+  - flows
+  - targets
+  - tools
+
+forbid_allow:
+  - SKILL.md
+
+forbid:
+  - regex: '(?i)\broost\b'
+  - text: Claude Code
+  - text: claude.ai
+  - text: SendMessage
+  - text: run_in_background
+  - text: python3
+  - regex: '\.py\b'
+  - text: '~/.claude'
+  - text: agent-codemode
+  - text: slack_search
+  - text: adapters/
+  - text: /customer-watch
+  - regex: '\bp(?:grep|kill)\b'
+  - text: '<session-id>'
+  - text: state.json
+  - text: watch.json
+  - regex: '\bthe (?:Agent|Bash|Read|Edit|Write|Skill) tool\b'
+  - text: Keychain
+  # A placeholder chat id built from a name, and the reference's market
+  # wording: the units say a role instead.
+  - regex: '\bU000[A-Z0-9]+'
+  - regex: '(?i)agency owner'
+
+# --- Gate anchors: rules restated by hand, tied to the code -----------------
+
+gate_anchors:
+  # The whole files the restated rules come from, pinned: any change to one,
+  # a comment included, stops the extraction until the rule is checked.
+  # (shasum -a 256 <file> gives the same hash.)
+  - unit: FLOW.md
+    rule: '| Late, when… | |'
+    source: runtime/customer/note.py
+    sha256: 6b1ab85350aebdc797729702f52ea9974dc693410b8722aedd7134280214111e
+  - unit: FLOW.md
+    rule: '| Late, when… | |'
+    source: runtime/customer/core.py
+    sha256: 04fbb1fd16b62a1f4ed323503bc0385fcb1e9dfb625712e1010aa10ed79c6659
+  - unit: skills/trust-moves/SKILL.md
+    rule: '### The trust moves as the reference''s code picks them'
+    source: runtime/customer/note.py
+    sha256: 6b1ab85350aebdc797729702f52ea9974dc693410b8722aedd7134280214111e
+  - unit: skills/trust-moves/SKILL.md
+    rule: '### The trust moves as the reference''s code picks them'
+    source: runtime/customer/nextstep.py
+    sha256: 10db928f56a08bd248f14acff866f96424bf66cd5a5852c7e605f57852e87178
+  - unit: skills/trust-moves/SKILL.md
+    rule: '### The trust moves as the reference''s code picks them'
+    source: runtime/customer/core.py
+    sha256: 04fbb1fd16b62a1f4ed323503bc0385fcb1e9dfb625712e1010aa10ed79c6659
+  - unit: skills/next-best-step/SKILL.md
+    rule: '## The rule in full'
+    source: runtime/customer/nextstep.py
+    sha256: 10db928f56a08bd248f14acff866f96424bf66cd5a5852c7e605f57852e87178
+  - unit: skills/next-best-step/SKILL.md
+    rule: '## The rule in full'
+    source: runtime/customer/note.py
+    sha256: 6b1ab85350aebdc797729702f52ea9974dc693410b8722aedd7134280214111e
+  - unit: skills/next-best-step/SKILL.md
+    rule: '## The rule in full'
+    source: runtime/customer/core.py
+    sha256: 04fbb1fd16b62a1f4ed323503bc0385fcb1e9dfb625712e1010aa10ed79c6659
+  # The constants each rule names, at token boundaries: they say where in
+  # those files a rule lives, and that the value the unit gives is the code's.
+  - unit: FLOW.md
+    rule: '| a conversation waits on you | more than 24 working hours |'
+    source: runtime/customer/core.py
+    anchor: '"late_after_working_hours": 24,'
+  - unit: FLOW.md
+    rule: '| a fix is live | and the reporter has not been told within a working day |'
+    source: runtime/customer/core.py
+    anchor: '"tell_after_working_hours": 24,'
+  - unit: FLOW.md
+    rule: '| a teammate you handed something to | has not replied for two working days |'
+    source: runtime/customer/note.py
+    anchor: 'BACK_AFTER_WORKING_DAYS = 2'
+  - unit: FLOW.md
+    rule: 'deadline worked out from a rule ends at 18:00'
+    source: runtime/customer/note.py
+    anchor: 'END_OF_DAY = 18'
+  - unit: FLOW.md
+    rule: 'every hour of Monday to Friday'
+    source: runtime/customer/note.py
+    anchor: 'if t.weekday() < 5:'
+  - unit: skills/trust-moves/SKILL.md
+    rule: '### The trust moves as the reference''s code picks them'
+    source: runtime/customer/nextstep.py
+    anchor: 'OPEN_ASK_DAYS = 14'
+  - unit: skills/next-best-step/SKILL.md
+    rule: '**Signals.**'
+    source: runtime/customer/nextstep.py
+    anchor: 'VALUE_DAYS = 7'
+  - unit: skills/next-best-step/SKILL.md
+    rule: '**Signals.**'
+    source: runtime/customer/nextstep.py
+    anchor: 'COMMERCIAL = re.compile(r"commercial|sales|deal|renewal|account", re.I)'
+  - unit: skills/next-best-step/SKILL.md
+    rule: '**The ask.**'
+    source: runtime/customer/nextstep.py
+    anchor: 'ASK_EVERY_DAYS = ME.get("ask_every_days", 28)'
+  - unit: skills/next-best-step/SKILL.md
+    rule: '**The ask.**'
+    source: runtime/customer/nextstep.py
+    anchor: 'OPEN_ASK_DAYS = 14'
+  - unit: skills/next-best-step/SKILL.md
+    rule: '**The ask.**'
+    source: runtime/customer/nextstep.py
+    anchor: 'KNOWN = {"worked together", "would take my call"}'
+  - unit: skills/next-best-step/SKILL.md
+    rule: '**The call**'
+    source: runtime/customer/nextstep.py
+    anchor: 'UNANSWERED_WORKING_DAYS = 5'
+
+# --- Field names the scripts read: they stay exactly as the source has them ---
+
+keep:
+  - unit: FLOW.md
+    text: '**Draft, never send**'
+  - unit: ledger.md
+    text: '"ball": "us | them | none"'
+  - unit: ledger.md
+    text: '"status": "open | shipped | dropped"'
+  - unit: ledger.md
+    text: '"delegated": {"to":'
+  - unit: ledger.md
+    text: '"in_progress": {"since":'
+  - unit: skills/draft-never-send/SKILL.md
+    text: '**Set `needs`**'
+  - unit: skills/draft-never-send/SKILL.md
+    text: '"status": "open | sent | discarded"'
+  - unit: skills/trust-moves/SKILL.md
+    text: '"kind": "touch | video | call | visit | connect | told | booked | help | ask | referral-given | referral-received"'
+  - unit: skills/next-best-step/SKILL.md
+    text: '`calls_to_make`'

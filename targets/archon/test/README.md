@@ -57,7 +57,7 @@ repeated; the offline tests below cover the current pack.
 
 ## The offline tests
 
-No model, no Archon, no network. `tools/check-core` runs the first two.
+No model, no Archon, no network. `tools/check-core` runs all three.
 
 - `gate-cases.py`: the pack's node scripts as Archon runs them, with a fake
   `gh` serving one PR (from `checks/test/fixtures`, turned into the REST replies
