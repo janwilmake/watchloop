@@ -15,8 +15,6 @@ lives.
 - **the core**: the portable part of a flow, in `flows/` (and `checks/` for
   the build flow). **A target** is the build flow's core built for another
   runtime, in `targets/`.
-- **the fix stack**: PRs #35–#42, fixes to the reference not yet on
-  `main`.
 - **the loop** picks the work and starts agents; **a tick** is one pass.
 - **a stage**: one agent run with one job, such as implement, review, fix or
   rework.
@@ -70,10 +68,11 @@ sha) and the layers above it point at.
 ## 3. A PR stays a draft until the evidence promotes it
 
 **What.** Every PR opens as a draft, before any code. It leaves draft on
-five draft gates: a `review` entry in the log, a `fix` entry after it, a
-screenshot when a user can see the change, no conflict, and green CI on the
-head, including a named check that proves CI ran. The router adds a few
-more, such as no unanswered comment and no unpromoted layer below. Agents
+five draft gates: a `review` entry in the log newer than any `rework`
+entry, a `fix` entry after that review, a screenshot when a user can see
+the change, no conflict, and green CI on the head, including a named check
+that proves CI ran. The router adds a few more, such as no unanswered
+comment and no unpromoted layer below. Agents
 never promote; the loop does, only while the head is still the commit the
 router judged. In the reference, a promoted PR that breaks goes back to
 draft; the targets leave it promoted.
@@ -90,8 +89,8 @@ screenshot gate needs a real browser, which no target fully has.
 
 **What.** One agent writes the code and stops. A second, sharing no session
 or notes with it, reviews the diff, logs the review, then makes exactly one
-fix pass. In the router, a `rework` entry after the review sends the PR back
-to a full review.
+fix pass. A `rework` entry after the review sends the PR back to a full
+review.
 
 **Why.** An author re-reads its diff with the intent it meant, not the
 intent it wrote. One pass, because self-review does not converge.
@@ -153,9 +152,10 @@ promoting and re-drafting write nothing, since the draft flag is the record.
 The model keeps nothing between ticks: the claim is the ticket status, the
 rest is the log and the draft flag. The router reads only log comments by
 `LO_LOG_AUTHORS` logins, drops forged entries, and answers `needs-human` if
-anyone else ever edited the log. The Warp and gh-aw writers, and the fix
-stack's `lo-log.sh`, write only into their own comment and escape `<!--` in
-what they quote. The reference `lo-log.sh` on `main` does neither yet.
+anyone else ever edited the log. Every writer (the reference `lo-log.sh`,
+which Archon and Warp run, and gh-aw's port of it) writes only into the
+loop's own log comment, and escapes what it quotes so that no quoted line
+reads as an entry marker.
 
 **Why.** A person stops reading a PR with five machine comments. State on
 GitHub lets any tick be interrupted and any runtime resume any PR. The draft
@@ -173,13 +173,10 @@ comments.
 PRs, from the last 14 days and after `LO_FEEDBACK_SINCE`, with no `ack:<id>`
 for it in the log. Each gets one `human` entry that quotes it, even when it
 needs no work. An open PR is then reworked; a merged or closed one becomes a
-ticket. Who counts differs:
-
-- The reference on `main` counts every non-bot login unless
-  `LO_FEEDBACK_LOGINS` is set, and takes any comment with `🌙` as its own.
-- The router and the fix stack count `LO_FEEDBACK_LOGINS`, or else the
-  repo's owners, members and collaborators. In the router, a comment is the
-  loop's own only when the loop's login wrote it with a visible `🌙`.
+ticket. The reference and the router count the logins in
+`LO_FEEDBACK_LOGINS`, or else the repo's owners, members and
+collaborators. A comment is the loop's own only when the loop's login wrote
+it with a `🌙` outside a quote; the router also ignores one in fenced code.
 
 In the reference, feedback outranks all other work; the targets loosen
 that order.
@@ -189,8 +186,9 @@ work. Trust by login stops a stranger on a public repo from steering an
 agent.
 
 **Cost.** The window closes with no event, so a runtime must also classify
-on a schedule. On `main`, a public repo must set `LO_FEEDBACK_LOGINS`;
-without it, any GitHub user's comment steers the loop.
+on a schedule. Anyone outside the owner, members and collaborators, such
+as a client who comments, steers nothing until `LO_FEEDBACK_LOGINS` names
+them; the gate's notes line counts the comments it left out.
 
 **Where.** `JQ_FEEDBACK`, byte for byte the same in `classify-draft.sh` and
 `pr-gate.sh`; `checks/test/feedback-cross.py`.
@@ -216,9 +214,9 @@ record can stop work on a PR, but never free one.
 
 **What.** The router gives a red required check two CI-fix tries per head,
 then answers `needs-human` (the header of `checks/classify-draft.sh`). The
-rule is from the fix stack; the reference on `main` says to keep fixing. A
-fix agent that pushes makes a new head, and the count starts over there, so
-the cap does not bound a chain of pushing fixes. What does:
+reference has the same rule (`SKILL.md` 2b). A fix agent that pushes makes
+a new head, and the count starts over there, so the cap does not bound a
+chain of pushing fixes. What does:
 
 - the reference: only capacity, set by free memory;
 - Archon: 12 passes per run (`MAX_PASSES`), and nothing across runs;
@@ -255,9 +253,10 @@ comment (Warp), a concurrency group (gh-aw).
 **What.** Every coding agent starts through one spawner, which appends the
 standing rules: never write to production, merge, push to the base branch,
 force-push or touch `.env`, and leave no background process. Coding agents
-get no web fetch, web search or customer send. The reference spawner appends
-the same rules to every task. In the core, the one exception is restack,
-which must force-push; its text goes only to that task.
+get no web fetch, web search or customer send. Two tasks get their own
+second rule in place of the usual one: a restack may force-push its stack's
+layers, and the agent on a person's adopted PR leaves its draft state as it
+found it.
 
 **Why.** No single prompt should widen what an agent may do. A ticket may
 carry a customer's words.
@@ -313,8 +312,7 @@ run on its runtime).
   `flow.yaml` lists under `not_in_flow`, such as re-drafting a promoted PR.
 - **Archon** keeps the router, a fresh context per stage, the log, and the
   local `claude` login. Triggers become polls, capacity becomes fixed pools.
-  It runs the reference `lo-log.sh`, so it lacks the log-writer fix
-  (opinion 8).
+  It runs the reference `lo-log.sh`.
 - **Warp** keeps the stages and the log. A model, the foreman, relays the
   router's answer and sees each event before `pr-gate.sh` checks it; only
   `feedback_logins` comments start a run. It pays with an API key and Warp
