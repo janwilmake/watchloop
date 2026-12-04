@@ -101,6 +101,9 @@ FEEDBACK_SINCE="${LO_FEEDBACK_SINCE:-2026-08-18T17:00:00Z}"
 # Whose comments count as feedback. Comma-separated GitHub logins, case
 # insensitive. Empty means every non-bot login counts.
 FEEDBACK_LOGINS="${LO_FEEDBACK_LOGINS:-}"
+# The checks whose result proves that the test workflow ran: the name prefix of
+# the test jobs. CI reads green only once every one of them has a result.
+CI_PROOF="${LO_CI_PROOF:-Test (shard}"
 # Spawn ceiling as a fraction of cores: refuse new agents when load1 exceeds
 # cores*this. 0.7 was the conservative default; agents are mostly think-bound,
 # so 1.0 trades transient build slowdown for throughput. RAM stays the bound.
@@ -668,7 +671,7 @@ BOARD_CACHE=~/.claude/watchloop/gate-board-cache.json
 # "<failed probes in a row> <epoch of the first> <epoch of the last FORGE-DOWN>"
 FORGE_STATE=~/.claude/watchloop/gate-forge-state
 BOARD_Q='query($owner:String!,$name:String!,$first:Int!,$after:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:$first,after:$after,orderBy:{field:CREATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number isDraft mergeable body headRefName baseRefName createdAt author{login __typename} labels(first:100){nodes{name}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}'
-CTX_Q='query($owner:String!,$name:String!,$num:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$num){number commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{... on CheckRun{name conclusion}}}}}}}}}}'
+CTX_Q='query($owner:String!,$name:String!,$num:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$num){number commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{... on CheckRun{name conclusion databaseId isRequired(pullRequestNumber:$num) checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state isRequired(pullRequestNumber:$num)}}}}}}}}}}'
 
 # gh_retry <gh args...>: one gh call, up to three attempts; the reply is in
 # GH_OUT and GH_OK is the jq test that makes it a good one, because `gh` exits 0
@@ -690,8 +693,9 @@ gh_retry() {
 
 # fetch_board: fill BOARD with the open PRs in the shape of
 # `gh pr list --json number,isDraft,mergeable,body,labels,statusCheckRollup,headRefName,baseRefName,author,createdAt`,
-# plus `ciDetail`: true when statusCheckRollup holds the PR's check runs, false
-# when it was not asked for. Returns 1 with the reply in BOARD_ERR on failure.
+# plus `ciDetail`: true when statusCheckRollup holds the PR's check runs and
+# commit statuses, false when it was not asked for. Returns 1 with the reply in
+# BOARD_ERR on failure.
 fetch_board() {
   # rows and ctxs collect one JSON line per PR and per page of checks in
   # memory: no temp files, so nothing is left to delete.
@@ -736,7 +740,15 @@ fetch_board() {
         BOARD_ERR="$GH_OUT"; return 1
       fi
       page=$(printf '%s' "$GH_OUT" | jq -c '.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts // {nodes: [], pageInfo: {hasNextPage: false}}')
-      ctxs="$ctxs$(printf '%s' "$page" | jq -c --argjson n "$n" '{n: $n, ctx: [ .nodes[] | select(.name != null) ]}')
+      # A check run keeps what tells one check from another (its name, its
+      # workflow and its event), its id, which orders the runs of one check,
+      # and whether the base branch requires it. A commit status
+      # (StatusContext) carries its context as the name, its state, and the same.
+      ctxs="$ctxs$(printf '%s' "$page" | jq -c --argjson n "$n" '{n: $n, ctx: [ .nodes[]
+          | if .context != null then {name: .context, state, required: .isRequired}
+            elif .name != null then {name, conclusion, databaseId, required: .isRequired,
+                workflow: .checkSuite.workflowRun.workflow.name, event: .checkSuite.workflowRun.event}
+            else empty end ]}')
 "
       next=$(printf '%s' "$page" | jq -r '.pageInfo.hasNextPage')
       after=$(printf '%s' "$page" | jq -r '.pageInfo.endCursor // "null"')
@@ -974,7 +986,7 @@ probe() {
 
   # `ci` is null on a PR whose verdict nothing reads (ciDetail false, see
   # fetch_board): no line and no decision below looks at it.
-  verdicts=$(printf '%s' "$prs" | jq -c --arg m "$PR_MARKER" --arg b "$BASE" '[ .[] | {
+  verdicts=$(printf '%s' "$prs" | jq -c --arg m "$PR_MARKER" --arg b "$BASE" --arg proof "$CI_PROOF" '[ .[] | {
       pr: .number, draft: .isDraft, merge: .mergeable, head: .headRefName,
       base: .baseRefName, author: ((.author.login // "") | ascii_downcase),
       created: (.createdAt // ""),
@@ -992,13 +1004,44 @@ probe() {
       #   SKIPPED / NEUTRAL — never ran, or ran and declined to judge.
       # Both of the first two were found on 26 Aug, when a restack force-pushed
       # five promoted PRs and the gate reported them as failing CI.
+      #
+      # Only the latest run of each check counts, a check being its name, its
+      # workflow and its event, as `gh pr checks` counts them: a re-run leaves
+      # the older run in the rollup too. Green needs every CI_PROOF check run
+      # finished with a result (a cancelled run is none), not one shard of
+      # several. Red reads as before (a proof check finished, and any check
+      # red), with one addition: a check or commit status that the base branch
+      # REQUIRES and that failed is failing at once, proof or not. A failure
+      # nobody requires never reads failing without a proof check, so no agent
+      # is sent after a red that no change to the code can fix.
       ci: ( if (.ciDetail | not) then null else
-            [ .statusCheckRollup[]? | select(.conclusion != null and .conclusion != ""
+            ([ .statusCheckRollup[]? | select(.state == null) ]
+             | group_by([(.name // ""), (.workflow // ""), (.event // "")])
+             | map(max_by(.databaseId // 0))) as $runs
+            | [ .statusCheckRollup[]? | select(.state != null) ] as $statuses
+            | [ $runs[] | select((.name // "") | startswith($proof)) ] as $proof_runs
+            | [ $runs[] | select(.conclusion != null and .conclusion != ""
                 and .conclusion != "SKIPPED" and .conclusion != "NEUTRAL"
                 and .conclusion != "CANCELLED") ] as $c
-            | if   ([ $c[] | select((.name // "") | startswith("Test (shard")) ] | length) == 0 then "not-run"
-              elif ([ $c[] | select(.conclusion != "SUCCESS") ] | length) > 0 then "failing"
-              else "green" end end ) } ]
+            | [ $c[] | select((.name // "") | startswith($proof)) ] as $proved
+            | [ $c[] | select(.conclusion != "SUCCESS") ] as $red
+            | if   ([ $red[] | select(.required == true) ] | length) > 0
+                  or ([ $statuses[] | select(.required == true
+                        and (.state == "FAILURE" or .state == "ERROR")) ] | length) > 0 then "failing"
+              elif ($proved | length) == 0 then "not-run"
+              elif ($red | length) > 0 then "failing"
+              elif ([ $proof_runs[] | select(.conclusion == null or .conclusion == ""
+                        or .conclusion == "CANCELLED") ] | length) > 0 then "not-run"
+              else "green" end end ),
+      # A proof check whose latest run was cancelled, with none still running:
+      # nothing re-runs it, so the draft waits at not-run until someone does.
+      ci_cancelled: ( if (.ciDetail | not) then false else
+            [ .statusCheckRollup[]? | select(.state == null)
+              | select((.name // "") | startswith($proof)) ]
+            | group_by([(.name // ""), (.workflow // ""), (.event // "")])
+            | map(max_by(.databaseId // 0))
+            | any(.[]; .conclusion == "CANCELLED")
+              and all(.[]; .conclusion != null and .conclusion != "") end ) } ]
       # A release PR from the trunk into main is no work of the loop while the
       # trunk is another branch. Once the trunk IS main, every PR targets it.
       # fetch_board uses the same rule twice, to pick the PRs whose CI it reads.
@@ -1027,6 +1070,8 @@ probe() {
             | .pr as $p | select($inhand | index($p) | not)
             | .head as $h | select($held | index($h) | not)
             | select(.base as $b | ($all | map(select(.head == $b and .draft)) | length) == 0) | .pr ]')
+  stalled=$(printf '%s' "$verdicts" | jq -r '[ .[] | select(.draft and .mine and .ci_cancelled) | "#\(.pr)" ] | join(", ")')
+  [ -n "$stalled" ] && notes="$notes${notes:+; }CI stalled on $stalled: the latest \"$CI_PROOF…\" run was cancelled and nothing re-runs it (re-run it or push)"
 
   # A layer whose base is another branch is part of a stack. It appears in DRAFTS
   # like any other draft, but the model cannot review a stack in an arbitrary
