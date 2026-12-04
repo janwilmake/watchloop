@@ -45,7 +45,7 @@ variable.
 | `claim` (`ticket.claim`) | `wl sweep` in the router: `tracker-linear list`, then `claim`, then a dispatch of `watchloop-implement` |
 | `switch` on an agent's verdict | the router reads the PR again after every stage. The agent's `verdict` tool is a safe-output job that only acts on the steward's `route: rework` (on a draft, it dispatches `watchloop-rework`); for the other stages it writes the verdict to the run's summary |
 | `to: classify` | the `after` job of every agent workflow dispatches the router for that PR. It runs on success, on failure and on cancellation |
-| trigger `pr-comment` | `issue_comment` (created, edited) on a PR → router → `wl route`. A trusted person's unanswered comment dispatches `watchloop-steer`, unless the router holds the PR as `needs-human` (a finished split, an edited log): `needs-human` comes before `needs-answer`, and the router ends there, so the comment is not answered until a person clears the hold |
+| trigger `pr-comment` | `issue_comment` (created, edited) on a PR → router → `wl route`. A trusted person's unanswered comment dispatches `watchloop-steer`, unless the router holds the PR as `needs-human` (a finished split, an edited log, a log whose edit history was not read whole): `needs-human` comes before `needs-answer`, and the router ends there, so the comment is not answered until a person clears the hold |
 | trigger `checks-completed` | `workflow_run` (completed) of the workflows named in `ci_workflows` → router → a router run per PR of that CI run |
 | trigger `sweep` | `schedule`, every 30 minutes → a router run per open PR of the loop, then ready tickets |
 | trigger `ticket-ready` | the same cron. Linear has no event that reaches Actions without a webhook relay |
@@ -501,7 +501,7 @@ Warp's.
 | a stage that leaves no evidence stops | `after`: the stuck note at once; across runs the budget in the log | 1:1 |
 | a failed stage goes back to the router | `after` always runs | 1:1 |
 | threat detection on the agent's writes | blocks every write; the stage is stuck at once | 1:1 (more than the reference has) |
-| trigger: a comment | `issue_comment`; a review only by the sweep. A comment on a PR the router holds as `needs-human` (a finished split, an edited log) is not answered until a person clears the hold: the comment goes through the router, which ends on `needs-human`. Archon and Warp gate a comment before they classify, so they answer it | degraded |
+| trigger: a comment | `issue_comment`; a review only by the sweep. A comment on a PR the router holds as `needs-human` (a finished split, an edited log, a log whose edit history was not read whole) is not answered until a person clears the hold: the comment goes through the router, which ends on `needs-human`. Archon and Warp gate a comment before they classify, so they answer it | degraded |
 | trigger: CI done | `workflow_run` of `ci_workflows`, queued, never dropped | 1:1 for Actions CI |
 | trigger: a ready ticket | the 30-minute cron | degraded |
 | the sweep | the 30-minute cron | 1:1 |
