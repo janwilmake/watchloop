@@ -40,6 +40,9 @@
 #              comments ask nothing and are no evidence. Empty when ours is
 #              false.
 #   ids        the same ids joined by "-", for a delivery id
+#   bodies     each of those ids to its words (a review with its line comments),
+#              at most 4000 characters: what a step with no model quotes when it
+#              writes the `human` entry of a comment sent to rework
 #   left_out   without LO_FEEDBACK_LOGINS: how many comments the rule would
 #              ask about if every author counted, but the author association
 #              left out (not the owner, a member or a collaborator); 0 when
@@ -337,6 +340,9 @@ view() {
                               | {run: $r, state, head, ids, ev, at} ] | sort_by(.at))},
        asks: ($asks | map(fb_line) | join(", ")),
        ids: ($asks | map(.id | tostring) | join("-")),
+       bodies: ($asks | map({key: (.id | tostring),
+                             value: ([.body] + .line_bodies | map(select(. != "")) | join("\n\n") | .[0:4000])})
+                | from_entries),
        left_out: $left,
        feedback: (if ($who | length) > 0 then
                     ([ $who[] | select(. as $l | $record != "log" or ($trusted | index($l) == null and index($l + "[bot]") == null)) ]

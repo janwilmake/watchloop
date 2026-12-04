@@ -24,7 +24,9 @@ runtimes**: that needs an account (Warp Factories is early access), an
 Anthropic API key, and for gh-aw a GitHub App and a test repository. All three
 have their decisions tested offline (`tools/check-core`), and their files pass
 each runtime's own validator or compiler where one runs without an account:
-Warp's validation service, and `gh aw compile` with actionlint.
+Warp's validation service, and `gh aw compile`. actionlint, run once by hand
+and not in CI, passes the gh-aw files apart from three kinds of finding in
+what gh-aw itself generates (`targets/gh-aw/README.md`).
 
 Each target ships its own copies of the shared scripts (`pr-gate.sh`,
 `classify-draft.sh`, `tracker-linear`, and `lo-log.sh`, or for gh-aw its
@@ -42,11 +44,11 @@ README gives the reasons.
 | --- | --- | --- | --- | --- |
 | a stage per role, fresh context | a `cca` agent per stage | 1:1 | degraded (a second `review` of a PR in one work item continues the worker's conversation) | 1:1 |
 | `fix` continues `review` | the same agent | 1:1 | 1:1 | 1:1 |
-| the router decides without a model | `gate.sh`, `classify-draft.sh` | 1:1 | degraded (the foreman, a model, runs `wl classify` and copies its answer) | 1:1 |
+| the route to a PR's next stage | the tick's model, by 2c (`gate.sh`, with no model, only says whether there is work) | 1:1 (`classify-draft.sh` decides, with no model) | 1:1 (the foreman, a model, runs `wl classify` and copies its answer) | 1:1 (`classify-draft.sh` decides, with no model) |
 | promote only on `ready` at the verdict's head | the tick | 1:1 | 1:1 | 1:1 |
 | the re-draft before a rework (2a); no agent changes a draft state | the tick | 1:1 (the `redraft` node) | degraded (the foreman, a model, runs `wl redraft`, which checks the PR again) | 1:1 (the steward's `verdict` job) |
 | one rework per PR per pass, for all its requests | the tick | 1:1 | 1:1 | 1:1 (one `verdict` with every comment's id in `acks`) |
-| a request routed to rework is acked only once the PR is a draft; a re-draft that does not happen leaves its comments unanswered, with a `note` | the tick | 1:1 (the `redraft` node writes the acks) | 1:1 (`wl redraft` writes the acks) | 1:1 (the `verdict` job writes the held entries once the rework is dispatched) |
+| a request routed to rework is acked only when its rework is about to run, each ack with the steward's one line and the comment quoted; a rework that does not run leaves its comments unanswered, with a `note` | the tick re-drafts, writes each id's `human` entry with what it understood, and dispatches the rework, in that order (2a) | 1:1 (the `redraft` node writes the acks once the PR is a draft) | 1:1 (`wl redraft` writes the acks once the PR is a draft) | 1:1 (the rework run's gate writes the acks once it records its start; a run that expires, finds the PR closed or is never sent writes none) |
 | standing rules; no unfilled placeholder | the spawner | 1:1 | 1:1 | 1:1 |
 | an agent starts only on the router's word | the tick spawns it | 1:1 | degraded (the foreman routes; the budget bounds a wrong route) | 1:1 |
 | no model sees an untrusted comment | the shell gate filters first | 1:1 | degraded (the foreman receives each event) | degraded (a private repository's integrity filter passes everything) |
@@ -70,7 +72,7 @@ README gives the reasons.
 | files an agent may change | any | 1:1 (any: only commands are denied) | 1:1 (any: only commands are denied) | degraded (dot folders, `CLAUDE.md` and the other protected files are never pushed) |
 | the steward files a ticket | Linear's MCP | 1:1 (the `tracker` command) | 1:1 (`wl tracker`; `steer` holds the Linear key) | degraded (duplicates checked by exact title only) |
 | the steward starts the rework | a new agent | degraded (the next node, not a new agent) | degraded (the foreman starts the `rework` stage) | 1:1 |
-| split | `gh stack` | 1:1 | 1:1 | degraded (at most 4 layers) |
+| split | `gh stack`; the split agent closes the original PR | degraded (no agent closes a PR: the original stays open, its `split` entry names the layers, and a person closes it) | degraded (as Archon) | degraded (at most 4 layers; the original stays open, as Archon) |
 | screenshots (a browser, an upload) | real Chrome, `gh-attach` | degraded | degraded | degraded |
 | `REVIEW_COMMAND` | the session's review command | degraded | degraded | degraded |
 | capacity: one agent per 2.5 GB | the tick | degraded (2 tickets and 4 PRs at once) | degraded (Warp's own scheduling) | degraded (Actions runners) |

@@ -34,8 +34,7 @@ the seam. This agent does not review it; it re-cuts it.
   `link` and `submit`, or the bottom lands on the default branch (see the stack rules in
   `draft-means-something`).
 * Every layer is a draft, carries the marker, links the ticket.
-* **Close the original PR last**, after the stack is up and verified, with a
-  `split` entry linking every layer.
+* **Leave the original PR open**: no agent closes a PR here. Once the stack is up and verified, write a `split` entry on it linking every layer; a person closes it.
 * **"This is one indivisible change" is a legitimate answer** — say so with the
   reason and leave it. Do not manufacture layers.
 

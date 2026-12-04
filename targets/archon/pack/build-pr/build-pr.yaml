@@ -147,7 +147,8 @@ nodes:
         route: { type: string, enum: ["rework", "ticket", "answered", "none"] }
         request: { type: string }
         acks: { type: string }
-      required: [route, request, acks]
+        understood: { type: string }
+      required: [route, request, acks, understood]
       additionalProperties: false
   - id: pr-comment-redraft
     display: { label: "redraft: pr.draft (after a comment)" }
@@ -157,10 +158,12 @@ nodes:
       # pr.draft: 2a's re-draft, between the steward's answer and the rework, with no
       # model. No agent changes a PR's draft state (the standing rules); this step
       # does, on fresh PR state, and only an open PR of the loop's (pr-gate.sh's own
-      # test). Only once the PR is a draft does it ack the comments the steward
-      # routed to rework (`acks`): a re-draft that does not happen ends the flow with
-      # a `note` and no ack, so the comments stay unanswered and the next steward
-      # takes them up again. A request is never marked answered and then dropped.
+      # test). Only once the PR is a draft does it write the `human` entries of the
+      # comments the steward sent to rework (`acks`), with its summary and each
+      # comment quoted. A re-draft that does not happen ends the flow with a `note`
+      # and no ack, so the comments stay unanswered for the next steward; and when
+      # nothing else changed since the steward started, the stuck record holds the
+      # steward back until the PR changes, as for a stage that did nothing.
       set -u
       if [ -n "$INPUTS_BASE_BRANCH" ]; then export LO_BASE="$INPUTS_BASE_BRANCH"; fi
       if [ -n "$INPUTS_OWNER" ]; then export LO_OWNER="$INPUTS_OWNER"; fi
@@ -172,38 +175,63 @@ nodes:
       export PG_STATE="$STATE_DIR/watchloop-build"
       export PG_CLASSIFY="$INPUTS_CORE_DIR/checks/classify-draft.sh"
       acks=$pr-comment-steer.output.acks
-      log() { LO_OWNER="$INPUTS_OWNER" LO_LOG_REPO="$INPUTS_REPO" bash "$INPUTS_CORE_DIR/lo-log.sh" "$INPUTS_PR" "$@"; }
+      understood=$pr-comment-steer.output.understood
+      was=$held.output.evidence
+      logw() { LO_OWNER="$INPUTS_OWNER" LO_LOG_REPO="$INPUTS_REPO" bash "$INPUTS_CORE_DIR/lo-log.sh" "$@"; }
       no() { jq -nc --arg w "$1" '{drafted: false, why: $w}'; exit 0; }
-      # not_started <why>: the note of a request whose rework does not start.
+      # valid_acks <view> <acks>: the ids of <acks> that pr-gate.sh's <view> lists as
+      # unanswered comments of trusted people, once each, space-separated.
+      valid_acks() {
+        local a ok="" ids
+        ids=" $(jq -r .ids <<<"$1" | tr - ' ') "
+        set -f
+        for a in $(printf '%s' "$2" | tr ',' ' '); do
+          case "$ids" in
+            *" $a "*) case " $ok " in *" $a "*) ;; *) ok="${ok:+$ok }$a" ;; esac ;;
+            *) echo "$a is not an unanswered comment of a trusted person: no ack" >&2 ;;
+          esac
+        done
+        set +f
+        printf '%s' "$ok"
+      }
+      # ack_rework <pr> <view> <ids> <understood>: one `human` entry per id: the
+      # steward's summary, and the comment quoted from the view. It tries every id: an
+      # entry that could not be written leaves that comment unanswered, for the next
+      # steward, and the status says so.
+      ack_rework() {
+        local a sum bad=0
+        sum=$(jq -rn --arg s "$4" '$s | gsub("\\s+"; " ") | ltrimstr(" ") | .[0:200]')
+        [ -n "$sum" ] || sum="Taken to rework"
+        for a in $3; do
+          { printf 'Sent to the rework with the comments %s of this pass. What the loop understood: %s\n\n' "$3" "$sum"
+            jq -r --arg a "$a" '.bodies[$a] // "(the comment could not be read)"' <<<"$2" | sed 's/^/> /'
+          } | logw "$1" human "$sum" - --ack "$a" >&2 || { echo "the ack of $a could not be written: it stays unanswered" >&2; bad=1; }
+        done
+        return "$bad"
+      }
+      # not_started <why>: the note of a request whose rework does not start, then
+      # the stuck record when the steward's pass changed nothing else.
       not_started() {
         printf 'A request routed to rework%s was not started: %s\nIts comments stay unanswered, so the next steward takes them up again.\n' \
-          "${ok:+ (comments $ok)}" "$1" | log note "Rework not started; its comments stay unanswered" - >&2 || exit 1
+          "${ok:+ (comments $ok)}" "$1" | logw "$INPUTS_PR" note "Rework not started; its comments stay unanswered" - >&2 || exit 1
+        now=$(bash "$PACK_DIR/.shared/bin/pr-gate.sh" pr "$INPUTS_REPO" "$INPUTS_PR" | jq -r .evidence) || exit 1
+        if [ -n "$now" ] && [ "$now" = "$was" ]; then
+          bash "$PACK_DIR/.shared/bin/pr-gate.sh" mark-stuck "$INPUTS_REPO" "$INPUTS_PR" steer "$now" || exit 1
+        fi
         no "$1"
       }
       v=$(bash "$PACK_DIR/.shared/bin/pr-gate.sh" pr "$INPUTS_REPO" "$INPUTS_PR") || exit 1
       [ "$(jq -r .ours <<<"$v")" = true ] || no "not the loop's PR: $(jq -r .why <<<"$v")"
       ok=""
       [ "$(jq -r .state <<<"$v")" = OPEN ] || not_started "the PR is $(jq -r .state <<<"$v"), not open"
-      # The acks: unanswered comments of trusted people only, as the gate lists them.
-      ids=" $(jq -r .ids <<<"$v" | tr - ' ') "
-      set -f
-      for a in $(printf '%s' "$acks" | tr ',' ' '); do
-        case "$ids" in
-          *" $a "*) case " $ok " in *" $a "*) ;; *) ok="${ok:+$ok }$a" ;; esac ;;
-          *) echo "redraft: $a is not an unanswered comment of a trusted person: no ack" >&2 ;;
-        esac
-      done
-      set +f
+      ok=$(valid_acks "$v" "$acks")
       [ -n "$ok" ] || not_started "the steward named none of the unanswered comments in acks"
       why="already a draft"
       if [ "$(jq -r .draft <<<"$v")" != true ]; then
         gh pr ready "$INPUTS_PR" --repo "$INPUTS_REPO" --undo >&2 || not_started "gh pr ready --undo failed"
         why="back in draft for the rework"
       fi
-      for a in $ok; do
-        printf 'Back in draft. The rework takes this comment with the others of this pass, each quoted verbatim, and writes its own `rework` entry when it is done.\n' \
-          | log human "Taken to rework" - --ack "$a" >&2 || exit 1
-      done
+      ack_rework "$INPUTS_PR" "$v" "$ok" "$understood" || why="$why; an ack could not be written, so its comment comes back to the next steward"
       jq -nc --arg w "$why" '{drafted: true, why: $w}'
     output_format:
       type: object
@@ -451,7 +479,8 @@ nodes:
               route: { type: string, enum: ["rework", "ticket", "answered", "none"] }
               request: { type: string }
               acks: { type: string }
-            required: [route, request, acks]
+              understood: { type: string }
+            required: [route, request, acks, understood]
             additionalProperties: false
         - id: redraft
           display: { label: "redraft: pr.draft" }
@@ -461,10 +490,12 @@ nodes:
             # pr.draft: 2a's re-draft, between the steward's answer and the rework, with no
             # model. No agent changes a PR's draft state (the standing rules); this step
             # does, on fresh PR state, and only an open PR of the loop's (pr-gate.sh's own
-            # test). Only once the PR is a draft does it ack the comments the steward
-            # routed to rework (`acks`): a re-draft that does not happen ends the flow with
-            # a `note` and no ack, so the comments stay unanswered and the next steward
-            # takes them up again. A request is never marked answered and then dropped.
+            # test). Only once the PR is a draft does it write the `human` entries of the
+            # comments the steward sent to rework (`acks`), with its summary and each
+            # comment quoted. A re-draft that does not happen ends the flow with a `note`
+            # and no ack, so the comments stay unanswered for the next steward; and when
+            # nothing else changed since the steward started, the stuck record holds the
+            # steward back until the PR changes, as for a stage that did nothing.
             set -u
             if [ -n "$INPUTS_BASE_BRANCH" ]; then export LO_BASE="$INPUTS_BASE_BRANCH"; fi
             if [ -n "$INPUTS_OWNER" ]; then export LO_OWNER="$INPUTS_OWNER"; fi
@@ -476,38 +507,63 @@ nodes:
             export PG_STATE="$STATE_DIR/watchloop-build"
             export PG_CLASSIFY="$INPUTS_CORE_DIR/checks/classify-draft.sh"
             acks=$steer.output.acks
-            log() { LO_OWNER="$INPUTS_OWNER" LO_LOG_REPO="$INPUTS_REPO" bash "$INPUTS_CORE_DIR/lo-log.sh" "$INPUTS_PR" "$@"; }
+            understood=$steer.output.understood
+            was=$classify.output.evidence
+            logw() { LO_OWNER="$INPUTS_OWNER" LO_LOG_REPO="$INPUTS_REPO" bash "$INPUTS_CORE_DIR/lo-log.sh" "$@"; }
             no() { jq -nc --arg w "$1" '{drafted: false, why: $w}'; exit 0; }
-            # not_started <why>: the note of a request whose rework does not start.
+            # valid_acks <view> <acks>: the ids of <acks> that pr-gate.sh's <view> lists as
+            # unanswered comments of trusted people, once each, space-separated.
+            valid_acks() {
+              local a ok="" ids
+              ids=" $(jq -r .ids <<<"$1" | tr - ' ') "
+              set -f
+              for a in $(printf '%s' "$2" | tr ',' ' '); do
+                case "$ids" in
+                  *" $a "*) case " $ok " in *" $a "*) ;; *) ok="${ok:+$ok }$a" ;; esac ;;
+                  *) echo "$a is not an unanswered comment of a trusted person: no ack" >&2 ;;
+                esac
+              done
+              set +f
+              printf '%s' "$ok"
+            }
+            # ack_rework <pr> <view> <ids> <understood>: one `human` entry per id: the
+            # steward's summary, and the comment quoted from the view. It tries every id: an
+            # entry that could not be written leaves that comment unanswered, for the next
+            # steward, and the status says so.
+            ack_rework() {
+              local a sum bad=0
+              sum=$(jq -rn --arg s "$4" '$s | gsub("\\s+"; " ") | ltrimstr(" ") | .[0:200]')
+              [ -n "$sum" ] || sum="Taken to rework"
+              for a in $3; do
+                { printf 'Sent to the rework with the comments %s of this pass. What the loop understood: %s\n\n' "$3" "$sum"
+                  jq -r --arg a "$a" '.bodies[$a] // "(the comment could not be read)"' <<<"$2" | sed 's/^/> /'
+                } | logw "$1" human "$sum" - --ack "$a" >&2 || { echo "the ack of $a could not be written: it stays unanswered" >&2; bad=1; }
+              done
+              return "$bad"
+            }
+            # not_started <why>: the note of a request whose rework does not start, then
+            # the stuck record when the steward's pass changed nothing else.
             not_started() {
               printf 'A request routed to rework%s was not started: %s\nIts comments stay unanswered, so the next steward takes them up again.\n' \
-                "${ok:+ (comments $ok)}" "$1" | log note "Rework not started; its comments stay unanswered" - >&2 || exit 1
+                "${ok:+ (comments $ok)}" "$1" | logw "$INPUTS_PR" note "Rework not started; its comments stay unanswered" - >&2 || exit 1
+              now=$(bash "$PACK_DIR/.shared/bin/pr-gate.sh" pr "$INPUTS_REPO" "$INPUTS_PR" | jq -r .evidence) || exit 1
+              if [ -n "$now" ] && [ "$now" = "$was" ]; then
+                bash "$PACK_DIR/.shared/bin/pr-gate.sh" mark-stuck "$INPUTS_REPO" "$INPUTS_PR" needs-answer "$now" || exit 1
+              fi
               no "$1"
             }
             v=$(bash "$PACK_DIR/.shared/bin/pr-gate.sh" pr "$INPUTS_REPO" "$INPUTS_PR") || exit 1
             [ "$(jq -r .ours <<<"$v")" = true ] || no "not the loop's PR: $(jq -r .why <<<"$v")"
             ok=""
             [ "$(jq -r .state <<<"$v")" = OPEN ] || not_started "the PR is $(jq -r .state <<<"$v"), not open"
-            # The acks: unanswered comments of trusted people only, as the gate lists them.
-            ids=" $(jq -r .ids <<<"$v" | tr - ' ') "
-            set -f
-            for a in $(printf '%s' "$acks" | tr ',' ' '); do
-              case "$ids" in
-                *" $a "*) case " $ok " in *" $a "*) ;; *) ok="${ok:+$ok }$a" ;; esac ;;
-                *) echo "redraft: $a is not an unanswered comment of a trusted person: no ack" >&2 ;;
-              esac
-            done
-            set +f
+            ok=$(valid_acks "$v" "$acks")
             [ -n "$ok" ] || not_started "the steward named none of the unanswered comments in acks"
             why="already a draft"
             if [ "$(jq -r .draft <<<"$v")" != true ]; then
               gh pr ready "$INPUTS_PR" --repo "$INPUTS_REPO" --undo >&2 || not_started "gh pr ready --undo failed"
               why="back in draft for the rework"
             fi
-            for a in $ok; do
-              printf 'Back in draft. The rework takes this comment with the others of this pass, each quoted verbatim, and writes its own `rework` entry when it is done.\n' \
-                | log human "Taken to rework" - --ack "$a" >&2 || exit 1
-            done
+            ack_rework "$INPUTS_PR" "$v" "$ok" "$understood" || why="$why; an ack could not be written, so its comment comes back to the next steward"
             jq -nc --arg w "$why" '{drafted: true, why: $w}'
           output_format:
             type: object

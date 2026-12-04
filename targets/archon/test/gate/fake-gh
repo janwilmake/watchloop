@@ -13,7 +13,9 @@
   gh pr view <n> … --json headRefOid        the head sha of pull.json
   gh api -X POST repos/<r>/issues/<n>/comments -F body=@-
   gh api -X PATCH repos/<r>/issues/comments/<id> -F body=@-
-                                            a comment by $GATE_LOGIN, written to comments.json
+                                            a comment by $GATE_LOGIN, written to comments.json;
+                                            exits 1, writing nothing, when the body holds
+                                            ack:<id> for the id in ack-fails
 
 Every call is appended to $GATE_CASE/gh-calls. Anything else exits 1: these
 tests reach no network and no repository.
@@ -67,9 +69,17 @@ if args[:2] == ["api", "-X"] and len(args) > 3:
         cs = json.load(f)
     login = os.environ.get("GATE_LOGIN", "acme-dev")
     now = "2026-12-02T10:00:00Z"
+    body = body_arg()
+    afile = os.path.join(case, "ack-fails")
+    if os.path.exists(afile):
+        with open(afile, encoding="utf-8") as f:
+            bad = f.read().strip()
+        if bad and re.search(r"ack:%s\b" % re.escape(bad), body):
+            sys.stderr.write("fake-gh: the write of ack:%s fails\n" % bad)
+            sys.exit(1)
     if method == "POST" and re.fullmatch(r"repos/[^/]+/[^/]+/issues/\d+/comments", path):
         new = {"id": max([9000000000] + [c["id"] + 1 for c in cs]), "user": {"login": login, "type": "User"},
-               "body": body_arg(), "created_at": now, "updated_at": now, "author_association": "NONE"}
+               "body": body, "created_at": now, "updated_at": now, "author_association": "NONE"}
         cs.append(new)
     else:
         m = re.fullmatch(r"repos/[^/]+/[^/]+/issues/comments/(\d+)", path)
@@ -78,7 +88,7 @@ if args[:2] == ["api", "-X"] and len(args) > 3:
             sys.stderr.write("fake-gh: no reply for %s\n" % " ".join(args))
             sys.exit(1)
         new = hit[0]
-        new.update(body=body_arg(), updated_at=now)
+        new.update(body=body, updated_at=now)
     with open(cfile, "w", encoding="utf-8") as f:
         json.dump(cs, f)
     print("https://github.invalid/c/%d" % new["id"])

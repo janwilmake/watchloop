@@ -234,9 +234,15 @@ stages:
         enum: [rework, ticket, answered, none]
       request:
         type: string
-      # route rework: the ids of the comments the request answers. The steward
-      # writes no human entry for them; redraft does, once the PR is a draft.
+      # route rework: the ids of the comments the request answers (digits,
+      # separated by spaces or commas), and one line of what the steward
+      # understood them to ask. The steward writes no human entry for them: the
+      # runtime does, with that line and each comment quoted, only when the
+      # rework is about to run (Archon, Warp: redraft, once the PR is a draft;
+      # gh-aw: the rework run's gate, once it starts).
       acks:
+        type: string
+      understood:
         type: string
     to:
       switch: route
@@ -250,14 +256,16 @@ stages:
   # reference's tick does it. No agent changes a PR's draft state (the standing
   # rules), so the steward only answers; this step puts the PR back in draft,
   # and only then writes the `human` entry with --ack of each comment in
-  # `acks`. A PR that is no longer open, no longer the loop's or held by
-  # another run, or a re-draft that fails, ends the flow with a `note` and no
-  # ack: the comments stay unanswered, and the next steward takes them up.
+  # `acks`. A PR that is no longer open or held by another run, a re-draft
+  # that fails, or no valid id ends the flow with a `note`, no ack and, when
+  # nothing else changed, the stuck record: the comments stay unanswered for
+  # the next steward. A PR that is no longer the loop's ends it with nothing
+  # written to it.
   redraft:
     action: pr.draft
     rule: skills/one-log-comment/SKILL.md
     rule_section: 2a — Act on what a person said
-    inputs: [pr, acks]
+    inputs: [pr, acks, understood]
     verdict:
       drafted:
         type: boolean
@@ -410,7 +418,7 @@ duties:
     note: promote also re-reads the head and acts only when it is the verdict's head
   - duty: The loop changes the draft state, never an agent
     by: stages.redraft
-    note: the steward answers and routes; redraft (pr.draft) and promote (pr.ready) are the only steps that change a PR's draft state. Redraft acks the comments routed to rework only once the PR is a draft, so a request whose re-draft fails stays unanswered
+    note: the steward answers and routes; redraft (pr.draft) and promote (pr.ready) are the only steps that change a PR's draft state. The comments routed to rework are acked only when the rework is about to run (after redraft, or at the rework run's start), so a request whose rework does not run stays unanswered
   - duty: The unanswered comments
     by: checks.classify-draft
     note: on drafts as needs-answer; on promoted, merged and closed PRs the steer stage applies the definition in one-log-comment

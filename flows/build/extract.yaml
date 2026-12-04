@@ -169,8 +169,9 @@ units:
             promote, the runtime does it in a step with no model: the re-draft
             of 2a between the answer to a comment and its rework, and the
             promote of 2c. The comments routed to that rework are acked only
-            once the PR is a draft: a re-draft that does not happen leaves
-            them unanswered, with a `note`, for the next pass.
+            when the rework is about to run, by the runtime, never by the
+            agent: a rework that does not run leaves them unanswered, with a
+            `note`, for the next pass.
           - **The unanswered comments**, found as `one-log-comment` defines them.
           - **A merge channel**, if the runtime takes merge orders: one that
             tells the person apart from every account the loop and its agents
@@ -1172,9 +1173,13 @@ neutral:
     replace: '**A merge order.** A person on `MERGE_LIST` may order a merge on the merge channel.'
   - units:
       - skills/draft-means-something/SKILL.md
-    note: the production order is the local runtime's
-    find: 'never merged by the loop, unless a production order (below) names that PR.'
-    replace: 'never merged by the loop.'
+    note: the production order is the local runtime's; BASE_BRANCH may be the default branch, which the loop then merges into
+    find: |-
+      a PR against the repository's default branch or a release is
+         never merged by the loop, unless a production order (below) names that PR.
+    replace: |-
+      a PR against the repository's default branch, when that is not
+         `BASE_BRANCH`, or against a release branch is never merged by the loop.
   - units:
       - skills/draft-means-something/SKILL.md
     note: step 5 answers on the order's channel; staging is one repo's word

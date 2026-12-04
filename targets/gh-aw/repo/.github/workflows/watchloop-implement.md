@@ -339,7 +339,7 @@ and tab you opened, and stop the dev server.
   through your `github` tools (read-only). `gh` has no token here, and `git`
   cannot fetch or push: every write happens after you end, through the
   safe-output tools named below, and only those. Where the text says to run
-  `gh pr comment`, `gh pr edit`, `gh pr ready`, `gh api` with a write, `git push`
+  `gh pr comment`, `gh pr edit`, `gh api` with a write, `git push`
   or the log writer, call the tool this section names for it instead; those
   commands fail here.
 - **The ticket** is below, as the tracker gave it: that is where "read it in

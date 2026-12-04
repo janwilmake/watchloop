@@ -276,6 +276,10 @@ safe-outputs:
           description: 'route rework: the ids of the comments this request answers, space-separated'
           required: false
           type: 'string'
+        understood:
+          description: 'understood'
+          required: false
+          type: 'string'
       steps:
         - name: 'watchloop''s pinned scripts (this workflow''s own commit, not the PR)'
           uses: 'actions/checkout@v7'
@@ -449,7 +453,7 @@ dispatch, each quoted verbatim, and each id gets its own `human` entry with
 `--ack <that id>`. A person who answers five review threads gets one rework,
 not five. Then route on the PR state:
 
-1. **`OPEN`** — the `verdict` job (no model) re-drafts it, never you; write a `human` entry for each id with what you understood, and dispatch the one rework with every comment quoted verbatim. The rework agent adds its own `rework` entry when
+1. **`OPEN`** — answer with route `rework`, every comment quoted verbatim in `request`, their ids in `acks`, and in `understood` one line of what you understood them to ask; write no `human` entry for them. The `verdict` job (no model) re-drafts the PR, never you, and dispatches the one rework, whose run writes each id's `human` entry, with your summary and the comment quoted, when it starts. When that does not happen, no ack is written: the comments stay unanswered for the next pass. The rework agent adds its own `rework` entry when
    it is done.
 2. **`MERGED` / `CLOSED`** — create a ticket in `READY_STATUS` per change asked
    for, with the comments that ask for it quoted and the PR linked: comments
@@ -494,7 +498,7 @@ rest. Never leave the project empty, and never create a project for one ticket.
   through your `github` tools (read-only). `gh` has no token here, and `git`
   cannot fetch or push: every write happens after you end, through the
   safe-output tools named below, and only those. Where the text says to run
-  `gh pr comment`, `gh pr edit`, `gh pr ready`, `gh api` with a write, `git push`
+  `gh pr comment`, `gh pr edit`, `gh api` with a write, `git push`
   or the log writer, call the tool this section names for it instead; those
   commands fail here.
 - **The comments to answer are these, and only these:** `${{ needs.gate.outputs.asks }}`.
@@ -517,13 +521,15 @@ rest. Never leave the project empty, and never create a project for one ticket.
   creates it in the ready status unless an open ticket has the same title, and
   writes a `note` entry with its id. Then answer with route `ticket`.
 - **The rework is not yours to start.** When comments ask for a change to an
-  open PR, write a `human` entry for each, and answer with one `verdict` call:
-  route `rework`, every person's words, verbatim and quoted one after another,
-  in `request`, and the ids of those comments, space-separated, in `acks`. One
-  rework per PR per run, as the text says. The `verdict` job puts the PR back in
-  draft and starts the rework agent, in its own run. The `human` entries of
-  those comments are written only once the rework is started; when it cannot
-  be, the comments stay unanswered and come back to the steward.
+  to an open PR, write no `human` entry for them. Answer with route `rework`,
+  every person's words, verbatim and quoted one after another, in `request`;
+  the ids of those comments in `acks`, digits separated by spaces and nothing
+  else; and in `understood`, one line of what you understood them to ask.
+  Answer with one `verdict` call: one rework per PR per run, as the text says.
+  The `verdict` job puts the PR back in draft and dispatches the rework; the
+  rework's run writes the `human` entry of each of those ids, with your line
+  and the comment quoted, when it starts. When it does not start, the comments
+  stay unanswered and come back to the steward.
 - Nothing unanswered: answer with route `none`.
 
 ## Skills
@@ -673,7 +679,7 @@ dispatch, each quoted verbatim, and each id gets its own `human` entry with
 `--ack <that id>`. A person who answers five review threads gets one rework,
 not five. Then route on the PR state:
 
-1. **`OPEN`** — the steward's `verdict` job (no model) re-drafts it, never you; write a `human` entry for each id with what you understood, and dispatch the one rework with every comment quoted verbatim. The rework agent adds its own `rework` entry when
+1. **`OPEN`** — answer with route `rework`, every comment quoted verbatim in `request`, their ids in `acks`, and in `understood` one line of what you understood them to ask; write no `human` entry for them. The steward's `verdict` job (no model) re-drafts the PR, never you, and dispatches the one rework, whose run writes each id's `human` entry, with your summary and the comment quoted, when it starts. When that does not happen, no ack is written: the comments stay unanswered for the next pass. The rework agent adds its own `rework` entry when
    it is done.
 2. **`MERGED` / `CLOSED`** — create a ticket in `READY_STATUS` per change asked
    for, with the comments that ask for it quoted and the PR linked: comments
@@ -731,9 +737,8 @@ The settings, words and step labels this file uses, as the build flow's
 - **a tick** — one pass of the loop.
 - **a slot** — room for one more running agent. The runtime decides how many there are.
 - **the user** — the person who runs the loop.
-- **promote** — take a PR out of draft (`gh pr ready`).
-- **re-draft** — put a PR back in draft. Never an agent's work: the runtime
-  does it, before a rework (2a).
+- **promote** — take a PR out of draft. Never an agent's work: the runtime does it, on the router's `ready` (2c).
+- **re-draft** — put a PR back in draft. Never an agent's work: the runtime does it, before a rework (2a).
 - **the gate** — a cheap check, with no model call, that reads the forge and the tracker and says what work there is.
 - **the log writer** — the one command that appends an entry to a PR's log comment. Each runtime provides it, with the contract in `one-log-comment`.
 - **the dispatcher** — the loop as it starts an agent. It picks the brief, fills in the brief's placeholders and hands the prompt to the spawner.
@@ -767,9 +772,7 @@ For each promoted PR that stopped being mergeable or went red:
 1. **Skip it if a live agent holds its branch.**
 2. Re-draft it: not in this flow, and never an agent's work.
 3. Record it as `needs-mergeable`.
-4. **Dispatch the fix when an agent can start.** Steps 1–3 need no agent:
-   re-draft even when none can. The agent logs a
-   `merge` or `ci` entry when it is done.
+4. **Dispatch the fix when an agent can start.** The agent logs a `merge` or `ci` entry when it is done.
 
 Only ever touch PRs carrying the `🌙` marker that the loop's own GitHub login
 opened from a branch of this repo: the gate skips the marker in a fork or in
@@ -803,8 +806,7 @@ for needs-mergeable (never `fix`: 2c counts a `fix` entry as the review's fix
 pass). On an
 adopted PR the agent changes only what the conflict needs and keeps the
 person's commits; the rest of the adopted-PR rule holds (no promote, re-draft,
-merge, close or retitle). A promoted PR goes through 2b as well, which is not in this flow: no agent
-re-drafts it.
+merge, close or retitle). A promoted PR goes through 2b as well, which is not in this flow: no agent re-drafts it.
 
 ###### 2c — Finish the drafts
 
@@ -851,8 +853,7 @@ Classify each draft. **Check `## Blocked on` and the `needs human` label first**
   `.svg`. Do not accept `raw.githubusercontent.com` (that would pass a committed
   image) and do not test for `![` or `<img` alone (CI bots inject SVG badges).
   Test the whole body, not a heading.
-- **ready** — `gh pr ready ${{ inputs.pr }}`. This is the only
-  place a PR is promoted, and it happens on evidence, never on an agent's say-so.
+- **ready** — out of draft, by the runtime. This is the only place a PR is promoted, and it happens on evidence, never on an agent's say-so.
 
 Order after held: needs-mergeable, needs-fix, needs-split, needs-review,
 needs-screenshot. Oldest PR first within a kind.
@@ -999,9 +1000,8 @@ The settings, words and step labels this file uses, as the build flow's
 - **the loop**, or **the orchestrator** — the process that picks the work and starts the agents.
 - **a tick** — one pass of the loop.
 - **the user** — the person who runs the loop.
-- **promote** — take a PR out of draft (`gh pr ready`).
-- **re-draft** — put a PR back in draft. Never an agent's work: the runtime
-  does it, before a rework (2a).
+- **promote** — take a PR out of draft. Never an agent's work: the runtime does it, on the router's `ready` (2c).
+- **re-draft** — put a PR back in draft. Never an agent's work: the runtime does it, before a rework (2a).
 - **the gate** — a cheap check, with no model call, that reads the forge and the tracker and says what work there is.
 - **the dispatcher** — the loop as it starts an agent. It picks the brief, fills in the brief's placeholders and hands the prompt to the spawner.
 - **a brief** — what the dispatcher puts in an agent's prompt. The briefs are the files in the build flow's `briefs/`.
@@ -1024,6 +1024,7 @@ End with one call of your `verdict` tool, with these fields:
 - `route`: one of `rework`, `ticket`, `answered`, `none`
 - `request`: text
 - `acks`: text
+- `understood`: text
 
 ---
 

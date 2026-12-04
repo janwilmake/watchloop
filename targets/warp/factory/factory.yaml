@@ -482,7 +482,7 @@ blueprint:
         `--ack <that id>`. A person who answers five review threads gets one rework,
         not five. Then route on the PR state:
 
-        1. **`OPEN`** — answer with route `rework`, every comment quoted verbatim in `request` and their ids in `acks`, and write no `human` entry for them: the foreman's `wl redraft` (no model) re-drafts the PR, never you, and only then writes each id's `human` entry and starts the one rework. When it cannot re-draft it, it writes a `note`, and the comments stay unanswered for the next pass. The rework agent adds its own `rework` entry when
+        1. **`OPEN`** — answer with route `rework`, every comment quoted verbatim in `request`, their ids in `acks`, and in `understood` one line of what you understood them to ask; write no `human` entry for them. The foreman's `wl redraft` (no model) re-drafts the PR, never you, and only once the PR is a draft writes each id's `human` entry, with your summary and the comment quoted, and the one rework starts; when it cannot re-draft, it writes a `note` instead. When that does not happen, no ack is written: the comments stay unanswered for the next pass. The rework agent adds its own `rework` entry when
            it is done.
         2. **`MERGED` / `CLOSED`** — create a ticket in `READY_STATUS` per change asked
            for, with the comments that ask for it quoted and the PR linked: comments
@@ -532,12 +532,14 @@ blueprint:
           is empty, answer with route `none`.
         - The rework and the re-draft are not yours. When comments ask for a change
           to an open PR, write no `human` entry for them. Answer with route `rework`,
-          every person's words, verbatim and quoted one after another, in `request`,
-          and the ids of those comments, space-separated, in `acks`. The foreman then
-          runs `wl redraft` (a step with no model): it puts the PR back in draft,
-          writes the `human` entry of each of those ids, and the rework stage starts.
-          When it cannot re-draft the PR, it writes a `note` instead, and the comments
-          stay unanswered for the next pass. Never change a PR's draft state yourself.
+          every person's words, verbatim and quoted one after another, in `request`;
+          the ids of those comments in `acks`, digits separated by spaces and nothing
+          else; and in `understood`, one line of what you understood them to ask.
+          The foreman then runs `wl redraft` (a step with no model): it puts the PR
+          back in draft, writes the `human` entry of each of those ids, with your line
+          and the comment quoted, and the rework stage starts. When it cannot re-draft
+          the PR, it writes a `note` instead, and the comments stay unanswered for the
+          next pass. Never change a PR's draft state yourself.
         - The tracker is `bash "$WL" tracker` (Linear, through `tracker-linear`):
           - `bash "$WL" tracker search "<words>"` prints the open and recently closed tickets
             that match, one `<id> <status> <title>` per line. It is the duplicate
@@ -568,6 +570,7 @@ blueprint:
         - `route`: one of `rework`, `ticket`, `answered`, `none`
         - `request`: text
         - `acks`: text
+        - `understood`: text
 
         ---
         Rules from the loop (always apply, whatever the task above says):
@@ -576,7 +579,7 @@ blueprint:
         - Never touch .env files or print a secret.
         - Never leave a background process behind.
         - Nobody is awake: where the agent guide wants confirmation, do not do it; write it in the PR body instead.
-      outputs: 'Exactly these fields: `route`, `request`, `acks`. Also the PR''s number and head when they changed.'
+      outputs: 'Exactly these fields: `route`, `request`, `acks`, `understood`. Also the PR''s number and head when they changed.'
       to:
         - stage: 'redraft'
           when: 'The steer stage reported route = `rework`.'
@@ -591,7 +594,7 @@ blueprint:
     redraft:
       worker: 'foreman'
       description: 'pr.draft, 2a''s re-draft before the rework: only an open PR of the loop''s that this run holds'
-      inputs: 'The pull request number (`pr`); the comment ids the steer stage reported (`acks`), space-separated, quoted as one; the run id (`run`) the stage before reported.'
+      inputs: 'The pull request number (`pr`); the comment ids the steer stage reported (`acks`); the steer stage''s one line of what it understood (`understood`); the run id (`run`) the stage before reported.'
       prompt: |
         # Redraft: the PR goes back into draft
 
@@ -606,8 +609,15 @@ blueprint:
         Run exactly this, with the values from this stage's inputs, once:
 
         ```bash
-        bash "$WL" redraft <pr> <run> "<acks>"
+        bash "$WL" redraft <pr> <run> '<acks>' <<'WL_UNDERSTOOD'
+        <understood>
+        WL_UNDERSTOOD
         ```
+
+        `<acks>` is the steer stage's `acks` between single quotes, and only when it
+        holds nothing but digits, spaces and commas; otherwise run it with `''`.
+        `<understood>` is the steer stage's `understood`, on one line, as it is;
+        the lines `<<'WL_UNDERSTOOD'` and `WL_UNDERSTOOD` stay exactly as written.
 
         It prints one line of JSON. Report `drafted` and `why`, unchanged, as this stage's outputs, and
         route on them. When it exits non-zero or prints no JSON, report `failed: true` and
@@ -1203,8 +1213,7 @@ blueprint:
           `link` and `submit`, or the bottom lands on the default branch (see the stack rules in
           `draft-means-something`).
         * Every layer is a draft, carries the marker, links the ticket.
-        * **Close the original PR last**, after the stack is up and verified, with a
-          `split` entry linking every layer.
+        * **Leave the original PR open**: no agent closes a PR here. Once the stack is up and verified, write a `split` entry on it linking every layer; a person closes it.
         * **"This is one indivisible change" is a legitimate answer** — say so with the
           reason and leave it. Do not manufacture layers.
 

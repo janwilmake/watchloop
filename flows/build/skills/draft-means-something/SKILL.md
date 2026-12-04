@@ -252,8 +252,8 @@ One order covers the PRs it names and no others. The tick merges, never an
 agent. Per PR, in this order:
 
 1. **Check, and merge only when every line holds.** The PR is open. Its base is
-   `BASE_BRANCH`; a PR against the repository's default branch or a release is
-   never merged by the loop.
+   `BASE_BRANCH`; a PR against the repository's default branch, when that is not
+   `BASE_BRANCH`, or against a release branch is never merged by the loop.
    It is not a draft. A ready PR that still carries `## Blocked on` is merged
    only when the order shows the person knows the block, or the notice is gone.
    A **Needs human verification** title other than `Nothing` does not stop the
