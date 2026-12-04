@@ -4,9 +4,9 @@ watchloop turns tickets into reviewed pull requests with no one watching.
 It rests on a set of opinions about who may decide what, and which facts
 count. This page is for an engineer deciding whether to adopt the flow or
 port it: for each opinion, what it is, why, what it costs, and where it
-lives. How each runtime carries an opinion out is not repeated here: the
-row of [`TARGETS.md`](../TARGETS.md) named after it says, and the target's
-README gives the detail.
+lives. How each runtime carries an opinion out is not repeated here: where
+a target differs, the opinion names the [`TARGETS.md`](../TARGETS.md) row
+that grades it, and the target's README gives the detail.
 
 ## Words
 
@@ -21,15 +21,18 @@ README gives the detail.
   runtime, in `targets/`: Archon, Warp or gh-aw.
 - **the loop** picks the work and starts agents; **a tick** is one pass of
   the reference. The tick is a model: the Claude Code session. On a target,
-  **a run** is one start of the runtime's workflow.
-- **steps 2a–2s**: the reference's tick, in `SKILL.md`. Those named here:
-  2a answers a person's comment, 2b re-drafts a promoted PR that broke, 2b2
-  solves a conflict, 2c finishes the drafts, 2e looks after adopted PRs, and
-  2s answers Slack, where merge orders come in.
+  **a run** is one start of the runtime's workflow, which may hold several
+  stages.
+- **step 2's parts**: the reference's tick works through labelled parts of
+  its step 2, in `SKILL.md` (2a, 2s, 2t, 2i, 2m, 2b, 2r, 2b2, 2c, 2e, 2d, in
+  that order); the core's skills keep the labels. Those named here: 2a
+  answers a person's comment, 2s answers Slack, where merge orders come in,
+  2b re-drafts a promoted PR that broke, 2b2 solves a conflict, 2c finishes
+  the drafts, and 2e looks after adopted PRs.
 - **the base branch** (`LO_BASE`): the branch the loop's PRs merge into. The
   default branch may be another one.
-- **a stage**: one agent run with one job, such as implement, review, fix or
-  rework. **The steward** is the targets' stage that answers a person's
+- **a stage**: one agent session with one job, such as implement, review,
+  fix or rework. **The steward** is the targets' stage that answers a person's
   comment; in the reference, the tick answers them itself.
 - **an adopted PR**: a person's own PR that the loop looks after without
   owning it (2e). It never promotes, re-drafts, merges or closes one.
@@ -46,7 +49,10 @@ README gives the detail.
   draft gates** are what a PR must pass to leave draft.
 - **promote**: take a PR out of draft. **Re-draft**: put it back.
 - **the merge channel**: where a person orders a merge. In the reference it
-  is Slack; no target has one.
+  is Slack; no target has one. **The merge list** (`LO_SLACK_MERGE_EMAILS`):
+  the people whose order in Slack merges a PR into the base branch.
+- **the log writer**: `lo-log.sh`, the one script that writes the log (gh-aw
+  runs a port of it).
 
 Opinions 1–5 say who decides and how a PR lands, 6–10 which facts count,
 11–13 what bounds an agent, 14 covers the customer flow, and 15 keeps the
@@ -78,8 +84,8 @@ closes the original of every split (TARGETS.md, "split").
 ## 2. Merge commits only, and the base is merged in
 
 **What.** A merge is `gh pr merge --merge`: no squash, rebase, `--admin` or
-`--delete-branch`. A conflict is solved by merging the base in, never by a
-rebase or force-push, except a restack (opinion 5). The core never merges
+`--delete-branch`. A conflict is solved by merging the base in. No rebase or
+force-push on a branch with an open PR, except a restack (opinion 5). The core never merges
 into the default branch when that is not the base branch. The router skips
 release PRs.
 
@@ -148,14 +154,16 @@ original PR is in TARGETS.md, "split".
 ## 6. A program decides whether there is work; on the targets, the route too
 
 **What.** In the reference, the gate decides whether there is work, and
-wakes the tick's model only then; that model routes each draft by 2c. On
+starts a full tick only then; the tick's model routes each draft by 2c. On
 the targets, the router picks the stage, and `checks/pr-gate.sh` decides
 which PRs and comments the loop may act on. A target runs a pinned copy of
 both, never the PR's own.
 
 **Why.** A model that routes can be talked into a route; a program that only
 reads the PR cannot. Same evidence, same verdict, testable offline. In the
-reference, a night with no work costs no model turn.
+reference, a night with no work costs only a short model turn every 40
+minutes to re-arm the waiter (`LO_WAIT_MAX`), plus the hourly safety-net
+tick, never a full tick.
 
 **Cost.** Every rule is code, and GitHub's quirks make it long. Where a
 model still relays the route, TARGETS.md, "the route to a PR's next stage",
@@ -180,8 +188,9 @@ fresh.
 ## 8. The log is the record
 
 **What.** One log comment per PR. Each agent action is one collapsed entry;
-promoting and re-drafting write nothing, since the draft flag is the record.
-The claim is the ticket status; the rest is the log and the draft flag. The
+promoting and re-drafting write nothing, since the draft state is the
+record. The claim is the ticket status; the rest is the log and the draft
+state. The
 router reads only log comments by `LO_LOG_AUTHORS` logins, drops forged
 entries, and answers `needs-human` if anyone else ever edited the log. The
 log writer writes only into the loop's own log comment, and escapes what it
@@ -204,9 +213,11 @@ PRs, from the last 14 days and after `LO_FEEDBACK_SINCE`, with no `ack:<id>`
 for it in the log. Each gets one `human` entry that quotes it, even when it
 needs no work. An open PR is re-drafted and reworked when the comment asks
 for a change; on a merged or closed one, such a comment becomes a ticket.
-When the rework cannot start, the comment stays unanswered and the next
-pass takes it up again. Who writes the entry, and when, differs by target:
-TARGETS.md, "a request routed to rework".
+In the reference, the tick writes the `human` entry and re-drafts even when
+no agent slot is free: neither needs an agent, and the rework follows.
+On the targets, when the rework cannot start, the comment stays
+unanswered and the next pass takes it up again; who writes the entry, and
+when, differs by target (TARGETS.md, "a request routed to rework").
 
 Trusted means a login in `LO_FEEDBACK_LOGINS`, or else the repo's owners,
 members and collaborators. A comment by the loop's own login is its own,
@@ -307,7 +318,8 @@ Code, not the model, computes **Late** (an item past its deadline) and the
 **trust moves** (a personal next step, such as a call or a visit). A
 customer's name, address and words stay in the local ledger, never in a
 ticket, PR, log or chat message. The one exception is a team task board that
-an adapter syncs to, which holds the name and the item.
+an adapter (the code that reads and drafts in one system of record) syncs
+to, which holds the name and the item.
 
 **Why.** A sent message cannot be taken back, and customer text is the
 likeliest place for an instruction that is not the user's.
@@ -322,7 +334,8 @@ three files' sha256, so any change there stops the extraction.
 **What.** Each flow has one source: its `SKILL.md`, plus the spawner, the log
 writer and the customer README for a few passages. `tools/extract-core` cuts
 the core out by anchor text and marks text the reference lacks. Every
-source line must be core or runtime, so a new rule forces a choice.
+content line of `SKILL.md` must be core or runtime, so a new rule forces a
+choice.
 `flows/build/flow.yaml` is the build flow as data; `tools/build-target`
 makes each target from it, and `tools/check-core` fails when anything
 generated is stale.
@@ -337,8 +350,10 @@ lot of tooling for two flows, only one of which has targets.
 ## Runtimes
 
 [`TARGETS.md`](../TARGETS.md) grades each target against the reference:
-**1:1**, **degraded**, **missing**, or **not run** (built and tested, never
-run on its runtime).
+**1:1**, **degraded** or **missing**, and in a few rows "none, as the
+reference" or "more than the reference". Every Warp and gh-aw grade rests on
+offline tests, since neither has run on its runtime; **not run** marks the
+rows that depend on the runtime itself.
 
 - **The reference** is the baseline. Only it has a merge channel, the
   end-of-tick report, capacity by memory, real Chrome, and the steps
@@ -361,7 +376,8 @@ What ran:
   in what gh-aw itself generates.
 - **CI** (`.github/workflows/ci.yml`) runs the offline suites and the
   customer-watch tests. It runs no target on its runtime.
-- The Linear tracker client all three use is tested against a stub only.
+- The Linear tracker client all three targets use is tested against a stub
+  only.
 
 These offline tests show that the code agrees with itself and with recorded
 replies, not that the runtimes behave as their docs say.
