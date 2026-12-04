@@ -16,8 +16,11 @@ lives.
   the build flow). **A target** is the build flow's core built for another
   runtime, in `targets/`.
 - **the loop** picks the work and starts agents; **a tick** is one pass.
+  In the reference, the tick is a model: the Claude Code session.
+- **the base branch** (`LO_BASE`): the branch the loop's PRs merge into, its
+  trunk. The default branch may be another one.
 - **a stage**: one agent run with one job, such as implement, review, fix or
-  rework.
+  rework. **The steward** is the stage that answers a person's comment.
 - **the marker**: `🌙` in a PR body or comment, marking it as the loop's.
 - **the log**: the one comment per PR where the loop records what it did.
 - **the router**: `checks/classify-draft.sh`. It reads a PR and prints a
@@ -37,17 +40,19 @@ flow one source.
 only when a person on its merge list (`LO_SLACK_MERGE_EMAILS`, or the people
 the permissions file allows) names the PR in Slack. A merge into the default
 branch needs a production order: an explicit one, naming the PR, from a
-person in `LO_SLACK_PROD_EMAILS`. One standing order is the exception: the
+person in `LO_SLACK_PROD_EMAILS`, or whose mode in the permissions file
+allows a production order. One standing order is the exception: the
 loop merges the fix of a small break of the base branch build without a
 per-PR order (`SKILL.md` 2s). In the core, "merge it" in a PR comment only
 gets an answer that points to the merge channel.
 
 **Why.** Author and reviewer are one model, so "no blockers left" is
-evidence of care, not proof. The agents post as the person's GitHub login,
-so a comment's author proves nothing.
+evidence of care, not proof. In the reference the agents post as the
+person's login; on any runtime, a PR comment's author proves nothing about
+who ordered it.
 
-**Cost.** Nothing ships overnight. The targets have no merge channel, so
-they never merge.
+**Cost.** Apart from the fix of a small build break, nothing merges without
+a person's order. The targets have no merge channel, so they never merge.
 
 **Where.** "Merge on a person's order" in
 `flows/build/skills/draft-means-something/SKILL.md`.
@@ -58,8 +63,9 @@ they never merge.
 `--delete-branch`. A conflict is solved by merging the base in, never by a
 rebase or force-push. The core never merges into the default branch. The
 reference does so only on an explicit production order from a person in
-`LO_SLACK_PROD_EMAILS`. The router skips release PRs (from the trunk,
-`LO_BASE`, or into the default branch when that is not the trunk).
+`LO_SLACK_PROD_EMAILS`, or whose mode in the permissions file allows one.
+The router skips release PRs (from the base branch, or into the default
+branch when that is not the base branch).
 
 **Why.** A rebase rewrites what an open PR, its log entries (each names a
 sha) and the layers above it point at.
@@ -71,15 +77,17 @@ sha) and the layers above it point at.
 
 ## 3. A PR stays a draft until the evidence promotes it
 
-**What.** Every PR opens as a draft, before any code. It leaves draft on
+**What.** Every PR opens as a draft, before any code (on gh-aw, when the
+agent ends). It leaves draft on
 five draft gates: a `review` entry in the log newer than any `rework`
 entry, a `fix` entry after that review, a screenshot when a user can see
 the change, no conflict, and green CI on the head, including a named check
 that proves CI ran. The router adds a few more, such as no unanswered
 comment and no unpromoted layer below. Agents never change the draft
-state: the loop promotes, only while the head is still the commit the
-router judged, and re-drafts before a rework. In the reference, a promoted
-PR that breaks goes back to draft; the targets leave it promoted.
+state: the loop promotes, and re-drafts before a rework. On the targets,
+the loop promotes only while the head is still the commit the router
+judged. In the reference, a promoted PR that breaks goes back to draft; the
+targets leave it promoted.
 
 **Why.** A draft means "the loop is still on it", a ready PR "a person must
 look".
@@ -100,7 +108,7 @@ review.
 intent it wrote. One pass, because self-review does not converge.
 
 **Cost.** At least two agent runs per PR, and blockers may be left; the
-`fix` entry counts them. On Warp, a second review of a PR in one work item
+`fix` entry counts them. On Warp, a second review of a PR in one run
 continues the first review's conversation.
 
 **Where.** `flows/build/briefs/review.md`.
@@ -120,9 +128,10 @@ layers form a GitHub stack, promoted bottom-up.
 ## 6. The routing is deterministic shell, with no model call
 
 **What.** A program decides what happens next. In the reference, the gate
-wakes the model only when there is work. On the targets, the router picks
-the stage, and `checks/pr-gate.sh` decides which PRs and comments the loop
-may act on. A runtime runs a pinned copy, never the PR's own.
+decides whether there is work, and wakes the tick's model only then; that
+model routes each draft by 2c. On the targets, the router picks the stage,
+and `checks/pr-gate.sh` decides which PRs and comments the loop may act on.
+A target runs a pinned copy, never the PR's own.
 
 **Why.** A model that routes can be talked into a route; a program that only
 reads the PR cannot. Same evidence, same verdict, testable offline. In the
@@ -139,8 +148,8 @@ wrong route.
 
 **What.** When GitHub cannot be read, the router answers `unknown` (exit 3).
 A caller never acts on it, and never falls back to an older verdict. The
-core promotes, re-drafts and merges nothing on state it could not read
-fresh.
+loop, in the reference too, promotes, re-drafts and merges nothing on state
+it could not read fresh.
 
 **Why.** Acting on a stale read is how a PR gets promoted past a red check.
 
@@ -153,8 +162,10 @@ fresh.
 
 **What.** One comment per PR. Each agent action is one collapsed entry;
 promoting and re-drafting write nothing, since the draft flag is the record.
-The model keeps nothing between ticks: the claim is the ticket status, the
-rest is the log and the draft flag. The router reads only log comments by
+No tick keeps anything in its head. In the reference, the claim is the
+ticket status, the work is in the tick's caches, and the agents are their
+lock files. In the core, the claim is the ticket status, and the rest is
+the log and the draft flag. The router reads only log comments by
 `LO_LOG_AUTHORS` logins, drops forged entries, and answers `needs-human` if
 anyone else ever edited the log. Every writer (the reference `lo-log.sh`,
 which Archon and Warp run, and gh-aw's port of it) writes only into the
@@ -176,11 +187,12 @@ comments.
 **What.** An unanswered comment is a comment or review on one of the loop's
 PRs, from the last 14 days and after `LO_FEEDBACK_SINCE`, with no `ack:<id>`
 for it in the log. Each gets one `human` entry that quotes it, even when it
-needs no work. An open PR is then reworked; a merged or closed one becomes a
-ticket. The reference and the router count the logins in
-`LO_FEEDBACK_LOGINS`, or else the repo's owners, members and
-collaborators. A comment is the loop's own only when the loop's login wrote
-it with a `🌙` outside a quote; the router also ignores one in fenced code.
+needs no work. An open PR is reworked when the comment asks for a change;
+on a merged or closed one, such a comment becomes a ticket. The reference
+and the router count the logins in `LO_FEEDBACK_LOGINS`, or else the repo's
+owners, members and collaborators. A comment is the loop's own only when
+the loop's login wrote it with a `🌙` outside a quote; the router also
+ignores one in fenced code.
 
 In the reference, feedback outranks all other work; the targets loosen
 that order.
@@ -249,8 +261,9 @@ default.
 **Why.** A second agent would fight the first. A name on a ticket in a ready
 column is a person deciding it is ready.
 
-**Cost.** Each runtime builds its own lock: a hold file (Archon), a lease
-comment (Warp), a concurrency group (gh-aw).
+**Cost.** The reference's lock is the agent's lock file. Each target builds
+its own: a hold file (Archon), a lease comment (Warp), a concurrency group
+(gh-aw).
 
 **Where.** `flows/build/skills/ticket-intake/SKILL.md`.
 
@@ -263,9 +276,10 @@ force-push, change the draft state of a PR the agent did not open, or touch
 search or customer send. Two tasks get their own second rule in place of
 the usual one: a restack may force-push its stack's layers, and the agent
 on a person's adopted PR leaves its draft state as it found it. The targets
-append the rules to every stage, the steward's too, so the re-draft before
-a rework is a step with no model, as in the reference's tick, and no prompt
-asks an agent for it.
+append the rules to every stage, the steward's too. No agent changes a
+draft state, and no prompt asks one to. The reference's tick re-drafts.
+Archon and gh-aw do it in a step with no model. On Warp, the foreman (a
+model) runs `wl redraft`, which reads the PR again.
 
 **Why.** No single prompt should widen what an agent may do. A ticket may
 carry a customer's words.
