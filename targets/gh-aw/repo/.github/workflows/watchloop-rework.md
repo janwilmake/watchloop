@@ -31,10 +31,6 @@ on:
         description: 'the ids of the comments the request answers, space-separated, when the steward named them'
         required: false
         type: 'string'
-      understood:
-        description: 'the steward''s one line of what it understood of them'
-        required: false
-        type: 'string'
 run-name: 'watchloop rework #${{ inputs.pr }} ${{ inputs.key }} [${{ inputs.slot }}] ${{ inputs.nonce }}'
 permissions:
   contents: 'read'
@@ -102,7 +98,6 @@ jobs:
           SLOT: '${{ inputs.slot }}'
           REQUEST: '${{ inputs.request }}'
           ACKS: '${{ inputs.acks }}'
-          UNDERSTOOD: '${{ inputs.understood }}'
           LINEAR_API_KEY: '${{ secrets.LINEAR_API_KEY }}'
         run: 'bash .github/watchloop/wl gate rework "$PR" "$HEAD_SHA" >> "$GITHUB_OUTPUT"'
     outputs:

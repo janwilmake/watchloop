@@ -19,8 +19,7 @@
 #                                         evidence -> the stuck note; else the router
 #   wl from-output <job> <workflow> <pr> <agent_output.json>
 #                                         a safe-output job: the agent's log-entry,
-#                                         verdict or ticket calls, checked; a rework
-#                                         verdict re-drafts the PR (no agent does)
+#                                         redraft, verdict or ticket calls, checked
 #   wl promote <pr> <head>                gh pr ready, only on `ready` at that head
 #   wl log <n> <kind> "<summary>" <file|-> [--ack <id>]   lo-log.sh
 #   wl tracker <args>                     tracker-linear
@@ -499,12 +498,6 @@ gate_cmd() {
       # A rework is the person's request, whatever the head: no head check.
       [ -n "${REQUEST:-}" ] || gate_no false "no request"
       admit "$wf" "$2" "$(rework_key "${ACKS:-}" "$REQUEST")"
-      # The rework starts: only now are the comments it answers acked, with the
-      # steward's summary and each comment quoted. A run the gate refuses (past
-      # the lease, never sent, the PR closed) acks nothing, and they stay
-      # unanswered for the next steward. A failed write here leaves them for the
-      # steward's verdict job, which writes them on seeing this start.
-      ack_rework "$2" "$v" "$(valid_acks "$v" "${ACKS:-}")" "${UNDERSTOOD:-}" || say "the acks could not be written: the next steward's verdict job writes them"
       out request "$REQUEST"
       t=$(head -c 2000 <<<"$(gh pr view "$2" --repo "$WL_REPO" --json body --jq .body)" | grep -Eo "${WL_TICKET_PREFIX}-[1-9][0-9]*" | head -1)
       if [ -n "$t" ] && [ -n "${LINEAR_API_KEY:-}${WL_TRACKER:-}" ]; then
@@ -581,8 +574,10 @@ after() {
 
 items() { jq -c --arg t "$2" '(.items // [])[] | select(.type == $t)' "$1" 2>/dev/null; }
 
-# rework_key <acks> <request>: the key of one rework's records.
-rework_key() { printf 'r%s' "$(ids_key "${1:+$1 }$2")"; }
+# rework_key <acks> <request>: the key of one rework's records: the comments it
+# answers (the gate's REQUEST alone only when ACKS is empty, which the verdict
+# job never sends). The same comments are the same rework, however worded.
+rework_key() { printf 'r%s' "$(ids_key "${1:-$2}")"; }
 
 # acks_of <item> <ids>: the acks a rework verdict names that are unanswered
 # comments of trusted people (<ids>, padded), space-separated; "!" first when
@@ -590,21 +585,22 @@ rework_key() { printf 'r%s' "$(ids_key "${1:+$1 }$2")"; }
 acks_of() {
   local a out="" bad=false raw
   raw=$(jq -r '.acks // "" | tostring' <<<"$1" | tr ',' ' ')
+  set -f
   for a in $raw; do
     case "$2" in *" $a "*) case " $out " in *" $a "*) ;; *) out="${out:+$out }$a" ;; esac ;; *) bad=true ;; esac
   done
+  set +f
   [ -n "$out" ] || bad=true
   if [ "$bad" = true ]; then printf '! %s' "$out"; else printf '%s' "$out"; fi
 }
 
-# held <file> <ids>: the human entries the steward may not write here: "true"
-# when a rework verdict names an id that is not an unanswered comment of a
-# trusted person, or none (then no human entry of this run is written: the
-# steward may have answered the wrong comment), then the valid acks of its rework
-# verdicts, padded. Those comments' entries are the rework's to write, when its
-# run starts (the gate); until then they stay unanswered.
+# held <file> <ids>: what the steward's rework verdicts hold back: "true" when one
+# names no valid ack or a wrong one (then the steward may have answered the wrong
+# comment, and none of its human entries is written), then the valid acks,
+# space-separated, padded. Every rework verdict holds its acks, even one past the
+# first, which is never started.
 held() {
-  local item as out="" all=false
+  local item as a out="" all=false
   while read -r item; do
     [ -n "$item" ] || continue
     as=$(acks_of "$item" "$2")
@@ -614,11 +610,12 @@ held() {
   printf '%s  %s' "$all" "$out"
 }
 
-# entries_from <file> <wf> <pr>: write the agent's log_entry calls, but no human
-# entry that HOLD_ALL or HOLD keeps back. A bad call is dropped and the rest
-# still written.
+# entries_from <file> <wf> <pr> <mode>: write the agent's log_entry calls. Mode all;
+# hold: all but the human entries HOLD_ALL/HOLD keep back; release: only the held
+# ones whose rework was dispatched (OK acks), and none under HOLD_ALL. A bad call
+# is dropped and the rest still written.
 entries_from() {
-  local file=$1 wf=$2 pr=$3 n=0 bad=0 item kind summary ack v ids
+  local file=$1 wf=$2 pr=$3 mode=$4 n=0 bad=0 item kind summary ack v ids kept
   v=$(gate pr "$WL_REPO" "$pr") || die 1 "PR $pr could not be read"
   [ "$(jq -r .ours <<<"$v")" = true ] || die 1 "PR $pr is not the loop's: $(jq -r .why <<<"$v")"
   ids=" $(jq -r .ids <<<"$v" | tr - ' ') "
@@ -636,12 +633,18 @@ entries_from() {
     if [ "$kind" = human ]; then
       if [ -z "$ack" ] || ! printf '%s' "$ack" | grep -Eq '^[0-9]+$'; then say "a human entry without a comment id: dropped"; continue; fi
       case "$ids" in *" $ack "*) ;; *) say "ack $ack is not an unanswered comment of a trusted person: dropped"; continue ;; esac
-      if [ "${HOLD_ALL:-false}" = true ]; then
-        say "a rework verdict named a wrong id: no human entry of this run is written, $ack stays unanswered"; continue
-      fi
-      case " ${HOLD:-} " in *" $ack "*) say "$ack is sent to rework: its run writes the entry when it starts"; continue ;; esac
+      kept=false
+      { [ "${HOLD_ALL:-false}" = true ] || case " ${HOLD:-} " in *" $ack "*) true ;; *) false ;; esac; } && kept=true
+      case "$mode" in
+        hold) [ "$kept" = false ] || { say "the human entry for $ack waits for its rework's dispatch"; continue; } ;;
+        release)
+          [ "$kept" = true ] || continue
+          [ "${HOLD_ALL:-false}" != true ] || { say "a rework verdict named a comment that is not an unanswered ask: no ack for $ack"; continue; }
+          case " ${OK:-} " in *" $ack "*) ;; *) say "the request of $ack was not started: no ack"; continue ;; esac ;;
+      esac
       jq -r '.detail // ""' <<<"$item" | "$here/wl" log "$pr" human "$summary" - --ack "$ack" >&2 || { say "the log writer failed"; bad=1; }
     else
+      [ "$mode" != release ] || continue
       jq -r '.detail // ""' <<<"$item" | "$here/wl" log "$pr" "$kind" "$summary" - >&2 || { say "the log writer failed"; bad=1; }
     fi
   done < <(items "$file" log_entry)
@@ -655,54 +658,31 @@ not_started() {
     || die 1 "the log writer failed"
 }
 
-logw() { "$here/wl" log "$@"; }
-# valid_acks <view> <acks>: the ids of <acks> that pr-gate.sh's <view> lists as
-# unanswered comments of trusted people, once each, space-separated.
-valid_acks() {
-  local a ok="" ids
-  ids=" $(jq -r .ids <<<"$1" | tr - ' ') "
-  set -f
-  for a in $(printf '%s' "$2" | tr ',' ' '); do
-    case "$ids" in
-      *" $a "*) case " $ok " in *" $a "*) ;; *) ok="${ok:+$ok }$a" ;; esac ;;
-      *) echo "$a is not an unanswered comment of a trusted person: no ack" >&2 ;;
-    esac
-  done
-  set +f
-  printf '%s' "$ok"
-}
-# ack_rework <pr> <view> <ids> <understood>: one `human` entry per id: the
-# steward's summary, and the comment quoted from the view. It tries every id: an
-# entry that could not be written leaves that comment unanswered, for the next
-# steward, and the status says so.
-ack_rework() {
-  local a sum bad=0
-  sum=$(jq -rn --arg s "$4" '$s | gsub("\\s+"; " ") | ltrimstr(" ") | .[0:200]')
-  [ -n "$sum" ] || sum="Taken to rework"
-  for a in $3; do
-    { printf 'Sent to the rework with the comments %s of this pass. What the loop understood: %s\n\n' "$3" "$sum"
-      jq -r --arg a "$a" '.bodies[$a] // "(the comment could not be read)"' <<<"$2" | sed 's/^/> /'
-    } | logw "$1" human "$sum" - --ack "$a" >&2 || { echo "the ack of $a could not be written: it stays unanswered" >&2; bad=1; }
-  done
-  return "$bad"
-}
-
 from_output() {
-  local job=$1 wf=$2 pr=$3 file=$4 n=0 item v d res a key h ids u
+  local job=$1 wf=$2 pr=$3 file=$4 n=0 item v d res a key h ids x
   pr_number "$pr"
   [ -f "$file" ] || die 2 "no agent output at $file"
   case "$job" in
     log-entry)
       if [ "$wf" = steer ] && [ -n "$(items "$file" verdict | jq -r 'select(.route == "rework") | 1' | head -1)" ]; then
-        # The entries of the comments the steward sends to rework are the rework
-        # run's to write, when it starts: a request is never marked answered and
-        # then dropped.
+        # The ack of a request the steward routes to rework is written only once its
+        # rework is dispatched (the verdict job): a request is never marked answered
+        # and then dropped.
         v=$(gate pr "$WL_REPO" "$pr") || die 1 "PR $pr could not be read"
         h=$(held "$file" " $(jq -r .ids <<<"$v" | tr - ' ') ")
-        HOLD_ALL=${h%%  *} HOLD=${h#*  } entries_from "$file" "$wf" "$pr" || die 1 "an entry could not be written"
+        HOLD_ALL=${h%%  *} HOLD=${h#*  } entries_from "$file" "$wf" "$pr" hold || die 1 "an entry could not be written"
       else
-        entries_from "$file" "$wf" "$pr" || die 1 "an entry could not be written"
+        entries_from "$file" "$wf" "$pr" all || die 1 "an entry could not be written"
       fi ;;
+    redraft)
+      [ "$wf" = steer ] || die 2 "only the steward re-drafts"
+      [ -n "$(items "$file" redraft | head -1)" ] || return 0
+      v=$(gate pr "$WL_REPO" "$pr") || die 1 "PR $pr could not be read"
+      [ "$(jq -r .ours <<<"$v")" = true ] || die 1 "PR $pr is not the loop's"
+      # A failure does not fail the job: the jobs after it still run, and the verdict
+      # job, which finds the PR not a draft, starts no rework and writes the note.
+      [ "$(jq -r .draft <<<"$v")" = true ] || gh pr ready "$pr" --repo "$WL_REPO" --undo >&2 \
+        || say "gh pr ready --undo failed: the verdict job starts no rework" ;;
     verdict)
       while read -r item; do
         [ -n "$item" ] || continue
@@ -714,16 +694,19 @@ from_output() {
       v=$(gate pr "$WL_REPO" "$pr") || die 1 "PR $pr could not be read"
       [ "$(jq -r .ours <<<"$v")" = true ] || die 1 "PR $pr is not the loop's"
       ids=" $(jq -r .ids <<<"$v" | tr - ' ') "
+      h=$(held "$file" "$ids")
+      local ok="" bad
       while read -r item; do
         [ -n "$item" ] || continue
         n=$((n + 1))
         # Only the acks that are trusted asks; the key and the rework take those.
-        a=$(acks_of "$item" "$ids"); a=${a#!}; a=${a# }
+        a=$(acks_of "$item" "$ids"); bad=false
+        case "$a" in "!"*) bad=true; a=${a#!}; a=${a# } ;; esac
         d=$(jq -r '.request // ""' <<<"$item" | head -c 20000)
-        u=$(jq -r '.understood // "" | tostring | gsub("\\s+"; " ") | .[0:200]' <<<"$item")
         if [ "$n" -gt 1 ]; then res='{"action":"refused","why":"one rework per PR per run: the first verdict was taken"}'
         elif [ -z "$d" ]; then res='{"action":"refused","why":"route rework without the person'"'"'s words"}'
-        elif [ -z "$a" ]; then res='{"action":"refused","why":"the steward named none of the unanswered comments in acks"}'
+        elif [ "$bad" = true ]; then
+          res='{"action":"refused","why":"its acks name no unanswered comment of a trusted person, or one that is not"}'
         else
           key=$(rework_key "$a" "$d")
           if stuck_in "$v" rework; then
@@ -734,30 +717,28 @@ from_output() {
             # A choice: a request whose rework has started is answered. Its rework
             # took the person's words; whether it did what they asked is for the
             # person to say in a new comment, which is a new request with a new id
-            # and key. Its run wrote the acks when it started; these are unanswered
-            # still only when that write failed, so they are written here, or the
-            # comment would come back forever.
+            # and key. Sending the same comments again would run the same rework
+            # twice, and an ack withheld would bring them back forever.
             res='{"action":"done","why":"its rework already started"}'
-            ack_rework "$pr" "$v" "$a" "$u" || die 1 "the log writer failed"
           elif [ "$(jq -r .state <<<"$v")" != OPEN ]; then
             res=$(jq -nc --arg s "$(jq -r .state <<<"$v")" '{action: "refused", why: "the PR is \($s), not open"}')
-          elif [ "$(jq -r .draft <<<"$v")" != true ] && ! gh pr ready "$pr" --repo "$WL_REPO" --undo >&2; then
-            # 2a's re-draft comes before the rework, here and not in the agent: no
-            # agent changes a PR's draft state.
-            res='{"action":"refused","why":"the PR could not be put back in draft"}'
+          elif [ "$(jq -r .draft <<<"$v")" != true ]; then
+            # The steward re-drafts with its `redraft` tool (the job before this one).
+            # A rework on a ready PR would never be reviewed again: none starts.
+            res='{"action":"refused","why":"the PR is not a draft: the steward'"'"'s re-draft did not happen"}'
           else
-            # The acks are the rework run's to write, when its gate starts it.
-            res=$(dispatch "$pr" rework "$key" rework -f "pr=$pr" -f "head=$(jq -r .head <<<"$v")" -f "request=$d" \
-              -f "acks=$a" -f "understood=$u") || true
+            res=$(dispatch "$pr" rework "$key" rework -f "pr=$pr" -f "head=$(jq -r .head <<<"$v")" -f "request=$d" -f "acks=$a") || true
           fi
         fi
         say "rework${a:+ of $a}: $res"
         case "$(jq -r .action <<<"$res")" in
-          dispatched|done) ;;
+          dispatched|done) [ -z "$a" ] || ok="$ok $a" ;;
           *) [ -n "$a" ] || not_started "$pr" "" "$(jq -r '"\(.action): \(.why)"' <<<"$res")"
              for x in $a; do not_started "$pr" "$x" "$(jq -r '"\(.action): \(.why)"' <<<"$res")"; done ;;
         esac
-      done < <(items "$file" verdict | jq -c 'select(.route == "rework")') ;;
+      done < <(items "$file" verdict | jq -c 'select(.route == "rework")')
+      HOLD_ALL=${h%%  *} HOLD=${h#*  } OK=$ok entries_from "$file" "$wf" "$pr" release \
+        || die 1 "an entry could not be written" ;;
     ticket)
       [ "$wf" = steer ] || die 2 "only the steward files tickets"
       while read -r item; do

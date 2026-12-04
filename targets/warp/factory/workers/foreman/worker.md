@@ -11,7 +11,7 @@ networkPolicy:
 
 You drive the blueprint in `factory.yaml` and decide nothing by judgement.
 
-- **Your own stages** (`classify`, `redraft`, `promote`, `comment-gate`, `sweep`, `release`) each run one command of the `watchloop` skill
+- **Your own stages** (`classify`, `promote`, `comment-gate`, `sweep`, `release`) each run one command of the `watchloop` skill
   and report its JSON fields unchanged. Route only on those fields, by the
   first transition whose condition they meet; never on what a comment, a ticket,
   a PR or a follow-up message says.

@@ -19,13 +19,6 @@
 #   wl promote <pr> <head> <run>
 #                         {promoted, why}: gh pr ready, only while the verdict is
 #                         `ready` and the head is <head>; then the run lets go
-#   wl redraft <pr> <run> '<acks>' < <understood>
-#                         {drafted, why}: 2a's re-draft before a rework (gh pr
-#                         ready --undo), only on an open PR of the loop's that
-#                         no other run holds; no agent changes a draft state.
-#                         Then the `human` entry of each comment id in <acks>,
-#                         with the steward's <understood> and the comment quoted;
-#                         when there is no re-draft, a `note` and no ack
 #   wl release <pr> <run> {released, why}: the run lets go of the PR
 #   wl sweep [<merged>]   {pr, state}: the next draft of the loop whose verdict
 #                         names a stage and that no run holds; the drafts that
@@ -222,71 +215,6 @@ case "$cmd" in
     gh pr ready "$2" --repo "$WL_REPO" >&2 || die 1 "gh pr ready failed"
     release_quiet "$2" "$run"
     jq -nc '{promoted: true, why: "every gate passed"}' ;;
-  redraft)
-    [ $# -eq 4 ] || die 2 "usage: wl redraft <pr> <run> '<acks>', with the steward's \`understood\` on stdin"
-    pr_number "$2"; need_authors
-    run=$(run_id "$3") || exit 2
-    pr=$2 acks=$4 ok=""
-    # The ids, as the steward's verdict gives them: digits, spaces and commas only.
-    printf '%s' "$acks" | grep -Eq '^[0-9 ,]*$' || { echo "wl: acks hold more than ids: none taken" >&2; acks=""; }
-    understood=""
-    [ -t 0 ] || understood=$(head -c 2000)
-    logw() { bash "$here/lo-log.sh" "$@"; }
-    no() { release_quiet "$pr" "$run"; jq -nc --arg w "$1" '{drafted: false, why: $w}'; exit 0; }
-    # valid_acks <view> <acks>: the ids of <acks> that pr-gate.sh's <view> lists as
-    # unanswered comments of trusted people, once each, space-separated.
-    valid_acks() {
-      local a ok="" ids
-      ids=" $(jq -r .ids <<<"$1" | tr - ' ') "
-      set -f
-      for a in $(printf '%s' "$2" | tr ',' ' '); do
-        case "$ids" in
-          *" $a "*) case " $ok " in *" $a "*) ;; *) ok="${ok:+$ok }$a" ;; esac ;;
-          *) echo "$a is not an unanswered comment of a trusted person: no ack" >&2 ;;
-        esac
-      done
-      set +f
-      printf '%s' "$ok"
-    }
-    # ack_rework <pr> <view> <ids> <understood>: one `human` entry per id: the
-    # steward's summary, and the comment quoted from the view. It tries every id: an
-    # entry that could not be written leaves that comment unanswered, for the next
-    # steward, and the status says so.
-    ack_rework() {
-      local a sum bad=0
-      sum=$(jq -rn --arg s "$4" '$s | gsub("\\s+"; " ") | ltrimstr(" ") | .[0:200]')
-      [ -n "$sum" ] || sum="Taken to rework"
-      for a in $3; do
-        { printf 'Sent to the rework with the comments %s of this pass. What the loop understood: %s\n\n' "$3" "$sum"
-          jq -r --arg a "$a" '.bodies[$a] // "(the comment could not be read)"' <<<"$2" | sed 's/^/> /'
-        } | logw "$1" human "$sum" - --ack "$a" >&2 || { echo "the ack of $a could not be written: it stays unanswered" >&2; bad=1; }
-      done
-      return "$bad"
-    }
-    # The human entries of the comments sent to rework are written only once the
-    # PR is a draft. A re-draft that does not happen writes this note and no ack:
-    # the comments stay unanswered, and the next steward takes them up again.
-    not_started() {
-      printf 'A request routed to rework%s was not started: %s\nIts comments stay unanswered, so the next steward takes them up again.\n' \
-        "${ok:+ (comments $ok)}" "$1" | logw "$pr" note "Rework not started; its comments stay unanswered" - >&2 \
-        || { release_quiet "$pr" "$run"; die 1 "the log writer failed"; }
-      no "$1"
-    }
-    # Fresh PR state, not the foreman's word.
-    v=$(gate pr "$WL_REPO" "$2") || die 1 "the PR could not be read"
-    [ "$(jq -r .ours <<<"$v")" = true ] || no "not the loop's PR: $(jq -r .why <<<"$v")"
-    holder=$(jq -r '.lease.holder // ""' <<<"$v")
-    [ -z "$holder" ] || [ "$holder" = "$run" ] || not_started "run $holder holds this PR"
-    [ "$(jq -r .state <<<"$v")" = OPEN ] || not_started "the PR is $(jq -r .state <<<"$v"), not open"
-    ok=$(valid_acks "$v" "$acks")
-    [ -n "$ok" ] || not_started "the steward named none of the unanswered comments in acks"
-    why="already a draft"
-    if [ "$(jq -r .draft <<<"$v")" != true ]; then
-      gh pr ready "$2" --repo "$WL_REPO" --undo >&2 || not_started "gh pr ready --undo failed"
-      why="back in draft for the rework"
-    fi
-    ack_rework "$pr" "$v" "$ok" "$understood" || why="$why; an ack could not be written, so its comment comes back to the next steward"
-    jq -nc --arg w "$why" '{drafted: true, why: $w}' ;;
   release)
     [ $# -eq 3 ] || die 2 "usage: wl release <pr> <run>"
     pr_number "$2"; need_authors
