@@ -119,3 +119,20 @@ a browser. They lose WebFetch, WebSearch and every customer-facing send through
 [`TROUBLESHOOTING.md`](./TROUBLESHOOTING.md) carries the failure modes seen on
 real runs — a tick that spawns nothing, `slots` stuck at 0, `mergeable: UNKNOWN`,
 a screenshot committed as a file.
+
+## Tests — a sandbox, no GitHub
+
+`bash tests/<name>.sh` runs one test file. Each runs copies of the scripts in a
+sandbox: its own `HOME`, a fake checkout, and a `gh` stand-in (`tests/gh-stub`)
+that answers from fixtures. No test reads your `.env`, touches your checkout,
+calls GitHub or starts an agent.
+
+The sandbox is in `$TMPDIR` (`/tmp` when it is unset), at
+`watchloop-tests/<key>/<name>`: `<key>` is a short hash of the checkout's path
+and `<name>` is the test file's. So each checkout, a worktree or the main one,
+has a folder per test file of its own, and the tests of two checkouts can run
+at the same time. Every run of a file reuses its folder: the run empties the
+files the last one left, points the `gh` link at this checkout's stub again,
+and deletes nothing, so the folder does not grow however often you run it.
+Within one checkout, run one test file at a time: two runs of the same file
+share its folder.
