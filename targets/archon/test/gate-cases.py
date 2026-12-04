@@ -25,9 +25,10 @@ The cases:
   author    the log author's own comment is a person's request here (the Warp
             target, whose runs write as a login of their own, ignores it)
   nothing   a steward's start with no comment left to answer runs no agent (N2)
-  redraft   a rework's re-draft is the redraft node, with no model, never the
-            steward's: the steward is told so, and the node drafts only an open
-            PR of the loop's
+  steward   only the steward re-drafts, under its own second standing rule,
+            and only its PR; every other agent node denies gh pr ready; no
+            agent text promotes, closes or merges; a split original (a
+            "Layers:" entry) is needs-human and is not dispatched again
   protect   a pack built with --protect denies a push to that branch too
 
 Usage: targets/archon/test/gate-cases.py [work-dir]. By default each run works
@@ -574,7 +575,8 @@ def steward_case(work):
        and "review and promote them" not in t.replace("\n", " "))
     sp = open(os.path.join(PACK, "build-pr", "commands", "split.md"), encoding="utf-8").read()
     ok("split: the agent leaves the original PR open, as the deny list makes it", "Close the original" not in sp
-       and "Leave the original PR open" in sp and "Bash(gh pr close" in text, "")
+       and "Leave the original PR open" in sp and "whose summary starts `Layers: #<n>, #<n>`" in sp
+       and "Bash(gh pr close" in text, "")
 
     # The split agent's own `split` entry after the reviewer's: the original is a
     # person's to close, and no pass sends it to the split again.

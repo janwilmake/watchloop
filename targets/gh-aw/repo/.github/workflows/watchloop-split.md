@@ -340,7 +340,7 @@ the seam. This agent does not review it; it re-cuts it.
   `link` and `submit`, or the bottom lands on the default branch (see the stack rules in
   `draft-means-something`).
 * Every layer is a draft, carries the marker, links the ticket.
-* **Leave the original PR open**: no agent closes a PR here. Once the stack is up and verified, write a `split` entry on it linking every layer, its summary naming each as `#<number>`; a person closes it, and the loop does not send it to the split again.
+* **Leave the original PR open**: no agent closes a PR here. Give every layer its `branch`; the job after you writes the `split` entry `Layers: #<n>, #<n>` on this PR from the PRs it opened. Write no `Layers:` entry yourself. A person closes this PR, and the loop does not send it to the split again.
 * **"This is one indivisible change" is a legitimate answer** — say so with the
   reason and leave it. Do not manufacture layers.
 
@@ -366,10 +366,12 @@ the seam. This agent does not review it; it re-cuts it.
   into the PR's one log comment, in the order you called it, after your push.
   Write nothing to the PR any other way: no comment, no review, no reaction.
 - **The layers**: one `create_pull_request` call per layer, bottom first, each
-  with `base` the layer below (`main` for the bottom one), a draft with the
-  marker and the ticket. `gh stack` is not here. You cannot verify the stack
-  or close this PR: write the `split` entry naming the layers' branches, and
-  leave this PR open; a person closes it.
+  with `branch` its own branch name, `base` the layer below (`main` for the
+  bottom one), a draft with the marker and the ticket. `gh stack` is not here.
+  You cannot verify the stack or close this PR. The job after you finds the
+  open PR of each `branch` and writes the `split` entry `Layers: #<n>, #<n>`
+  on this PR; when one is missing, it writes a note instead. Write no
+  `Layers:` entry yourself, and leave this PR open; a person closes it.
 - **No browser and no upload tool here.** You cannot capture or attach a
   screenshot; say so where the brief wants one.
 

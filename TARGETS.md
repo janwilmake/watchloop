@@ -72,7 +72,7 @@ README gives the reasons.
 | files an agent may change | any | 1:1 (any: only commands are denied) | 1:1 (any: only commands are denied) | degraded (dot folders, `CLAUDE.md` and the other protected files are never pushed) |
 | the steward files a ticket | Linear's MCP | 1:1 (the `tracker` command) | 1:1 (`wl tracker`; `steer` holds the Linear key) | degraded (duplicates checked by exact title only) |
 | the steward starts the rework | a new agent | degraded (the next node, not a new agent) | degraded (the foreman starts the `rework` stage) | 1:1 |
-| split | `gh stack`; the split agent closes the original PR | degraded (no agent closes a PR: the original stays open, its `split` entry names the layers, the router makes it `needs-human`, and a person closes it; it is never split again) | degraded (as Archon) | degraded (at most 4 layers; the original stays open, as Archon) |
+| split | `gh stack`; the split agent closes the original PR | degraded (no agent closes a PR: the original stays open, a `split` entry `Layers: #<n>, …` lists the layers, the router makes it `needs-human`, and a person closes it; it is never split again) | degraded (as Archon) | degraded (at most 4 layers; the original stays open, as Archon; the job after the agent writes the `Layers:` entry from the PRs it opened) |
 | screenshots (a browser, an upload) | real Chrome, `gh-attach` | degraded | degraded | degraded |
 | `REVIEW_COMMAND` | the session's review command | degraded | degraded | degraded |
 | capacity: one agent per 2.5 GB | the tick | degraded (2 tickets and 4 PRs at once) | degraded (Warp's own scheduling) | degraded (Actions runners) |

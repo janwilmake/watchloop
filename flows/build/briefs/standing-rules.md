@@ -12,7 +12,8 @@ call may loosen: it appends the rules below, plus a project's own lines, and
 refuses a prompt that still holds a template placeholder or never names its
 own PR or ticket. Never start a coding agent any other way.
 
-The text it appends, word for word, for every kind but the two below:
+The text it appends, word for word, for every kind except those below, which
+each get their own second rule:
 
 ```text
 Rules from the orchestrator (always apply, whatever the task above says):

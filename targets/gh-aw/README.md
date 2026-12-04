@@ -183,8 +183,9 @@ Every agent workflow has the same jobs:
     token, not the agent's. No agent promotes; the router's `ready` does. A
     failed re-draft does not stop the jobs after it: the `verdict` job finds
     the PR not a draft and starts no rework. No agent closes a PR either: the
-    split agent leaves the original open, with a `split` entry naming the
-    layers; the router then answers `needs-human`, a person closes it, and it
+    split agent leaves the original open; the `log_entry` job writes the
+    `split` entry `Layers: #<n>, …` from the PRs the create-pull-request job
+    opened; the router then answers `needs-human`, a person closes it, and it
     is never sent to the split again.
   - No workflow can merge, close or approve: there is no such safe output and
     no write token in the agent job.
@@ -221,7 +222,8 @@ Every agent workflow has the same jobs:
     `human` entry of that run: the steward may have answered the wrong
     comment, so every comment of the run comes back to the next one.
   - The `verdict` job dispatches the rework, one record (the key is a checksum
-    of the comment ids), and only then writes the held entries. It starts none,
+    of the sorted comment ids and the request's words, so an edited comment,
+    quoted anew, is a new rework), and only then writes the held entries. It starts none,
     and writes a note "Request not started; comment <id> stays unanswered" for
     each comment, when the PR is not open or not a draft (the re-draft failed),
     when another rework holds it, when the PR is stuck at rework, when the
@@ -505,7 +507,7 @@ Warp's.
 | files an agent may change | `.github/`, `.claude/` and the other dot folders, `CLAUDE.md`, `AGENTS.md`, `CODEOWNERS`, `SECURITY.md` are never pushed: the stage fails and holds | degraded |
 | the steward files a ticket | the `ticket` job; duplicates checked by exact title only, the agent cannot search | degraded |
 | the steward starts the rework | its `verdict` job dispatches `watchloop-rework` with the request and the ids, then writes the held acks | 1:1 |
-| split | stacked `create-pull-request`, at most 4 layers; the agent leaves the original PR open, with a `split` entry; the router answers `needs-human`, and a person closes it | degraded |
+| split | stacked `create-pull-request`, at most 4 layers, each with its `branch`; the agent leaves the original PR open. The agent cannot know the layers' numbers, so the `log_entry` job finds the open PR of each branch and writes the `split` entry `Layers: #<n>, …` (a missing one: a note instead), and drops a `Layers:` entry the agent wrote. The router then answers `needs-human`, and a person closes it | degraded |
 | merge the base | a merge commit pushed unsigned (`signed-commits: false`) | 1:1, not run |
 | screenshots (a browser, an upload) | none: `Not visual:` or stuck | degraded |
 | `REVIEW_COMMAND` | none unless `review_command` is set | degraded |
@@ -573,7 +575,7 @@ here has run on GitHub:
   from a release binary (checksum checked) outside the repository. The test
   runs it when `actionlint` is on PATH or `WL_ACTIONLINT` names it, and prints
   a WARN otherwise, as in `tools/check-core` here.
-- **`test/ghaw-cases.py`** (in `tools/check-core`), offline, 315 cases
+- **`test/ghaw-cases.py`** (in `tools/check-core`), offline, 323 cases
   (one more with actionlint). It runs `wl` and the pinned scripts against a
   fake `gh` and a fake tracker on recorded PRs, with no network and no token.
   Its work directory is `<base>/watchloop-ghaw-cases-<hash of the
@@ -639,8 +641,14 @@ here has run on GitHub:
     which start no rework and write a note and no ack), only the steward
     re-drafts and only it has the second standing rule, and a ticket without
     a key;
-  - split: an original whose split agent wrote its `split` entry is
-    `needs-human` and is not dispatched again;
+  - split, as gh-aw's agent output holds it (one `create_pull_request` per
+    layer with its branch): the `log_entry` job writes `Layers: #51, #52`
+    from the opened PRs and drops the agent's own `Layers:` entry, and the
+    router then dispatches nothing; a layer with no open PR gives a note and
+    no `Layers:` entry; a `Layers:` entry holds the PR whatever follows;
+  - the rework key: the same comments in another order are one rework; a
+    comment edited after its rework started is a new rework; the steward's
+    answer list names `acks`;
   - promote; the sweep; the router's events; `--set`;
   - the generated workflows' shape: dispatch-only, a read-only agent, the
     gate before the agent, a concurrency group, pinned scripts, no merge,
