@@ -25,6 +25,9 @@ The cases:
   author    the log author's own comment is a person's request here (the Warp
             target, whose runs write as a login of their own, ignores it)
   nothing   a steward's start with no comment left to answer runs no agent (N2)
+  redraft   a rework's re-draft is the redraft node, with no model, never the
+            steward's: the steward is told so, and the node drafts only an open
+            PR of the loop's
   protect   a pack built with --protect denies a push to that branch too
 
 Usage: targets/archon/test/gate-cases.py [work-dir]. By default each run works
@@ -259,6 +262,7 @@ class Case:
                     "PG_CLASSIFY": os.path.join(ROOT, "checks", "classify-draft.sh")})
         p = subprocess.run(["bash", os.path.join(PACK, ".shared", "bin", "pr-gate.sh")] + list(args),
                            cwd=self.dir, env=env, capture_output=True, text=True, timeout=60)
+        self.gate_err = p.stderr
         try:
             return p.returncode, json.loads(p.stdout)
         except ValueError:
@@ -310,17 +314,22 @@ def outsider_case(work):
     ok("pr-gate: the PR is the loop's", code == 0 and v["ours"] is True, str(v))
     ok("pr-gate: a stranger's comment is no ask", v["asks"] == "" and v["ids"] == "", str(v))
     ok("pr-gate: classify-draft.sh hears no one", v["feedback"] == "-", str(v))
+    ok("pr-gate: it counts the comment the author association left out, and says so",
+       v.get("left_out") == 1 and "PR %d: 1 comment(s) left out" % c.number in c.gate_err, "%s %s" % (v, c.gate_err))
     code, out, err = c.run("build-sweep", "comments")
     ok("comment poll: fires nothing", code == 0 and c.fired() == [], "%s %s %s" % (out, c.fired(), err))
     c.edit("pull", lambda p: dict(p, draft=True))
     code, v = c.gate("classify", REPO, str(c.number))
     ok("router: a draft with only a stranger's comment is not needs-answer",
        code == 0 and v["state"] == "ready", str(v))
+    ok("router: … and passes the count on", v.get("left_out") == 1 and "left out" in c.gate_err, "%s %s" % (v, c.gate_err))
 
     print("# member: the same comment by a member of the repository")
     c = Case(work, "member", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False)
     code, v = c.gate("pr", REPO, str(c.number))
     ok("pr-gate: a member's comment is an ask", v["asks"] == "comment 1000000003 by acme-pm", str(v))
+    ok("pr-gate: nothing left out, nothing said", v.get("left_out") == 0 and "left out" not in c.gate_err,
+       "%s %s" % (v, c.gate_err))
     code, out, err = c.run("build-sweep", "comments")
     f = c.fired()
     ok("comment poll: fires the steward once, on that comment",
@@ -336,6 +345,7 @@ def outsider_case(work):
              feedback_logins="acme-lead")
     code, v = c.gate("pr", REPO, str(c.number))
     ok("pr-gate: a member not in FEEDBACK_LOGINS is no ask", v["asks"] == "", str(v))
+    ok("pr-gate: with FEEDBACK_LOGINS, the user's own list, no count", v.get("left_out") == 0, str(v))
     code, out, err = c.run("build-sweep", "comments")
     ok("comment poll: fires nothing", code == 0 and c.fired() == [], "%s %s" % (c.fired(), err))
 
@@ -522,6 +532,45 @@ def nothing_case(work):
     ok("the steward runs only when held goes", "$held.output.go == true && $INPUTS.start == 'steer'" in text)
 
 
+def redraft_case(work):
+    print("# redraft: the re-draft before a rework is a node with no model")
+    text = open(os.path.join(PACK, "build-pr", "build-pr.yaml"), encoding="utf-8").read()
+    steer = open(os.path.join(PACK, "build-pr", "commands", "steer.md"), encoding="utf-8").read()
+    # The standing rules forbid any agent to change a draft state it did not set:
+    # a steward told to re-draft would not, and the rework would land on a ready PR.
+    for p in ("", "pr-comment-"):
+        ok("%sredraft runs on the steward's route rework, and the rework only on drafted = true" % p,
+           re.search(r"- id: %sredraft\n.*\n\s+depends_on: \[%ssteer\]\n\s+when: \"\$%ssteer\.output\.route == 'rework'\"\n\s+bash: \|"
+                     % (p, p, p), text) is not None
+           and re.search(r"- id: %srework\n(?:.*\n){2}\s+depends_on: \[%sredraft\]\n(?:.*\n){2}\s+when: \"\$%sredraft\.output\.drafted == true\""
+                         % (p, p, p), text) is not None, p)
+    ok("the steward is never told to re-draft; it is told the loop does",
+       "gh pr ready --undo" not in steer and "re-draft it, write" not in steer
+       and "Never change a\n  PR's draft state yourself." in steer, steer[:300])
+    skill = open(os.path.join(PACK, ".shared", "skills", "one-log-comment", "SKILL.md"), encoding="utf-8").read()
+    ok("… nor by the one-log-comment skill the agents read", "re-draft (`gh pr ready --undo" not in skill)
+
+    c = Case(work, "redraft", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
+    code, out, err = c.run("build-pr", "redraft")
+    calls = [json.loads(l) for l in open(os.path.join(c.dir, "gh-calls"), encoding="utf-8") if l.strip()]
+    pull = json.load(open(os.path.join(c.dir, "pull.json"), encoding="utf-8"))
+    ok("redraft on the loop's open, promoted PR: back in draft", code == 0 and out.get("drafted") is True
+       and pull["draft"] is True and any(a[:2] == ["pr", "ready"] and "--undo" in a for a in calls),
+       "%s %s" % (out, err[-300:]))
+    code, out, err = c.run("build-pr", "redraft")
+    ok("… again: already a draft", out.get("drafted") is True and "already" in out.get("why", ""), "%s %s" % (out, err))
+    m = Case(work, "redraft-merged", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
+    m.edit("pull", lambda p: dict(p, state="closed", merged_at="2026-12-02T09:00:00Z"))
+    code, out, err = m.run("build-pr", "redraft")
+    calls = [json.loads(l) for l in open(os.path.join(m.dir, "gh-calls"), encoding="utf-8") if l.strip()]
+    ok("redraft on a merged PR: no, and no gh pr ready", out.get("drafted") is False and "not open" in out.get("why", "")
+       and not any(a[:2] == ["pr", "ready"] for a in calls), "%s %s" % (out, err[-300:]))
+    f = Case(work, "redraft-fork", "fork.json", draft=False, start="steer")
+    code, out, err = f.run("build-pr", "redraft")
+    ok("redraft on a PR that is not the loop's: no", out.get("drafted") is False and "not the loop" in out.get("why", ""),
+       "%s %s" % (out, err[-300:]))
+
+
 def protect_case(work):
     print("# protect: a pack built for another base branch")
     out = os.path.join(work, "protect-pack")
@@ -595,6 +644,7 @@ def main(argv):
     notes_case(work)
     author_case(work)
     nothing_case(work)
+    redraft_case(work)
     protect_case(work)
     print("gate-cases: %s" % ("FAILED (%d)" % len(failures) if failures else "passed, %d cases" % passed[0]))
     return 1 if failures else 0

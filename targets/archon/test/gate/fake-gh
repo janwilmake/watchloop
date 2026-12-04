@@ -8,6 +8,7 @@
   gh api repos/<r>/pulls/<n>/comments…      line-comments.json, or none
   gh api graphql … (lastEditedAt)           each comment's last_edited_at, from comments.json
   gh pr list …                              prs.json
+  gh pr ready <n> … [--undo]                pull.json and prs.json leave draft (or go back)
 
 Every call is appended to $GATE_CASE/gh-calls. Anything else exits 1: these
 tests reach no network and no repository.
@@ -60,5 +61,17 @@ if args[:1] == ["api"] and len(args) > 1:
         sys.exit(0)
 if args[:2] == ["pr", "list"]:
     serve("prs.json")
+if args[:2] == ["pr", "ready"]:
+    draft = "--undo" in args
+    for name, key in (("pull.json", "draft"), ("prs.json", "isDraft")):
+        with open(os.path.join(case, name), encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            data = [dict(x, **{key: draft}) for x in data]
+        else:
+            data[key] = draft
+        with open(os.path.join(case, name), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    sys.exit(0)
 sys.stderr.write("fake-gh: no reply for %s\n" % " ".join(args))
 sys.exit(1)

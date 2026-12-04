@@ -19,7 +19,8 @@
 #                                         evidence -> the stuck note; else the router
 #   wl from-output <job> <workflow> <pr> <agent_output.json>
 #                                         a safe-output job: the agent's log-entry,
-#                                         redraft, verdict or ticket calls, checked
+#                                         verdict or ticket calls, checked; a rework
+#                                         verdict re-drafts the PR (no agent does)
 #   wl promote <pr> <head>                gh pr ready, only on `ready` at that head
 #   wl log <n> <kind> "<summary>" <file|-> [--ack <id>]   lo-log.sh
 #   wl tracker <args>                     tracker-linear
@@ -497,7 +498,7 @@ gate_cmd() {
     else
       # A rework is the person's request, whatever the head: no head check.
       [ -n "${REQUEST:-}" ] || gate_no false "no request"
-      admit "$wf" "$2" "$(rework_key "${ACK:-}" "$REQUEST")"
+      admit "$wf" "$2" "$(rework_key "${ACKS:-}" "$REQUEST")"
       out request "$REQUEST"
       t=$(head -c 2000 <<<"$(gh pr view "$2" --repo "$WL_REPO" --json body --jq .body)" | grep -Eo "${WL_TICKET_PREFIX}-[1-9][0-9]*" | head -1)
       if [ -n "$t" ] && [ -n "${LINEAR_API_KEY:-}${WL_TRACKER:-}" ]; then
@@ -574,17 +575,32 @@ after() {
 
 items() { jq -c --arg t "$2" '(.items // [])[] | select(.type == $t)' "$1" 2>/dev/null; }
 
-# rework_key <ack> <request>: the key of one request's rework records.
+# rework_key <acks> <request>: the key of one rework's records.
 rework_key() { printf 'r%s' "$(ids_key "${1:+$1 }$2")"; }
 
+# acks_of <item> <ids>: the acks a rework verdict names that are unanswered
+# comments of trusted people (<ids>, padded), space-separated; "!" first when
+# it names none of them, or names one that is not.
+acks_of() {
+  local a out="" bad=false raw
+  raw=$(jq -r '.acks // "" | tostring' <<<"$1" | tr ',' ' ')
+  for a in $raw; do
+    case "$2" in *" $a "*) case " $out " in *" $a "*) ;; *) out="${out:+$out }$a" ;; esac ;; *) bad=true ;; esac
+  done
+  [ -n "$out" ] || bad=true
+  if [ "$bad" = true ]; then printf '! %s' "$out"; else printf '%s' "$out"; fi
+}
+
 # held <file> <ids>: what the steward's rework verdicts hold back: "all" when one
-# has no valid ack, then the valid acks, space-separated, padded.
+# has no valid ack, then the valid acks, space-separated, padded. Every rework
+# verdict holds its acks, even one past the first, which is never started.
 held() {
-  local item a out="" all=false
+  local item as out="" all=false
   while read -r item; do
     [ -n "$item" ] || continue
-    a=$(jq -r '.ack // "" | tostring' <<<"$item")
-    case "$2" in *" $a "*) [ -n "$a" ] && out="$out$a " || all=true ;; *) all=true ;; esac
+    as=$(acks_of "$item" "$2")
+    case "$as" in "!"*) all=true; as=${as#!} ;; esac
+    for a in $as; do out="$out$a "; done
   done < <(items "$1" verdict | jq -c 'select(.route == "rework")')
   printf '%s  %s' "$all" "$out"
 }
@@ -655,12 +671,6 @@ from_output() {
       else
         entries_from "$file" "$wf" "$pr" all || die 1 "an entry could not be written"
       fi ;;
-    redraft)
-      [ "$wf" = steer ] || die 2 "only the steward re-drafts"
-      [ -n "$(items "$file" redraft | head -1)" ] || return 0
-      v=$(gate pr "$WL_REPO" "$pr") || die 1 "PR $pr could not be read"
-      [ "$(jq -r .ours <<<"$v")" = true ] || die 1 "PR $pr is not the loop's"
-      [ "$(jq -r .draft <<<"$v")" = true ] || gh pr ready "$pr" --repo "$WL_REPO" --undo >&2 || die 1 "gh pr ready --undo failed" ;;
     verdict)
       while read -r item; do
         [ -n "$item" ] || continue
@@ -677,10 +687,10 @@ from_output() {
       while read -r item; do
         [ -n "$item" ] || continue
         n=$((n + 1))
-        a=$(jq -r '.ack // "" | tostring' <<<"$item")
-        case "$ids" in *" $a "*) [ -n "$a" ] || a="" ;; *) a="" ;; esac
+        # Only the acks that are trusted asks; the key and the rework take those.
+        a=$(acks_of "$item" "$ids"); a=${a#!}; a=${a# }
         d=$(jq -r '.request // ""' <<<"$item" | head -c 20000)
-        if [ "$n" -gt 3 ]; then res='{"action":"refused","why":"more than 3 rework requests in one run"}'
+        if [ "$n" -gt 1 ]; then res='{"action":"refused","why":"one rework per PR per run: the first verdict was taken"}'
         elif [ -z "$d" ]; then res='{"action":"refused","why":"route rework without the person'"'"'s words"}'
         else
           key=$(rework_key "$a" "$d")
@@ -695,15 +705,21 @@ from_output() {
             # and key. Sending the same words again would run the same rework
             # twice, and an ack withheld would bring the comment back forever.
             res='{"action":"done","why":"its rework already started"}'
+          elif [ "$(jq -r .state <<<"$v")" != OPEN ]; then
+            res=$(jq -nc --arg s "$(jq -r .state <<<"$v")" '{action: "refused", why: "the PR is \($s), not open"}')
+          elif [ "$(jq -r .draft <<<"$v")" != true ] && ! gh pr ready "$pr" --repo "$WL_REPO" --undo >&2; then
+            # 2a's re-draft comes before the rework, here and not in the agent: no
+            # agent changes a PR's draft state.
+            res='{"action":"refused","why":"the PR could not be put back in draft"}'
           else
-            res=$(dispatch "$pr" rework "$key" rework -f "pr=$pr" -f "head=$(jq -r .head <<<"$v")" -f "request=$d" -f "ack=$a") || true
+            res=$(dispatch "$pr" rework "$key" rework -f "pr=$pr" -f "head=$(jq -r .head <<<"$v")" -f "request=$d" -f "acks=$a") || true
           fi
         fi
         say "rework${a:+ of $a}: $res"
         case "$(jq -r .action <<<"$res")" in
           dispatched|done) [ -z "$a" ] || ok="$ok $a" ;;
-          *) [ -n "$a" ] || noack_ok=false
-             not_started "$pr" "$a" "$(jq -r '"\(.action): \(.why)"' <<<"$res")" ;;
+          *) [ -n "$a" ] || { noack_ok=false; not_started "$pr" "" "$(jq -r '"\(.action): \(.why)"' <<<"$res")"; }
+             for x in $a; do not_started "$pr" "$x" "$(jq -r '"\(.action): \(.why)"' <<<"$res")"; done ;;
         esac
       done < <(items "$file" verdict | jq -c 'select(.route == "rework")')
       HOLD_ALL=${h%%  *} HOLD=${h#*  } OK=$ok NOACK_OK=$noack_ok entries_from "$file" "$wf" "$pr" release \

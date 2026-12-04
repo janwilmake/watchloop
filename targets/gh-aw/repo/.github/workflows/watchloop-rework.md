@@ -27,8 +27,8 @@ on:
         description: 'the person''s words, verbatim, from the steward'
         required: true
         type: 'string'
-      ack:
-        description: 'the id of the comment the request answers, when the steward named it'
+      acks:
+        description: 'the ids of the comments the request answers, space-separated, when the steward named them'
         required: false
         type: 'string'
 run-name: 'watchloop rework #${{ inputs.pr }} ${{ inputs.key }} [${{ inputs.slot }}] ${{ inputs.nonce }}'
@@ -97,7 +97,7 @@ jobs:
           KEY: '${{ inputs.key }}'
           SLOT: '${{ inputs.slot }}'
           REQUEST: '${{ inputs.request }}'
-          ACK: '${{ inputs.ack }}'
+          ACKS: '${{ inputs.acks }}'
           LINEAR_API_KEY: '${{ secrets.LINEAR_API_KEY }}'
         run: 'bash .github/watchloop/wl gate rework "$PR" "$HEAD_SHA" >> "$GITHUB_OUTPUT"'
     outputs:

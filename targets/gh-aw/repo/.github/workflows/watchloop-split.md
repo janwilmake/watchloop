@@ -527,7 +527,7 @@ dispatch, each quoted verbatim, and each id gets its own `human` entry with
 not five. An `invalid` label on the same PR (below) joins that one rework: its
 reclaim and the feedback are one dispatch. Then route on the PR state:
 
-1. **`OPEN`** — re-draft (the steward's `redraft` tool, not yours here), write a `human` entry for
+1. **`OPEN`** — the steward's `verdict` job (no model) re-drafts it, never you; write a `human` entry for
    each id with what you understood, and dispatch the one rework with every
    comment quoted verbatim. The rework agent adds its own `rework` entry when
    it is done.
@@ -537,9 +537,10 @@ reclaim and the feedback are one dispatch. Then route on the PR state:
    changes get one each. Each id's `human` entry names its ticket id.
 3. **Neither** — the `human` entry holds the answer; invent no work.
 
-A review by the loop's own login whose every line comment carries `🌙`
-outside a quote is the loop's own reply in a review thread, made by an
-agent that broke the rule against PR comments. Ack it, and do nothing else:
+A review by the loop's own login with an empty body and at least one
+line comment, every one of which carries `🌙` outside a quote, is the
+loop's own reply in a review thread, made by an agent that broke the
+rule against PR comments. Ack it, and do nothing else:
 `log_entry ${{ inputs.pr }} note "own review-thread reply" - --ack <id>`.
 
 "Stop", "leave it", "this is fine" — a `human` entry that says so, and nothing else. Never argue with a
@@ -587,7 +588,7 @@ The settings, words and step labels this file uses, as the build flow's
 - **a slot** — room for one more running agent. The runtime decides how many there are.
 - **the user** — the person who runs the loop.
 - **promote** — take a PR out of draft (`gh pr ready`).
-- **re-draft** — put a PR back in draft (the steward's `redraft` tool, not yours here).
+- **re-draft** — put a PR back in draft (the steward's `verdict` job, not yours here).
 - **the gate** — a cheap check, with no model call, that reads the forge and the tracker and says what work there is.
 - **the log writer** — the one command that appends an entry to a PR's log comment. Each runtime provides it, with the contract in `one-log-comment`.
 - **the dispatcher** — the loop as it starts an agent. It picks the brief, fills in the brief's placeholders and hands the prompt to the spawner.
@@ -619,7 +620,7 @@ PR would fight the first.
 For each promoted PR that stopped being mergeable or went red:
 
 1. **Skip it if a live agent holds its branch.**
-2. The steward's `redraft` tool, not yours here.
+2. The steward's `verdict` job, not yours here.
 3. Record it as `needs-mergeable`.
 4. **Dispatch the fix when an agent can start.** Steps 1–3 need no agent:
    re-draft even when none can. The agent logs a
@@ -854,7 +855,7 @@ The settings, words and step labels this file uses, as the build flow's
 - **a tick** — one pass of the loop.
 - **the user** — the person who runs the loop.
 - **promote** — take a PR out of draft (`gh pr ready`).
-- **re-draft** — put a PR back in draft (the steward's `redraft` tool, not yours here).
+- **re-draft** — put a PR back in draft (the steward's `verdict` job, not yours here).
 - **the gate** — a cheap check, with no model call, that reads the forge and the tracker and says what work there is.
 - **the dispatcher** — the loop as it starts an agent. It picks the brief, fills in the brief's placeholders and hands the prompt to the spawner.
 - **a brief** — what the dispatcher puts in an agent's prompt. The briefs are the files in the build flow's `briefs/`.

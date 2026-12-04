@@ -37,6 +37,9 @@ The cases:
              next; the drafts that name a merged PR go first (B1, S7)
   steer      a steward that left no evidence holds the PR's comments, across runs
   nothing    a comment start with nothing to answer runs no steward
+  redraft    a rework's re-draft is the foreman's `wl redraft`, never the steward's:
+             the steward is told so, and the step drafts only an open PR of the
+             loop's that no other run holds
   promote    gh pr ready only on `ready` and at the verdict's head
   exhausted  a run dispatches at most MAX_PASSES stages
   claim      a malformed ticket id is refused before any tracker call; no key, no claim
@@ -371,7 +374,7 @@ def outsider_case(work, fac, fac_logins):
        "secrets" not in fm.split("\n---\n")[0]
        and "allowedHosts: ['api.github.com', 'github.com', 'archive.ubuntu.com', 'security.ubuntu.com']" in fm, fm[:400])
     ok("the foreman's own stages do not name the claim, which runs on its own worker",
-       "(`classify`, `promote`, `comment-gate`, `sweep`, `release`)" in fm, fm[:900])
+       "(`classify`, `redraft`, `promote`, `comment-gate`, `sweep`, `release`)" in fm, fm[:900])
 
 
 def stuck_case(work, fac):
@@ -654,6 +657,47 @@ def steer_case(work, fac):
     code, out, err = c.wl("comment-gate", c.number)
     ok("comment-gate, a new run: the note holds it", out.get("go") is False and "stuck at needs-answer" in out.get("why", ""),
        "%s %s" % (out, err))
+
+
+def redraft_case(work, fac):
+    print("# redraft: the re-draft before a rework is a step with no model")
+    text = open(os.path.join(fac, "factory.yaml"), encoding="utf-8").read()
+    steer = text.split("\n    steer:\n", 1)[1].split("\n    redraft:\n", 1)[0]
+    redraft = text.split("\n    redraft:\n", 1)[1].split("\n    rework:\n", 1)[0]
+    # The standing rules forbid any agent to change a draft state it did not set:
+    # a steward told to re-draft would not, and the rework would land on a ready PR.
+    ok("the steward's rework route goes to the redraft stage, not to the rework",
+       "- stage: 'redraft'\n          when: 'The steer stage reported route = `rework`.'" in steer
+       and "- stage: 'rework'" not in steer, steer[-900:])
+    ok("the steward is never told to re-draft; it is told the foreman does",
+       "gh pr ready --undo" not in steer and "re-draft it, write" not in steer
+       and "Never change a PR's draft state yourself." in steer and "`wl redraft`" in steer, steer[:400])
+    ok("the redraft stage is the foreman's one command, and only drafted = true reaches the rework",
+       "worker: 'foreman'" in redraft and 'bash "$WL" redraft <pr> <run>' in redraft
+       and "- stage: 'rework'\n          when: 'The redraft stage reported drafted = true.'" in redraft, redraft)
+
+    c = Case(work, "redraft", "unanswered-comment.json", fac, assoc={"acme-pm": "MEMBER"}, draft=False)
+    code, out, err = c.wl("comment-gate", c.number)
+    run = out.get("run", "")
+    code, out, err = c.wl("redraft", c.number, run)
+    ok("wl redraft on the loop's open, promoted PR: back in draft",
+       code == 0 and out.get("drafted") is True and c.load("pull")["draft"] is True
+       and any(a[:2] == ["pr", "ready"] and "--undo" in a for a in c.calls()), "%s %s" % (out, err))
+    n = len(c.calls())
+    code, out, err = c.wl("redraft", c.number, run)
+    ok("… again: already a draft, nothing called", out.get("drafted") is True and "already" in out.get("why", "")
+       and not any(a[:2] == ["pr", "ready"] for a in c.calls()[n:]), "%s %s" % (out, c.calls()[n:]))
+    h = Case(work, "redraft-held", "unanswered-comment.json", fac, assoc={"acme-pm": "MEMBER"}, draft=False)
+    h.save("comments", h.load("comments") + [lease_comment(8000000003, "d" * 12, "needs-answer", "0" * 40, later(NOW, 1))])
+    code, out, err = h.wl("redraft", h.number, "e" * 12)
+    ok("wl redraft while another run holds the PR: no, and no gh pr ready",
+       out.get("drafted") is False and "holds" in out.get("why", "") and h.load("pull")["draft"] is False
+       and not any(a[:2] == ["pr", "ready"] for a in h.calls()), "%s %s" % (out, err))
+    m = Case(work, "redraft-merged", "unanswered-comment.json", fac, assoc={"acme-pm": "MEMBER"}, draft=False)
+    m.edit("pull", lambda p: dict(p, state="closed", merged_at="2026-12-02T09:00:00Z"))
+    code, out, err = m.wl("redraft", m.number, "e" * 12)
+    ok("wl redraft on a merged PR: no", out.get("drafted") is False and "not open" in out.get("why", "")
+       and not any(a[:2] == ["pr", "ready"] for a in m.calls()), "%s %s" % (out, err))
 
 
 def nothing_case(work, fac):
@@ -1109,6 +1153,7 @@ def main(argv):
     daycap_case(work, fac)
     sweep_case(work, fresh)
     steer_case(work, fac)
+    redraft_case(work, fac)
     nothing_case(work, fac)
     promote_case(work, fac)
     exhausted_case(work, fac)

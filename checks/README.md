@@ -444,6 +444,14 @@ both `classify-draft.sh` and `pr-gate.sh` (`JQ_FEEDBACK`);
 `test/feedback-cross.py` runs every fixture through both and fails when they
 list different comments, or when a `needs-answer` has nothing to answer.
 
+Without `LO_FEEDBACK_LOGINS`, only the repository's owner, members and
+collaborators count. `pr-gate.sh` counts what that left out (`left_out`:
+the comments the same rule would ask about if every author counted), and
+`pr` and `classify` say it on stderr, which each runtime's run log keeps.
+So a teammate whose membership the token cannot see is noticed
+(`one-log-comment`, "An unanswered comment"). The count runs the shared
+rule a second time; the rule itself is unchanged.
+
 ```bash
 PG_CLASSIFY=~/.watchloop/checks/classify-draft.sh LO_OWNER=night LO_LOG_AUTHORS=acme-dev \
   ~/.watchloop/checks/pr-gate.sh classify acme/web 42
