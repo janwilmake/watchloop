@@ -255,6 +255,7 @@ What the flow asks for, and how the pack does it.
 | `to: classify` (the cycle) | the next iteration of a `loop_group` in the same run |
 | the router check | a `bash:` node running the pinned `classify-draft.sh` through `pr-gate.sh`; exit 2 or 3 is `unknown`, which ends the pass |
 | `promote` only at the verdict's head | a `bash:` node: reads the head again, `gh pr ready` only when it is the verdict's `head` |
+| `redraft` (`pr.draft`), between the steward's `route: rework` and the rework | a `bash:` node: `pr-gate.sh pr` reads the PR again; only an open PR of the loop's goes back in draft (`gh pr ready --undo`), and only `drafted: true` starts the rework. No agent changes a draft state: the standing rules forbid it, and the steward's prompt and skills say this node re-drafts |
 | the standing rules on every prompt; refuse unfilled placeholders | appended to every command at build time; `tools/build-target` fails on a placeholder left |
 | the record (one log comment) | `lo-log.sh` from the pinned core; Archon keeps no state the next run needs but the stuck record, which only holds a PR back |
 | fresh PR state before a promote | every iteration starts with the router, which reads the forge |

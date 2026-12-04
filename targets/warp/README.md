@@ -26,7 +26,7 @@ empty `log_authors`.
 | --- | --- |
 | a role stage | a blueprint stage on a worker of its own, named after the stage (`workers/<stage>/worker.md`). The prompt is the stage's brief section, filled in and with the standing rules appended, inline in `factory.yaml` |
 | `fix` continues `review` | both run on the `review` worker, whose conversation Warp continues within one work item |
-| the `classify` check, `promote` | stages the foreman runs itself, each one command of `skills/watchloop/scripts/wl`, whose one line of JSON it reports |
+| the `classify` check, `redraft`, `promote` | stages the foreman runs itself, each one command of `skills/watchloop/scripts/wl`, whose one line of JSON it reports |
 | `claim` | a stage on the `claim` worker, which holds the Linear key, so the foreman holds no secret |
 | `switch` | ordered edges, `when: The <stage> stage reported <field> = <value>.`, then `release` for anything else |
 | a stage that fails | its failure edge goes back to `classify`, which reads the PR again: the stage left nothing, so the PR is stuck, not retried |
@@ -159,6 +159,12 @@ longer holds the PR, both say so and the agent stops.
   `gh pr ready` only on `ready`, not stuck, while no other run holds the PR,
   at the head the router reported, read twice. A foreman that routed wrongly
   cannot promote.
+- **The re-draft before a rework is the foreman's step, not the steward's.**
+  The standing rules forbid any agent to change a draft state, so the
+  steward only answers `route: rework`; the foreman's `redraft` stage runs
+  `wl redraft`, which reads the PR again and puts it back in draft only when
+  it is open, the loop's, and held by no other run. Only `drafted: true`
+  reaches the `rework` stage.
 
 ## Install
 
@@ -273,7 +279,7 @@ As Warp documents it (docs.warp.dev/factories). Nothing here was done.
 | `promote` only at the verdict's head | `wl promote`: classifies again, compares the head twice |
 | the standing rules on every prompt; refuse an unfilled placeholder | appended at build time; `tools/build-target` fails on a placeholder left, or on `{{` (Warp's parameter syntax) |
 | the record: one log comment | `lo-log.sh` from the skill, through `gh`, only into the loop's own comment |
-| the trust filter | `pr-gate.sh`: marker anchored, author the `log_authors` login, not a fork; comments from `FEEDBACK_LOGINS` or owner, member, collaborator |
+| the trust filter | `pr-gate.sh`: marker anchored, author the `log_authors` login, not a fork; comments from `FEEDBACK_LOGINS` or owner, member, collaborator; what that left out is counted (`left_out`, on stderr) |
 | fresh PR state before a promote | every pass starts at `classify`, which reads GitHub |
 | the unanswered comments | one definition in `pr-gate.sh`, for `comment-gate`, the router and the sweep |
 | the stuck record, and the progress rule | the lease's dispatch lines and a `note` in the PR's log; `pr-gate.sh`'s evidence, shared with Archon |
@@ -286,6 +292,7 @@ As Warp documents it (docs.warp.dev/factories). Nothing here was done.
 | `context: fresh` | each stage has its own worker, so its first run in a work item starts fresh; Warp continues a worker's conversation "for later revisions" of the same work item, so a second `review` of one PR in one work item is not fresh | no per-stage switch for a new conversation |
 | one agent per PR | a lease in a PR comment: every dispatch takes it, agents renew it, a second run ends `busy` | Warp has no lock. The lease is as sound as GitHub's comment list (read after write, in id order); a run that dies holds the PR until its lease ends, 90 minutes at most |
 | the router decides, no judgement | the foreman (a model) runs one command and copies its JSON; transitions are prose the model evaluates, not a rules engine | Warp has no deterministic stage. `wl promote` checks again, so a wrong route cannot promote, but it could dispatch a wrong agent stage; the budget bounds how often |
+| the re-draft before a rework, with no model (`redraft`, `pr.draft`); no agent changes a draft state | the foreman (a model) runs `wl redraft` as its own stage; the steward is told it never re-drafts | `wl redraft` reads the PR again and drafts only an open PR of the loop's that no other run holds. A foreman that skipped the stage could start the rework on a ready PR, as it could take any wrong route; the budget bounds how often |
 | the stuck record | lines in a lease comment and a `note` entry in the PR's log, which people see | a run keeps no disk |
 | `ticket-ready` (poll 60 s) | Linear `issue_state_changed` into the ready state, and `issue_assigned` to a tier | an event, not a poll: a ticket that was ready before the factory existed, or whose event was missed, waits until it moves again. The Backlog fallback has no event |
 | `pr-comment` | without `feedback_logins`, the sweep (every 30 minutes); with it, GitHub comment and review events by those logins, only on PRs with `pr_label` | Warp's filters cannot tell a member from a stranger, so a comment starts a run only from a named login |

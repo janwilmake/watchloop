@@ -42,6 +42,12 @@ For an adopted PR (`finish-draft.md`, adopted), in place of the second rule:
 A promoted restack layer stays promoted, and an adopted PR keeps the
 draft state its author gave it.
 
+<!-- added for portability, not in the reference -->
+No agent changes the draft state of a PR it did not open, so a re-draft
+or a promote that a unit asks for is the runtime's, done in a step with
+no model: the re-draft of 2a before a rework, and the promote of 2c
+(`FLOW.md`, "Runtime duties"). A runtime never tells an agent to do it.
+
 **A coding agent gets no web fetch or search, and no tool that sends to a
 customer**: it reads a ticket a customer's words may have written. It
 needs `npm`, `git push`, `gh` and a browser for its screenshots.

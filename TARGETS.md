@@ -44,10 +44,12 @@ README gives the reasons.
 | `fix` continues `review` | the same agent | 1:1 | 1:1 | 1:1 |
 | the router decides without a model | `gate.sh`, `classify-draft.sh` | 1:1 | degraded (the foreman, a model, runs `wl classify` and copies its answer) | 1:1 |
 | promote only on `ready` at the verdict's head | the tick | 1:1 | 1:1 | 1:1 |
+| the re-draft before a rework (2a); no agent changes a draft state | the tick | 1:1 (the `redraft` node) | degraded (the foreman, a model, runs `wl redraft`, which checks the PR again) | 1:1 (the steward's `verdict` job) |
+| one rework per PR per pass, for all its requests | the tick | 1:1 | 1:1 | 1:1 (one `verdict` with every comment's id in `acks`) |
 | standing rules; no unfilled placeholder | the spawner | 1:1 | 1:1 | 1:1 |
 | an agent starts only on the router's word | the tick spawns it | 1:1 | degraded (the foreman routes; the budget bounds a wrong route) | 1:1 |
 | no model sees an untrusted comment | the shell gate filters first | 1:1 | degraded (the foreman receives each event) | degraded (a private repository's integrity filter passes everything) |
-| the trust filter | `gate.sh` | 1:1 | 1:1 | 1:1 |
+| the trust filter, and the count of comments it left out | `gate.sh` (the notes line) | 1:1 (`pr-gate.sh`, on stderr in the run's log) | 1:1 (the same) | 1:1 (the same) |
 | the loop's own identity | the user's `gh` login | 1:1 (the user's `gh` login) | 1:1, not run (a GitHub account for the loop alone; with `EXECUTOR`, Warp's GitHub App, which other Warp runs may share) | 1:1, not run (a GitHub App) |
 | one log comment | `lo-log.sh` | 1:1 | 1:1 | degraded (a job writes it after the agent ends) |
 | the log writer writes only its own comment | `lo-log.sh` (its trust fix, #37, is on main) | 1:1 (it runs the pinned checkout's `lo-log.sh`) | 1:1 (it ships the repository's `lo-log.sh`: no temp file, nothing deleted) | 1:1 (its own port, which reads each write back and keeps its work files in one reused folder that nothing deletes) |

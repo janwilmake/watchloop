@@ -163,6 +163,12 @@ units:
             PR's draft state, `mergeable`, checks and body from the forge on the
             tick that acts on them, never from an old copy
             (`draft-means-something`, "When the forge cannot be read").
+          - **The loop changes the draft state, never an agent.** The standing
+            rules forbid an agent to change the draft state of a PR it did not
+            open, whatever its task says. So where a unit says to re-draft or
+            promote, the runtime does it in a step with no model: the re-draft
+            of 2a between the answer to a comment and its rework, and the
+            promote of 2c.
           - **The unanswered comments**, found as `one-log-comment` defines them.
           - **A merge channel**, if the runtime takes merge orders: one that
             tells the person apart from every account the loop and its agents
@@ -1021,9 +1027,10 @@ neutral:
       An entry with `own: true` is the loop's own reply in a review thread, made by
       an agent that broke the rule against PR comments.
     replace: |-
-      A review by the loop's own login whose every line comment carries `🌙`
-      outside a quote is the loop's own reply in a review thread, made by an
-      agent that broke the rule against PR comments.
+      A review by the loop's own login with an empty body and at least one
+      line comment, every one of which carries `🌙` outside a quote, is the
+      loop's own reply in a review thread, made by an agent that broke the
+      rule against PR comments.
   - units:
       - skills/one-log-comment/SKILL.md
     note: the phone-line loop is one owner's other automation
@@ -1573,6 +1580,12 @@ neutral:
     replace: |-
       A promoted restack layer stays promoted, and an adopted PR keeps the
       draft state its author gave it.
+
+      <!-- added for portability, not in the reference -->
+      No agent changes the draft state of a PR it did not open, so a re-draft
+      or a promote that a unit asks for is the runtime's, done in a step with
+      no model: the re-draft of 2a before a rework, and the promote of 2c
+      (`FLOW.md`, "Runtime duties"). A runtime never tells an agent to do it.
   - units:
       - briefs/standing-rules.md
     note: the deny list and skipped permissions are the local spawner's

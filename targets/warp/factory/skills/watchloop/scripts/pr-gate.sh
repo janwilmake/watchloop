@@ -40,6 +40,11 @@
 #              comments ask nothing and are no evidence. Empty when ours is
 #              false.
 #   ids        the same ids joined by "-", for a delivery id
+#   left_out   without LO_FEEDBACK_LOGINS: how many comments the rule would
+#              ask about if every author counted, but the author association
+#              left out (not the owner, a member or a collaborator); 0 when
+#              LO_FEEDBACK_LOGINS is set or the PR is not ours. `pr` and
+#              `classify` also say it on stderr, for the run's log
 #   feedback   what classify-draft.sh gets as LO_FEEDBACK_LOGINS: the setting
 #              when set, otherwise the trusted people of this PR, or "-" (no
 #              one) when there is none
@@ -316,6 +321,12 @@ view() {
        else null end) as $not
     | ($items | feedback($acks; $since; $who; $trusted; $record == "log")
        | if $not == null then . else [] end) as $asks
+    # The comments the author association left out: what the same rule would
+    # ask with every author trusted, less what it asks. Only without
+    # FEEDBACK_LOGINS, whose list is the choice of the user.
+    | (if $not != null or ($who | length) > 0 then 0
+       else ($items | map(.assoc = "MEMBER") | feedback($acks; $since; $who; $trusted; $record == "log") | length)
+            - ($asks | length) end) as $left
     | {number: $p.number, ours: ($not == null), why: ($not // "ours"),
        state: (if $p.merged_at != null then "MERGED" else ($p.state | ascii_upcase) end),
        draft: ($p.draft == true), branch: ($p.head.ref // ""), head: ($p.head.sha // ""),
@@ -326,6 +337,7 @@ view() {
                               | {run: $r, state, head, ids, ev, at} ] | sort_by(.at))},
        asks: ($asks | map(fb_line) | join(", ")),
        ids: ($asks | map(.id | tostring) | join("-")),
+       left_out: $left,
        feedback: (if ($who | length) > 0 then
                     ([ $who[] | select(. as $l | $record != "log" or ($trusted | index($l) == null and index($l + "[bot]") == null)) ]
                      | if length == 0 then "-" else join(",") end)
@@ -393,7 +405,7 @@ with_stuck() {
 # but read as unknown, which no runtime acts on.
 with_verdict() {
   jq -c --argjson v "$1" '(if $v.ours then {asks: (.asks // ""), ids: (.ids // "")} else {asks: "", ids: ""} end) as $a
-    | . + {evidence: $v.evidence, evkey: $v.evkey, asks: $a.asks, ids: $a.ids,
+    | . + {evidence: $v.evidence, evkey: $v.evkey, asks: $a.asks, ids: $a.ids, left_out: $v.left_out,
            stuck: (.state as $s | $s != "unknown" and ($v.stuck_in | index($s)) != null), lease: $v.lease}
     | if .state == "needs-answer" and .asks == "" then
         . + {state: "unknown", stuck: false,
@@ -401,10 +413,21 @@ with_verdict() {
       else . end'
 }
 
+# say_left_out <view>: on stderr, which the run's log keeps, how many comments
+# the author association left out, so a person whose membership the token
+# cannot see is noticed (one-log-comment, "An unanswered comment").
+say_left_out() {
+  local n
+  n=$(jq -r '.left_out // 0' <<<"$1" 2>/dev/null) || return 0
+  [ "${n:-0}" -gt 0 ] 2>/dev/null || return 0
+  echo "pr-gate.sh: PR $num: $n comment(s) left out: their authors are not the repository's owner, members or collaborators; LO_FEEDBACK_LOGINS names whom to hear" >&2
+}
+
 case "$cmd" in
   pr)
     [ $# -eq 3 ] || usage
     v=$(view) || die 3 "$v"
+    say_left_out "$v"
     with_stuck <<<"$v" ;;
   classify)
     [ $# -eq 3 ] || usage
@@ -415,6 +438,7 @@ case "$cmd" in
       exit 3
     fi
     v=$(with_stuck <<<"$v")
+    say_left_out "$v"
     out=$(LO_FEEDBACK_LOGINS=$(jq -r .feedback <<<"$v") LO_LOG_AUTHORS=$(authors) bash "$PG_CLASSIFY" "$repo" "$num"); rc=$?
     case "$rc" in 0|2|3) ;; *) out='{"state":"unknown","held":false,"head":"","reasons":"classify-draft.sh exited '$rc'"}'; rc=3 ;; esac
     out=$(with_verdict "$v" <<<"$out") || die 3 "classify-draft.sh printed no verdict"

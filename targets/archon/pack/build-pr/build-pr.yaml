@@ -148,13 +148,49 @@ nodes:
         request: { type: string }
       required: [route, request]
       additionalProperties: false
+  - id: pr-comment-redraft
+    display: { label: "redraft: pr.draft (after a comment)" }
+    depends_on: [pr-comment-steer]
+    when: "$pr-comment-steer.output.route == 'rework'"
+    bash: |
+      # pr.draft: 2a's re-draft, between the steward's answer and the rework, with no
+      # model. No agent changes a PR's draft state (the standing rules); this step
+      # does, on fresh PR state. Only an open PR of the loop's (pr-gate.sh's own
+      # test); anything else ends the flow here, and the rework does not start.
+      set -u
+      if [ -n "$INPUTS_BASE_BRANCH" ]; then export LO_BASE="$INPUTS_BASE_BRANCH"; fi
+      if [ -n "$INPUTS_OWNER" ]; then export LO_OWNER="$INPUTS_OWNER"; fi
+      if [ -n "$INPUTS_REQUIRED_CHECK" ]; then export LO_REQUIRED_CHECK="$INPUTS_REQUIRED_CHECK"; fi
+      if [ -n "$INPUTS_FEEDBACK_LOGINS" ]; then export LO_FEEDBACK_LOGINS="$INPUTS_FEEDBACK_LOGINS"; fi
+      if [ -n "$INPUTS_FEEDBACK_SINCE" ]; then export LO_FEEDBACK_SINCE="$INPUTS_FEEDBACK_SINCE"; fi
+      if [ -n "$INPUTS_LOG_AUTHORS" ]; then export LO_LOG_AUTHORS="$INPUTS_LOG_AUTHORS"; fi
+      if [ -n "$INPUTS_UI_PATHS" ]; then export LO_UI_PATHS="$INPUTS_UI_PATHS"; fi
+      export PG_STATE="$STATE_DIR/watchloop-build"
+      export PG_CLASSIFY="$INPUTS_CORE_DIR/checks/classify-draft.sh"
+      no() { jq -nc --arg w "$1" '{drafted: false, why: $w}'; exit 0; }
+      v=$(bash "$PACK_DIR/.shared/bin/pr-gate.sh" pr "$INPUTS_REPO" "$INPUTS_PR") || exit 1
+      [ "$(jq -r .ours <<<"$v")" = true ] || no "not the loop's PR: $(jq -r .why <<<"$v")"
+      [ "$(jq -r .state <<<"$v")" = OPEN ] || no "the PR is $(jq -r .state <<<"$v"), not open"
+      if [ "$(jq -r .draft <<<"$v")" = true ]; then
+        printf '{"drafted":true,"why":"already a draft"}\n'
+        exit 0
+      fi
+      gh pr ready "$INPUTS_PR" --repo "$INPUTS_REPO" --undo >&2 || exit 1
+      printf '{"drafted":true,"why":"back in draft for the rework"}\n'
+    output_format:
+      type: object
+      properties:
+        drafted: { type: boolean }
+        why: { type: string }
+      required: [drafted, why]
+      additionalProperties: false
   - id: pr-comment-rework
     display: { label: "rework: the author agent (after a comment)" }
     command: rework
-    depends_on: [pr-comment-steer]
+    depends_on: [pr-comment-redraft]
     with:
       request: $pr-comment-steer.output.request
-    when: "$pr-comment-steer.output.route == 'rework'"
+    when: "$pr-comment-redraft.output.drafted == true"
     context: fresh
     model: ['@watchloop-agent', opus]
     settingSources: [project]
@@ -207,7 +243,7 @@ nodes:
       - "Bash(git push *heads/develop*)"
   - id: enter
     display: { label: "Into the flow's loop?" }
-    depends_on: [held, pr-comment-steer, pr-comment-rework]
+    depends_on: [held, pr-comment-steer, pr-comment-redraft, pr-comment-rework]
     trigger_rule: all_done
     bash: |
       # Into the loop when the PR is the loop's, free and not stuck, and the entry
@@ -228,7 +264,7 @@ nodes:
       why=$held.output.why
       if [ "$kind" != free ]; then go false "$kind" "$why"; exit 0; fi
       if [ "$INPUTS_START" = classify ]; then go true free "start at the router"; exit 0; fi
-      leaves='[{"node":"pr-comment-rework","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"pr-comment-steer","field":"route","value":"ticket","outcome":"again","next":"classify"},{"node":"pr-comment-steer","field":"route","value":"answered","outcome":"again","next":"classify"},{"node":"pr-comment-steer","field":"route","value":"none","outcome":"done","next":"end"}]'
+      leaves='[{"node":"pr-comment-rework","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"pr-comment-redraft","field":"drafted","value":"false","outcome":"done","next":"end"},{"node":"pr-comment-steer","field":"route","value":"ticket","outcome":"again","next":"classify"},{"node":"pr-comment-steer","field":"route","value":"answered","outcome":"again","next":"classify"},{"node":"pr-comment-steer","field":"route","value":"none","outcome":"done","next":"end"}]'
       jq -c --argjson leaves "$leaves" '
         [.nodes[] | select(.loop_group_path == null)] as $ns
         | [$ns[] | select(.state == "failed") | .node_id] as $failed
@@ -388,13 +424,49 @@ nodes:
               request: { type: string }
             required: [route, request]
             additionalProperties: false
+        - id: redraft
+          display: { label: "redraft: pr.draft" }
+          depends_on: [steer]
+          when: "$steer.output.route == 'rework'"
+          bash: |
+            # pr.draft: 2a's re-draft, between the steward's answer and the rework, with no
+            # model. No agent changes a PR's draft state (the standing rules); this step
+            # does, on fresh PR state. Only an open PR of the loop's (pr-gate.sh's own
+            # test); anything else ends the flow here, and the rework does not start.
+            set -u
+            if [ -n "$INPUTS_BASE_BRANCH" ]; then export LO_BASE="$INPUTS_BASE_BRANCH"; fi
+            if [ -n "$INPUTS_OWNER" ]; then export LO_OWNER="$INPUTS_OWNER"; fi
+            if [ -n "$INPUTS_REQUIRED_CHECK" ]; then export LO_REQUIRED_CHECK="$INPUTS_REQUIRED_CHECK"; fi
+            if [ -n "$INPUTS_FEEDBACK_LOGINS" ]; then export LO_FEEDBACK_LOGINS="$INPUTS_FEEDBACK_LOGINS"; fi
+            if [ -n "$INPUTS_FEEDBACK_SINCE" ]; then export LO_FEEDBACK_SINCE="$INPUTS_FEEDBACK_SINCE"; fi
+            if [ -n "$INPUTS_LOG_AUTHORS" ]; then export LO_LOG_AUTHORS="$INPUTS_LOG_AUTHORS"; fi
+            if [ -n "$INPUTS_UI_PATHS" ]; then export LO_UI_PATHS="$INPUTS_UI_PATHS"; fi
+            export PG_STATE="$STATE_DIR/watchloop-build"
+            export PG_CLASSIFY="$INPUTS_CORE_DIR/checks/classify-draft.sh"
+            no() { jq -nc --arg w "$1" '{drafted: false, why: $w}'; exit 0; }
+            v=$(bash "$PACK_DIR/.shared/bin/pr-gate.sh" pr "$INPUTS_REPO" "$INPUTS_PR") || exit 1
+            [ "$(jq -r .ours <<<"$v")" = true ] || no "not the loop's PR: $(jq -r .why <<<"$v")"
+            [ "$(jq -r .state <<<"$v")" = OPEN ] || no "the PR is $(jq -r .state <<<"$v"), not open"
+            if [ "$(jq -r .draft <<<"$v")" = true ]; then
+              printf '{"drafted":true,"why":"already a draft"}\n'
+              exit 0
+            fi
+            gh pr ready "$INPUTS_PR" --repo "$INPUTS_REPO" --undo >&2 || exit 1
+            printf '{"drafted":true,"why":"back in draft for the rework"}\n'
+          output_format:
+            type: object
+            properties:
+              drafted: { type: boolean }
+              why: { type: string }
+            required: [drafted, why]
+            additionalProperties: false
         - id: rework
           display: { label: "rework: the author agent" }
           command: rework
-          depends_on: [steer]
+          depends_on: [redraft]
           with:
             request: $steer.output.request
-          when: "$steer.output.route == 'rework'"
+          when: "$redraft.output.drafted == true"
           context: fresh
           model: ['@watchloop-agent', opus]
           settingSources: [project]
@@ -814,12 +886,12 @@ nodes:
             additionalProperties: false
         - id: next
           display: { label: "Back to the router, or the end" }
-          depends_on: [classify, steer, rework, merge-base, fix-only, split, review, fix, screenshot, promote]
+          depends_on: [classify, steer, redraft, rework, merge-base, fix-only, split, review, fix, screenshot, promote]
           trigger_rule: all_done
           bash: |
             # Where this pass of the flow went: back to the router (again), or to its end.
             set -u
-            leaves='[{"node":"classify","field":"stuck","value":"true","outcome":"stuck","next":"end"},{"node":"classify","field":"state","value":"skip","outcome":"done","next":"end"},{"node":"rework","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"steer","field":"route","value":"ticket","outcome":"again","next":"classify"},{"node":"steer","field":"route","value":"answered","outcome":"again","next":"classify"},{"node":"steer","field":"route","value":"none","outcome":"done","next":"end"},{"node":"classify","field":"state","value":"waiting","outcome":"done","next":"end"},{"node":"merge-base","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"fix-only","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"split","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"fix","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"review","field":"result","value":"unreviewable","outcome":"again","next":"classify"},{"node":"screenshot","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"promote","field":null,"value":null,"outcome":"done","next":"end"},{"node":"classify","field":"state","value":"needs-human","outcome":"done","next":"end"},{"node":"classify","field":"state","value":"unknown","outcome":"done","next":"end"}]'
+            leaves='[{"node":"classify","field":"stuck","value":"true","outcome":"stuck","next":"end"},{"node":"classify","field":"state","value":"skip","outcome":"done","next":"end"},{"node":"rework","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"redraft","field":"drafted","value":"false","outcome":"done","next":"end"},{"node":"steer","field":"route","value":"ticket","outcome":"again","next":"classify"},{"node":"steer","field":"route","value":"answered","outcome":"again","next":"classify"},{"node":"steer","field":"route","value":"none","outcome":"done","next":"end"},{"node":"classify","field":"state","value":"waiting","outcome":"done","next":"end"},{"node":"merge-base","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"fix-only","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"split","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"fix","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"review","field":"result","value":"unreviewable","outcome":"again","next":"classify"},{"node":"screenshot","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"promote","field":null,"value":null,"outcome":"done","next":"end"},{"node":"classify","field":"state","value":"needs-human","outcome":"done","next":"end"},{"node":"classify","field":"state","value":"unknown","outcome":"done","next":"end"}]'
             jq -c --argjson leaves "$leaves" '
               ([.nodes[] | select(.node_id | startswith("pass.")) | .loop_group_path[-1].iteration] | max) as $it | [.nodes[] | select(.node_id | startswith("pass.")) | select(.loop_group_path[-1].iteration == $it) | .node_id |= ltrimstr("pass.")] as $ns
               | [$ns[] | select(.state == "failed") | .node_id] as $failed

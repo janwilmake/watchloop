@@ -236,10 +236,30 @@ stages:
     to:
       switch: route
       cases:
-        rework: rework
+        rework: redraft
         ticket: classify
         answered: classify
         none: end
+
+  # 2a's re-draft, before the rework: at once and with no model, as the
+  # reference's tick does it. No agent changes a PR's draft state (the standing
+  # rules), so the steward only answers; this step puts the PR back in draft.
+  # A PR that is no longer open, or no longer the loop's, ends the flow.
+  redraft:
+    action: pr.draft
+    rule: skills/one-log-comment/SKILL.md
+    rule_section: 2a — Act on what a person said
+    inputs: [pr]
+    verdict:
+      drafted:
+        type: boolean
+      why:
+        type: string
+    to:
+      switch: drafted
+      cases:
+        true: rework
+        false: end
 
   rework:
     role: author
@@ -377,6 +397,9 @@ duties:
   - duty: Fresh PR state before any promote, re-draft or merge
     by: checks.classify-draft
     note: promote also re-reads the head and acts only when it is the verdict's head
+  - duty: The loop changes the draft state, never an agent
+    by: stages.redraft
+    note: the steward answers and routes; redraft (pr.draft) and promote (pr.ready) are the only steps that change a PR's draft state
   - duty: The unanswered comments
     by: checks.classify-draft
     note: on drafts as needs-answer; on promoted, merged and closed PRs the steer stage applies the definition in one-log-comment
