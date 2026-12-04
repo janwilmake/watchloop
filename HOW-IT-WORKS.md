@@ -84,13 +84,38 @@ machine. So the loop marks its own instead:
   one collapsed entry with a one-line summary, oldest at the top and newest at
   the bottom. `lo-log.sh` is its only writer. Promoting and re-drafting write
   nothing: the draft state is the record.
-- An unmarked comment on a PR the loop opened is a person talking to it.
+- An unmarked comment on a PR the loop opened is a person talking to it. A 🌙
+  inside a quote is no mark: quoting the log is still you talking.
+- The marker counts only from your login. A teammate who pastes `🌙` or
+  `ack:<id>` into a comment answers nothing, and a PR from another login or from
+  a fork is never the loop's, whatever its body says. An ack counts only on the
+  hidden marker line of a log entry, with this loop's own tag (`🌙 lo:<LO_OWNER>`,
+  or the bare `🌙` when `LO_OWNER` is empty); the log escapes any marker in what
+  it quotes.
+- The agents post as your login too. An agent that breaks its no-comment rule
+  and posts a raw marker line could ack a comment; nothing can tell it from the
+  loop, since they share the login.
+- Feedback comes from people the repo trusts. With `LO_FEEDBACK_LOGINS` empty,
+  that is its owner, members and collaborators (GitHub's author association): on
+  a public repo, a stranger's comment does not steer the loop. This is a change:
+  before, every non-bot login counted. Set `LO_FEEDBACK_LOGINS` to name the
+  logins yourself; then exactly those count, as before. The gate's notes line
+  counts the comments on the loop's PRs that this leaves out: a teammate whose
+  membership your token cannot see reads as an outsider.
 - Its answer is one `human` entry in the log that quotes your comment and names
   its id — `ack:<comment-id>` in the entry's hidden marker — so "already handled"
   is a fact recorded on GitHub, not in a cache that a `/clear` can lose. Nothing
   is answered twice, and nothing is answered never.
 - Every comment gets an answer, including the ones that need no work. Silence is
   the one wrong reply.
+- It reads the comments of each of its own PRs, open or closed, not one page of
+  the repo's newest comments, so no amount of talk elsewhere hides yours. A PR
+  is read again only when it changed or still holds an unanswered comment, or
+  when `LO_GH_LOGIN`, `LO_OWNER`, `LO_FEEDBACK_LOGINS` or `LO_FEEDBACK_SINCE`
+  changed. Only reviews on its own PRs count, and one on anybody else's PR costs
+  no call. One read takes at most 10 pages of 100 comments: the first page,
+  which holds the loop's log, and the newest. Past that, the notes line names
+  the PR, and the pages between go unread; the newest comments never do.
 
 Set `LO_FEEDBACK_SINCE` to the day you install this. Comments older than it were
 written before marking began, so they carry no marker and would all read as
@@ -161,3 +186,20 @@ a browser. They lose WebFetch, WebSearch and every customer-facing send through
 [`TROUBLESHOOTING.md`](./TROUBLESHOOTING.md) carries the failure modes seen on
 real runs — a tick that spawns nothing, `slots` stuck at 0, `mergeable: UNKNOWN`,
 a screenshot committed as a file.
+
+## Tests — a sandbox, no GitHub
+
+`bash tests/<name>.sh` runs one test file. Each runs copies of the scripts in a
+sandbox: its own `HOME`, a fake checkout, and a `gh` stand-in (`tests/gh-stub`)
+that answers from fixtures. No test reads your `.env`, touches your checkout,
+calls GitHub or starts an agent.
+
+The sandbox is in `$TMPDIR` (`/tmp` when it is unset), at
+`watchloop-tests/<key>/<name>`: `<key>` is a short hash of the checkout's path
+and `<name>` is the test file's. So each checkout, a worktree or the main one,
+has a folder per test file of its own, and the tests of two checkouts can run
+at the same time. Every run of a file reuses its folder: the run empties the
+files the last one left, points the `gh` link at this checkout's stub again,
+and deletes nothing, so the folder does not grow however often you run it.
+Within one checkout, run one test file at a time: two runs of the same file
+share its folder.

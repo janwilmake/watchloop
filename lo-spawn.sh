@@ -24,6 +24,12 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 [ -f "$here/.env" ] && . "$here/.env"
 repo=${LO_REPO:?LO_REPO is not set in $here/.env}
 scratch_root=${LO_SPAWN_PROMPT_ROOT:-/tmp/claude-$(id -u)}
+# A ticket id, as an extended regular expression without anchors. A target that
+# matches must be named in its prompt, and tags the usage ledger. Default:
+# <LO_PREFIX>-<digits>, the prefix taken literally (escaped). An unset
+# LO_PREFIX is XXX, as in gate.sh: a placeholder that no real ticket carries.
+prefix_re=$(printf '%s' "${LO_PREFIX:-XXX}" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+ticket_re=${LO_SPAWN_TICKET_RE:-$prefix_re-[0-9]+}
 cca_bin=${CCA_BIN:-$(command -v cca || echo "$HOME/.local/bin/cca")}
 
 case "$kind" in
@@ -56,17 +62,25 @@ done
 if [[ "$target" =~ ^[0-9]+$ ]]; then
   grep -qE "(#|PR |pr |checkout |lo-log\.sh )$target([^0-9]|$)" <<<"$prompt" \
     || die "prompt never names PR #$target"
-elif [[ "$target" =~ ^HYR2-[0-9]+$ ]]; then
+elif [[ "$target" =~ ^($ticket_re)$ ]]; then
   grep -qi -- "$target" <<<"$prompt" || die "prompt never names $target"
 fi
 
 base=${LO_BASE:-dev}
+# Two kinds need their own line here, or the guard forbids their task: a
+# restack rebases a stack's layers onto each other and force-pushes them, and
+# an adopted PR is a person's, whose draft state is theirs.
+case "$kind" in
+  restack) history_rule='- Never merge a PR, never push to '"$base"' or the default branch. This task rebases the layers of one stack onto each other and force-pushes them: force-push those layers and nothing else, and rebase no other branch. Leave the draft state of every PR as you found it: only the orchestrator promotes.' ;;
+  adopt-review) history_rule='- Never merge a PR, never push to '"$base"' or the default branch, never force-push, never rebase a branch with an open PR. The PR you work on is a person'"'"'s: leave its draft state as you found it. Leave every PR you open a draft: only the orchestrator promotes.' ;;
+  *) history_rule='- Never merge a PR, never push to '"$base"' or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open a draft, and never change the draft state of a PR you did not open: only the orchestrator promotes.' ;;
+esac
 guard='
 
 ---
 Rules from the orchestrator (always apply, whatever the task above says):
 - Never write to production: no production database writes, no production service variables, no production webhooks. Read production only read-only. Production steps go in the PR'"'"'s post-merge runbook for a person.
-- Never merge a PR, never push to '"$base"' or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open or touch a draft: only the orchestrator promotes.
+'"$history_rule"'
 - Never touch .env files or print a secret.
 - Never leave a background process behind.
 - Nobody is awake: where the agent guide wants confirmation, do not do it; write it in the PR body instead.'
@@ -80,9 +94,9 @@ fi
 
 sid=$(uuidgen)
 if [[ "$target" =~ ^[0-9]+$ ]]; then
-  ticket=$(grep -oE 'HYR2-[0-9]+' <<<"$prompt" | head -1 || true)
+  ticket=$(grep -oE "$ticket_re" <<<"$prompt" | head -1 || true)
   "$here/lo-usage.sh" tag "$sid" "${ticket:-none}" --kind "$kind" --pr "$target" >/dev/null 2>&1 || true
-elif [[ "$target" =~ ^HYR2-[0-9]+$ ]]; then
+elif [[ "$target" =~ ^($ticket_re)$ ]]; then
   "$here/lo-usage.sh" tag "$sid" "$target" --kind "$kind" >/dev/null 2>&1 || true
 fi
 
