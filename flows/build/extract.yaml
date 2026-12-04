@@ -1651,8 +1651,8 @@ neutral:
 # flow's runtime, whose file names do not belong in this flow either. The
 # root tests/ folder is the local runtime's own test harness, so its file
 # names are runtime words too. It is a list to keep by hand, never derived:
-# what tools/ (and tools/tests), flows/, checks/, targets/ or .github/ hold
-# is not a runtime word. A path listed here
+# what tools/ (and tools/tests), flows/, checks/, targets/, docs/ or .github/
+# hold is not a runtime word. A path listed here
 # that git no longer tracks stops the extraction. `forbid_names_not` lists
 # the portable parts at the root; a top-level entry in neither list stops the
 # extraction too, so a new runtime script cannot slip past this list.
@@ -1687,6 +1687,7 @@ forbid_names_not:
   - .github
   - TARGETS.md
   - checks
+  - docs
   - flows
   - targets
   - tools

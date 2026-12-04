@@ -534,7 +534,8 @@ neutral:
 # the build flow's local runtime at the repo root, whose file names do not
 # belong in this flow either, nor do those of its test harness, tests/. The
 # list is kept by hand and matches the one in flows/build/extract.yaml;
-# tools/, flows/, checks/, targets/ and .github/ hold no runtime word. `forbid_names_not` lists the portable parts at the
+# tools/, flows/, checks/, targets/, docs/ and .github/ hold no runtime word.
+# `forbid_names_not` lists the portable parts at the
 # root; a top-level entry in neither list stops the extraction.
 
 forbid_names_from:
@@ -567,6 +568,7 @@ forbid_names_not:
   - .github
   - TARGETS.md
   - checks
+  - docs
   - flows
   - targets
   - tools

@@ -794,7 +794,7 @@ def repo_forbids(spec, sources, settings):
     runtime/customer, only by the files in it), and of every tracked file in
     such a folder; and every UPPER_CASE name in the flow's SKILL.md that is
     not one of the settings. Nothing else in the repo (targets, checks,
-    tools and tools/tests, flows) adds a word. A listed path that git does not track
+    tools and tools/tests, flows, docs) adds a word. A listed path that git does not track
     stops the extraction, and so does a top-level entry in neither
     `forbid_names_from` nor `forbid_names_not`. `forbid_allow` exempts a
     name.
