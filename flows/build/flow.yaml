@@ -219,8 +219,9 @@ stages:
         needs-human: end
         unknown: end
 
-  # 2a: re-draft an open PR, one human entry with --ack, then rework, a
-  # ticket, or the answer alone. A comment never orders a merge.
+  # 2a: one human entry with --ack per comment, then a ticket or the answer
+  # alone; or, for a change to an open PR, the rework. A comment never orders
+  # a merge.
   steer:
     role: steward
     context: fresh
@@ -233,6 +234,10 @@ stages:
         enum: [rework, ticket, answered, none]
       request:
         type: string
+      # route rework: the ids of the comments the request answers. The steward
+      # writes no human entry for them; redraft does, once the PR is a draft.
+      acks:
+        type: string
     to:
       switch: route
       cases:
@@ -243,13 +248,16 @@ stages:
 
   # 2a's re-draft, before the rework: at once and with no model, as the
   # reference's tick does it. No agent changes a PR's draft state (the standing
-  # rules), so the steward only answers; this step puts the PR back in draft.
-  # A PR that is no longer open, or no longer the loop's, ends the flow.
+  # rules), so the steward only answers; this step puts the PR back in draft,
+  # and only then writes the `human` entry with --ack of each comment in
+  # `acks`. A PR that is no longer open, no longer the loop's or held by
+  # another run, or a re-draft that fails, ends the flow with a `note` and no
+  # ack: the comments stay unanswered, and the next steward takes them up.
   redraft:
     action: pr.draft
     rule: skills/one-log-comment/SKILL.md
     rule_section: 2a — Act on what a person said
-    inputs: [pr]
+    inputs: [pr, acks]
     verdict:
       drafted:
         type: boolean
@@ -379,6 +387,9 @@ not_in_flow:
     # A target leaves this paragraph out of every agent's copy.
     drop: skills/one-log-comment/SKILL.md
     paragraph: '**The `invalid` label**'
+    # Sentences elsewhere in that file that point at the paragraph: left out too.
+    mentions:
+      - 'An `invalid` label on the same PR (below) joins that one rework: its reclaim and the feedback are one dispatch.'
 
 # FLOW.md "Runtime duties": every duty has a holder. `by` is a part of this
 # file (stages.<s>, checks.<c>, record.<r>, roles, standing_rules, merge,
@@ -399,7 +410,7 @@ duties:
     note: promote also re-reads the head and acts only when it is the verdict's head
   - duty: The loop changes the draft state, never an agent
     by: stages.redraft
-    note: the steward answers and routes; redraft (pr.draft) and promote (pr.ready) are the only steps that change a PR's draft state
+    note: the steward answers and routes; redraft (pr.draft) and promote (pr.ready) are the only steps that change a PR's draft state. Redraft acks the comments routed to rework only once the PR is a draft, so a request whose re-draft fails stays unanswered
   - duty: The unanswered comments
     by: checks.classify-draft
     note: on drafts as needs-answer; on promoted, merged and closed PRs the steer stage applies the definition in one-log-comment

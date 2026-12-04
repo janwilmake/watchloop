@@ -19,9 +19,12 @@
 #   wl promote <pr> <head> <run>
 #                         {promoted, why}: gh pr ready, only while the verdict is
 #                         `ready` and the head is <head>; then the run lets go
-#   wl redraft <pr> <run> {drafted, why}: 2a's re-draft before a rework (gh pr
+#   wl redraft <pr> <run> "<acks>"
+#                         {drafted, why}: 2a's re-draft before a rework (gh pr
 #                         ready --undo), only on an open PR of the loop's that
-#                         no other run holds; no agent changes a draft state
+#                         no other run holds; no agent changes a draft state.
+#                         Then the `human` entry of each comment id in <acks>;
+#                         when there is no re-draft, a `note` and no ack
 #   wl release <pr> <run> {released, why}: the run lets go of the PR
 #   wl sweep [<merged>]   {pr, state}: the next draft of the loop whose verdict
 #                         names a stage and that no run holds; the drafts that
@@ -219,23 +222,47 @@ case "$cmd" in
     release_quiet "$2" "$run"
     jq -nc '{promoted: true, why: "every gate passed"}' ;;
   redraft)
-    [ $# -eq 3 ] || die 2 "usage: wl redraft <pr> <run>"
+    [ $# -eq 4 ] || die 2 "usage: wl redraft <pr> <run> \"<acks>\""
     pr_number "$2"; need_authors
     run=$(run_id "$3") || exit 2
-    pr=$2
+    pr=$2 acks=$4 ok=""
     no() { release_quiet "$pr" "$run"; jq -nc --arg w "$1" '{drafted: false, why: $w}'; exit 0; }
+    # The acks of the comments routed to rework are written only once the PR is a
+    # draft. A re-draft that does not happen writes this note and no ack: the
+    # comments stay unanswered, and the next steward takes them up again.
+    not_started() {
+      printf 'A request routed to rework%s was not started: %s\nIts comments stay unanswered, so the next steward takes them up again.\n' \
+        "${ok:+ (comments $ok)}" "$1" | bash "$here/lo-log.sh" "$pr" note "Rework not started; its comments stay unanswered" - >&2 \
+        || { release_quiet "$pr" "$run"; die 1 "the log writer failed"; }
+      no "$1"
+    }
     # Fresh PR state, not the foreman's word.
     v=$(gate pr "$WL_REPO" "$2") || die 1 "the PR could not be read"
     [ "$(jq -r .ours <<<"$v")" = true ] || no "not the loop's PR: $(jq -r .why <<<"$v")"
     holder=$(jq -r '.lease.holder // ""' <<<"$v")
-    [ -z "$holder" ] || [ "$holder" = "$run" ] || no "run $holder holds this PR"
-    [ "$(jq -r .state <<<"$v")" = OPEN ] || no "the PR is $(jq -r .state <<<"$v"), not open"
+    [ -z "$holder" ] || [ "$holder" = "$run" ] || not_started "run $holder holds this PR"
+    [ "$(jq -r .state <<<"$v")" = OPEN ] || not_started "the PR is $(jq -r .state <<<"$v"), not open"
+    # The acks: unanswered comments of trusted people only, as the gate lists them.
+    ids=" $(jq -r .ids <<<"$v" | tr - ' ') "
+    set -f
+    for a in $(printf '%s' "$acks" | tr ',' ' '); do
+      case "$ids" in
+        *" $a "*) case " $ok " in *" $a "*) ;; *) ok="${ok:+$ok }$a" ;; esac ;;
+        *) echo "wl: $a is not an unanswered comment of a trusted person: no ack" >&2 ;;
+      esac
+    done
+    set +f
+    [ -n "$ok" ] || not_started "the steward named none of the unanswered comments in acks"
+    why="already a draft"
     if [ "$(jq -r .draft <<<"$v")" != true ]; then
-      gh pr ready "$2" --repo "$WL_REPO" --undo >&2 || die 1 "gh pr ready --undo failed"
-      jq -nc '{drafted: true, why: "back in draft for the rework"}'
-    else
-      jq -nc '{drafted: true, why: "already a draft"}'
-    fi ;;
+      gh pr ready "$2" --repo "$WL_REPO" --undo >&2 || not_started "gh pr ready --undo failed"
+      why="back in draft for the rework"
+    fi
+    for a in $ok; do
+      printf 'Back in draft. The rework takes this comment with the others of this pass, each quoted verbatim, and writes its own `rework` entry when it is done.\n' \
+        | bash "$here/lo-log.sh" "$pr" human "Taken to rework" - --ack "$a" >&2 || die 1 "the log writer failed"
+    done
+    jq -nc --arg w "$why" '{drafted: true, why: $w}' ;;
   release)
     [ $# -eq 3 ] || die 2 "usage: wl release <pr> <run>"
     pr_number "$2"; need_authors

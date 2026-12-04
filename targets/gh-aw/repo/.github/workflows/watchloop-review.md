@@ -541,12 +541,9 @@ it points at has changed, so read it against its `diff_hunk`. One with an
 **One rework per PR per tick.** All of a PR's unanswered comments go into one
 dispatch, each quoted verbatim, and each id gets its own `human` entry with
 `--ack <that id>`. A person who answers five review threads gets one rework,
-not five. An `invalid` label on the same PR (below) joins that one rework: its
-reclaim and the feedback are one dispatch. Then route on the PR state:
+not five. Then route on the PR state:
 
-1. **`OPEN`** — the steward's `verdict` job (no model) re-drafts it, never you; write a `human` entry for
-   each id with what you understood, and dispatch the one rework with every
-   comment quoted verbatim. The rework agent adds its own `rework` entry when
+1. **`OPEN`** — the steward's `verdict` job (no model) re-drafts it, never you; write a `human` entry for each id with what you understood, and dispatch the one rework with every comment quoted verbatim. The rework agent adds its own `rework` entry when
    it is done.
 2. **`MERGED` / `CLOSED`** — create a ticket in `READY_STATUS` per change asked
    for, with the comments that ask for it quoted and the PR linked: comments
@@ -605,7 +602,8 @@ The settings, words and step labels this file uses, as the build flow's
 - **a slot** — room for one more running agent. The runtime decides how many there are.
 - **the user** — the person who runs the loop.
 - **promote** — take a PR out of draft (`gh pr ready`).
-- **re-draft** — put a PR back in draft (the steward's `verdict` job, not yours here).
+- **re-draft** — put a PR back in draft. Never an agent's work: the runtime
+  does it, before a rework (2a).
 - **the gate** — a cheap check, with no model call, that reads the forge and the tracker and says what work there is.
 - **the log writer** — the one command that appends an entry to a PR's log comment. Each runtime provides it, with the contract in `one-log-comment`.
 - **the dispatcher** — the loop as it starts an agent. It picks the brief, fills in the brief's placeholders and hands the prompt to the spawner.

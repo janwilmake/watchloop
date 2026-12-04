@@ -43,7 +43,7 @@ TOP = {"flow", "format", "description", "params", "skills", "standing_rules", "r
 REQUIRED_TOP = {"flow", "format", "description", "stages", "end", "duties"}
 STAGE_KINDS = ("role", "check", "action")
 CHECK_KEYS = {"run", "pinned", "readme", "rule", "rule_section", "env", "unknown_exits", "verdict", "answers"}
-NOT_IN_FLOW_KEYS = {"step", "why", "drop", "paragraph"}
+NOT_IN_FLOW_KEYS = {"step", "why", "drop", "paragraph", "mentions"}
 STAGE_KEYS = {"role", "check", "action", "context", "brief", "section", "until", "from",
               "rule", "rule_section", "inputs", "leaves", "verdict", "to"}
 ACTIONS = {"ticket.claim", "pr.ready", "pr.draft"}
@@ -627,6 +627,8 @@ def check(path=DEFAULT):
             continue
         for k in sorted(set(item) - NOT_IN_FLOW_KEYS):
             r.fail("%s: unknown key %r" % (where, k))
+        if "mentions" in item and "drop" not in item:
+            r.fail("%s: mentions go with drop" % where)
         if ("drop" in item) != ("paragraph" in item):
             r.fail("%s: drop and paragraph go together" % where)
         elif "drop" in item:
@@ -638,6 +640,10 @@ def check(path=DEFAULT):
                 if len(hits) != 1:
                     r.fail("%s: %d paragraphs of %s start with %r; want one"
                            % (where, len(hits), item["drop"], item["paragraph"]))
+                flat = " ".join("\n".join(lines).split())
+                for m in item.get("mentions") or []:
+                    if not isinstance(m, str) or flat.count(" ".join(m.split())) != 1:
+                        r.fail("%s: the mention %r is not in %s once" % (where, m, item["drop"]))
             except (FlowError, OSError) as e:
                 r.fail("%s: %s" % (where, e))
 

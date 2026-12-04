@@ -46,6 +46,7 @@ README gives the reasons.
 | promote only on `ready` at the verdict's head | the tick | 1:1 | 1:1 | 1:1 |
 | the re-draft before a rework (2a); no agent changes a draft state | the tick | 1:1 (the `redraft` node) | degraded (the foreman, a model, runs `wl redraft`, which checks the PR again) | 1:1 (the steward's `verdict` job) |
 | one rework per PR per pass, for all its requests | the tick | 1:1 | 1:1 | 1:1 (one `verdict` with every comment's id in `acks`) |
+| a request routed to rework is acked only once the PR is a draft; a re-draft that does not happen leaves its comments unanswered, with a `note` | the tick | 1:1 (the `redraft` node writes the acks) | 1:1 (`wl redraft` writes the acks) | 1:1 (the `verdict` job writes the held entries once the rework is dispatched) |
 | standing rules; no unfilled placeholder | the spawner | 1:1 | 1:1 | 1:1 |
 | an agent starts only on the router's word | the tick spawns it | 1:1 | degraded (the foreman routes; the budget bounds a wrong route) | 1:1 |
 | no model sees an untrusted comment | the shell gate filters first | 1:1 | degraded (the foreman receives each event) | degraded (a private repository's integrity filter passes everything) |

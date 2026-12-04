@@ -163,7 +163,7 @@ class Case:
         os.makedirs(self.ghconfig, exist_ok=True)
         # A work directory used before: start from nothing. Files are emptied,
         # never deleted; an empty stuck record is no record.
-        for f in ("fired", "gh-calls", os.path.join(self.state, "watchloop-build", "stuck", "pr-42")):
+        for f in ("fired", "gh-calls", "ready-fails", os.path.join(self.state, "watchloop-build", "stuck", "pr-42")):
             p = os.path.join(self.dir, f)
             if os.path.exists(p):
                 open(p, "w").close()
@@ -544,31 +544,87 @@ def redraft_case(work):
                      % (p, p, p), text) is not None
            and re.search(r"- id: %srework\n(?:.*\n){2}\s+depends_on: \[%sredraft\]\n(?:.*\n){2}\s+when: \"\$%sredraft\.output\.drafted == true\""
                          % (p, p, p), text) is not None, p)
-    ok("the steward is never told to re-draft; it is told the loop does",
+    ok("the steward is never told to re-draft, nor to ack a comment it routes to rework",
        "gh pr ready --undo" not in steer and "re-draft it, write" not in steer
-       and "Never change a\n  PR's draft state yourself." in steer, steer[:300])
+       and "Never change a PR's draft state yourself." in steer
+       and "write no `human` entry for them" in steer and "in `acks`" in steer, steer[:300])
     skill = open(os.path.join(PACK, ".shared", "skills", "one-log-comment", "SKILL.md"), encoding="utf-8").read()
-    ok("… nor by the one-log-comment skill the agents read", "re-draft (`gh pr ready --undo" not in skill)
+    ok("… nor by the one-log-comment skill the agents read", "re-draft (`gh pr ready --undo" not in skill
+       and "write no `human` entry for them: the loop's redraft step (no model)" in skill)
+    for rel in ("build-pr/commands/steer.md", ".shared/skills/one-log-comment/SKILL.md"):
+        t = open(os.path.join(PACK, rel), encoding="utf-8").read()
+        ok("%s: no sentence points at the `invalid` paragraph it leaves out" % rel,
+           "invalid` label on the same PR" not in t and "**The `invalid` label**" not in t)
+    t = open(os.path.join(PACK, ".shared", "skills", "draft-means-something", "SKILL.md"), encoding="utf-8").read()
+    ok("draft-means-something: no agent is told to re-draft (2b, 2b2, Terms)", "ready --undo" not in t
+       and "2. Re-draft it: not in this flow, and never an agent's work." in t
+       and "is re-drafted first" not in t.replace("\n", " "))
+
+    def gh_calls(c):
+        return [json.loads(l) for l in open(os.path.join(c.dir, "gh-calls"), encoding="utf-8") if l.strip()]
+
+    def log_body(c):
+        cs = json.load(open(os.path.join(c.dir, "comments.json"), encoding="utf-8"))
+        return "".join(x["body"] for x in cs if "<!-- 🌙 lo:night log -->" in x["body"])
+
+    def unanswered(c):
+        code, v = c.gate("pr", REPO, str(c.number))
+        return [i for i in (v.get("ids", "") if isinstance(v, dict) else "").split("-") if i]
 
     c = Case(work, "redraft", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
-    code, out, err = c.run("build-pr", "redraft")
-    calls = [json.loads(l) for l in open(os.path.join(c.dir, "gh-calls"), encoding="utf-8") if l.strip()]
-    pull = json.load(open(os.path.join(c.dir, "pull.json"), encoding="utf-8"))
-    ok("redraft on the loop's open, promoted PR: back in draft", code == 0 and out.get("drafted") is True
-       and pull["draft"] is True and any(a[:2] == ["pr", "ready"] and "--undo" in a for a in calls),
-       "%s %s" % (out, err[-300:]))
-    code, out, err = c.run("build-pr", "redraft")
-    ok("… again: already a draft", out.get("drafted") is True and "already" in out.get("why", ""), "%s %s" % (out, err))
+    ids = unanswered(c)
+    ok("the case has a trusted person's unanswered comment", len(ids) >= 1, ids)
+    code, out, err = c.run("build-pr", "redraft", outputs={"steer": {"acks": " ".join(ids) + " 123"}})
+    calls, body = gh_calls(c), log_body(c)
+    undo = next((i for i, a in enumerate(calls) if a[:2] == ["pr", "ready"] and "--undo" in a), None)
+    write = next((i for i, a in enumerate(calls) if a[:3] == ["api", "-X", "POST"] or a[:3] == ["api", "-X", "PATCH"]), None)
+    ok("redraft on the loop's open, promoted PR: back in draft, then an ack per comment routed to rework",
+       code == 0 and out.get("drafted") is True and json.load(open(os.path.join(c.dir, "pull.json")))["draft"] is True
+       and undo is not None and write is not None and undo < write
+       and all("ack:%s -->" % i in body for i in ids)
+       and "kind=note" not in body, "%s %s %s" % (out, err[-300:], body[-600:]))
+    ok("… only for the unanswered comments: an id that is not one gets no ack", "ack:123" not in body
+       and "123 is not an unanswered comment" in err and unanswered(c) == [], err[-300:])
+
+    d = Case(work, "redraft-draft", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=True, start="steer")
+    ids = unanswered(d)
+    code, out, err = d.run("build-pr", "redraft", outputs={"steer": {"acks": ",".join(ids)}})
+    ok("redraft on a PR that is already a draft: no gh pr ready, and the acks", out.get("drafted") is True
+       and "already" in out.get("why", "") and not any(a[:2] == ["pr", "ready"] for a in gh_calls(d))
+       and unanswered(d) == [], "%s %s" % (out, err[-300:]))
+
+    # The gh-aw pattern: an ack is written only once the PR is a draft. A failed
+    # re-draft leaves the comment unanswered, with a note, for the next steward.
+    f = Case(work, "redraft-fails", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
+    with open(os.path.join(f.dir, "ready-fails"), "w") as fh:
+        fh.write("1")
+    ids = unanswered(f)
+    code, out, err = f.run("build-pr", "redraft", outputs={"steer": {"acks": " ".join(ids)}})
+    body = log_body(f)
+    ok("a failed gh pr ready --undo: no rework, a note, and the comment stays unanswered",
+       code == 0 and out.get("drafted") is False and "gh pr ready --undo failed" in out.get("why", "")
+       and "kind=note" in body and "Rework not started" in body and "ack:" not in body
+       and unanswered(f) == ids, "%s %s %s" % (out, err[-300:], body[-400:]))
+
+    n = Case(work, "redraft-noacks", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
+    ids = unanswered(n)
+    code, out, err = n.run("build-pr", "redraft", outputs={"steer": {"acks": "$(touch x) 99"}})
+    ok("acks that name no unanswered comment: no re-draft, a note, nothing acked",
+       out.get("drafted") is False and "named none" in out.get("why", "")
+       and not any(a[:2] == ["pr", "ready"] for a in gh_calls(n)) and "kind=note" in log_body(n)
+       and unanswered(n) == ids and not os.path.exists(os.path.join(n.dir, "x")), "%s %s" % (out, err[-300:]))
+
     m = Case(work, "redraft-merged", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
     m.edit("pull", lambda p: dict(p, state="closed", merged_at="2026-12-02T09:00:00Z"))
-    code, out, err = m.run("build-pr", "redraft")
-    calls = [json.loads(l) for l in open(os.path.join(m.dir, "gh-calls"), encoding="utf-8") if l.strip()]
-    ok("redraft on a merged PR: no, and no gh pr ready", out.get("drafted") is False and "not open" in out.get("why", "")
-       and not any(a[:2] == ["pr", "ready"] for a in calls), "%s %s" % (out, err[-300:]))
-    f = Case(work, "redraft-fork", "fork.json", draft=False, start="steer")
-    code, out, err = f.run("build-pr", "redraft")
-    ok("redraft on a PR that is not the loop's: no", out.get("drafted") is False and "not the loop" in out.get("why", ""),
-       "%s %s" % (out, err[-300:]))
+    code, out, err = m.run("build-pr", "redraft", outputs={"steer": {"acks": " ".join(ids)}})
+    ok("redraft on a merged PR: no, no gh pr ready, a note and no ack", out.get("drafted") is False
+       and "not open" in out.get("why", "") and not any(a[:2] == ["pr", "ready"] for a in gh_calls(m))
+       and "kind=note" in log_body(m) and "ack:" not in log_body(m), "%s %s" % (out, err[-300:]))
+    fk = Case(work, "redraft-fork", "fork.json", draft=False, start="steer")
+    code, out, err = fk.run("build-pr", "redraft", outputs={"steer": {"acks": "1"}})
+    ok("redraft on a PR that is not the loop's: no, and nothing written to it", out.get("drafted") is False
+       and "not the loop" in out.get("why", "")
+       and not any(a[:2] == ["api", "-X"] for a in gh_calls(fk)), "%s %s" % (out, err[-300:]))
 
 
 def protect_case(work):

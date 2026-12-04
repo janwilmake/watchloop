@@ -500,7 +500,7 @@ Warp's.
 | pays with a Claude subscription | no: `ANTHROPIC_API_KEY`, per token, two model calls per stage | degraded (an API key) |
 | a merge channel | none | missing |
 | Step 5: report what landed | the Actions run list only | missing |
-| 2b, 2b2 on promoted PRs, 2e, restack, the `invalid` label | not in the flow (`not_in_flow`) | missing |
+| 2b, 2b2 on promoted PRs, 2e, restack, the `invalid` label | not in the flow (`not_in_flow`). The agents' copies of the skills leave out the `invalid` paragraph and the sentence of 2a that points at it, and say that 2b's re-draft is not in this flow | missing |
 
 ## HTML comments
 
@@ -614,7 +614,8 @@ here has run on GitHub:
     `log_entry` job moves `classify-draft.sh`'s verdict from the review to the
     fix pass, and the `after` job sees the evidence;
   - the safe-output jobs: kinds, forged records, acks, the cap, route rework
-    (the re-draft first, then the dispatch; none on a merged PR), no
+    (the re-draft first, then the dispatch; none on a merged PR, and on a
+    failed `gh pr ready --undo` a note and no ack), no
     re-draft tool and no re-draft order in the steward's prompt, and a ticket
     without a key;
   - promote; the sweep; the router's events; `--set`;

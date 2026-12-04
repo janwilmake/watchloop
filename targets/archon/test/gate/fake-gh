@@ -8,7 +8,12 @@
   gh api repos/<r>/pulls/<n>/comments…      line-comments.json, or none
   gh api graphql … (lastEditedAt)           each comment's last_edited_at, from comments.json
   gh pr list …                              prs.json
-  gh pr ready <n> … [--undo]                pull.json and prs.json leave draft (or go back)
+  gh pr ready <n> … [--undo]                pull.json and prs.json leave draft (or go back);
+                                            exits 1, changing nothing, while ready-fails is not empty
+  gh pr view <n> … --json headRefOid        the head sha of pull.json
+  gh api -X POST repos/<r>/issues/<n>/comments -F body=@-
+  gh api -X PATCH repos/<r>/issues/comments/<id> -F body=@-
+                                            a comment by $GATE_LOGIN, written to comments.json
 
 Every call is appended to $GATE_CASE/gh-calls. Anything else exits 1: these
 tests reach no network and no repository.
@@ -46,6 +51,42 @@ if args[:2] == ["api", "graphql"]:
     json.dump({"data": {"repository": {"pullRequest": {"comments": {
         "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}}, sys.stdout)
     sys.exit(0)
+def body_arg():
+    """`-F body=@-` (stdin) or `-F body=@<file>`."""
+    v = args[args.index("-F") + 1][len("body=@"):]
+    if v == "-":
+        return sys.stdin.read()
+    with open(v, encoding="utf-8") as f:
+        return f.read()
+
+
+if args[:2] == ["api", "-X"] and len(args) > 3:
+    method, path = args[2], args[3]
+    cfile = os.path.join(case, "comments.json")
+    with open(cfile, encoding="utf-8") as f:
+        cs = json.load(f)
+    login = os.environ.get("GATE_LOGIN", "acme-dev")
+    now = "2026-12-02T10:00:00Z"
+    if method == "POST" and re.fullmatch(r"repos/[^/]+/[^/]+/issues/\d+/comments", path):
+        new = {"id": max([9000000000] + [c["id"] + 1 for c in cs]), "user": {"login": login, "type": "User"},
+               "body": body_arg(), "created_at": now, "updated_at": now, "author_association": "NONE"}
+        cs.append(new)
+    else:
+        m = re.fullmatch(r"repos/[^/]+/[^/]+/issues/comments/(\d+)", path)
+        hit = [c for c in cs if m and method == "PATCH" and str(c["id"]) == m.group(1)]
+        if not hit:
+            sys.stderr.write("fake-gh: no reply for %s\n" % " ".join(args))
+            sys.exit(1)
+        new = hit[0]
+        new.update(body=body_arg(), updated_at=now)
+    with open(cfile, "w", encoding="utf-8") as f:
+        json.dump(cs, f)
+    print("https://github.invalid/c/%d" % new["id"])
+    sys.exit(0)
+if args[:2] == ["pr", "view"] and "headRefOid" in args:
+    with open(os.path.join(case, "pull.json"), encoding="utf-8") as f:
+        print(json.load(f)["head"]["sha"])
+    sys.exit(0)
 if args[:1] == ["api"] and len(args) > 1:
     path = args[1]
     if re.fullmatch(r"repos/[^/]+/[^/]+/pulls/\d+", path):
@@ -62,6 +103,10 @@ if args[:1] == ["api"] and len(args) > 1:
 if args[:2] == ["pr", "list"]:
     serve("prs.json")
 if args[:2] == ["pr", "ready"]:
+    fails = os.path.join(case, "ready-fails")
+    if os.path.exists(fails) and os.path.getsize(fails):
+        sys.stderr.write("fake-gh: GraphQL: could not convert the pull request to draft\n")
+        sys.exit(1)
     draft = "--undo" in args
     for name, key in (("pull.json", "draft"), ("prs.json", "isDraft")):
         with open(os.path.join(case, name), encoding="utf-8") as f:

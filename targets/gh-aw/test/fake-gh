@@ -12,7 +12,8 @@
                                                     a comment by $GATE_LOGIN, written to comments.json
   gh pr list … [--head <branch>]                    prs.json (those on <branch>)
   gh pr view <n> … --json headRefOid|body --jq …
-  gh pr ready <n> … [--undo]                        pull.json and prs.json leave draft
+  gh pr ready <n> … [--undo]                        pull.json and prs.json leave draft;
+                                                    exits 1, changing nothing, while ready-fails is not empty
                                                     (or go back to it)
   gh workflow run <file> … -f k=v …                 recorded only: no workflow runs; the run is
                                                     added to dispatched.json, queued, named as the
@@ -218,6 +219,10 @@ if args[:2] == ["pr", "view"] and opt("--json") == "headRefOid":
 if args[:2] == ["pr", "view"] and opt("--json") == "body":
     reply({"body": load("pull.json")["body"]})
 if args[:2] == ["pr", "ready"]:
+    fails = os.path.join(case, "ready-fails")
+    if os.path.exists(fails) and os.path.getsize(fails):
+        sys.stderr.write("fake-gh: GraphQL: could not convert the pull request to draft\n")
+        sys.exit(1)
     draft = "--undo" in args
     p = load("pull.json")
     p["draft"] = draft

@@ -165,6 +165,13 @@ longer holds the PR, both say so and the agent stops.
   `wl redraft`, which reads the PR again and puts it back in draft only when
   it is open, the loop's, and held by no other run. Only `drafted: true`
   reaches the `rework` stage.
+- **A request is acked only once the PR is a draft.** The steward writes no
+  entry for the comments it routes to rework; it names them in `acks`, and
+  `wl redraft` writes their `human` entries with `--ack` after the re-draft,
+  only for ids `pr-gate.sh` lists as unanswered. When there is no re-draft
+  (the PR is not open, another run holds it, `gh pr ready --undo` fails, or
+  no id is valid), it writes a `note` and no ack: the comments stay
+  unanswered, and the next steward takes them up again.
 
 ## Install
 
@@ -292,7 +299,7 @@ As Warp documents it (docs.warp.dev/factories). Nothing here was done.
 | `context: fresh` | each stage has its own worker, so its first run in a work item starts fresh; Warp continues a worker's conversation "for later revisions" of the same work item, so a second `review` of one PR in one work item is not fresh | no per-stage switch for a new conversation |
 | one agent per PR | a lease in a PR comment: every dispatch takes it, agents renew it, a second run ends `busy` | Warp has no lock. The lease is as sound as GitHub's comment list (read after write, in id order); a run that dies holds the PR until its lease ends, 90 minutes at most |
 | the router decides, no judgement | the foreman (a model) runs one command and copies its JSON; transitions are prose the model evaluates, not a rules engine | Warp has no deterministic stage. `wl promote` checks again, so a wrong route cannot promote, but it could dispatch a wrong agent stage; the budget bounds how often |
-| the re-draft before a rework, with no model (`redraft`, `pr.draft`); no agent changes a draft state | the foreman (a model) runs `wl redraft` as its own stage; the steward is told it never re-drafts | `wl redraft` reads the PR again and drafts only an open PR of the loop's that no other run holds. A foreman that skipped the stage could start the rework on a ready PR, as it could take any wrong route; the budget bounds how often |
+| the re-draft before a rework, with no model (`redraft`, `pr.draft`); no agent changes a draft state | the foreman (a model) runs `wl redraft` as its own stage; the steward is told it never re-drafts | `wl redraft` reads the PR again and drafts only an open PR of the loop's that no other run holds, and only then acks the comments in `acks`; without a re-draft, a `note` and no ack. A foreman that skipped the stage could start the rework on a ready PR, as it could take any wrong route; the budget bounds how often |
 | the stuck record | lines in a lease comment and a `note` entry in the PR's log, which people see | a run keeps no disk |
 | `ticket-ready` (poll 60 s) | Linear `issue_state_changed` into the ready state, and `issue_assigned` to a tier | an event, not a poll: a ticket that was ready before the factory existed, or whose event was missed, waits until it moves again. The Backlog fallback has no event |
 | `pr-comment` | without `feedback_logins`, the sweep (every 30 minutes); with it, GitHub comment and review events by those logins, only on PRs with `pr_label` | Warp's filters cannot tell a member from a stranger, so a comment starts a run only from a named login |
@@ -314,7 +321,7 @@ As Warp documents it (docs.warp.dev/factories). Nothing here was done.
 | Step 5: report what landed | Warp's dashboard lists runs; nothing is sent |
 | `needs-human`, `waiting` told to a person | the run ends; the PR body and log say what the person owes |
 | a hook on the foreman | Warp's hooks (a Cursor-format `hooks.json`, Warp Agent harness only, "not yet available on every deployment") are documented by format, not by the events they see, so none is written. The foreman is held by its prompt, its network policy and holding no secret |
-| 2b, 2b2 on promoted PRs, 2e, restack, the `invalid` label | not in the flow (`not_in_flow`). `pull_request_merged` starts an early sweep, not a restack. The agents' copies of the skills leave out the `invalid` paragraph |
+| 2b, 2b2 on promoted PRs, 2e, restack, the `invalid` label | not in the flow (`not_in_flow`). `pull_request_merged` starts an early sweep, not a restack. The agents' copies of the skills leave out the `invalid` paragraph and the sentence of 2a that points at it, and say that 2b's re-draft is not in this flow |
 | access | Warp Factories is early access, not generally available; no account was made. The brief for this target called it a "closed beta"; Warp's pages say "request early access", and the pricing page marks "any harness in the cloud" as beta |
 
 ## HTML comments
@@ -406,7 +413,9 @@ What this definition assumes about Warp, and what happens if it is wrong:
   progress); 5 dispatches a day at new heads; a sweep over several
   drafts (stuck, held and spent ones skipped; a merged PR's child first); a
   steward that left none; `promote` only on `ready`, at the head, while no
-  other run holds the PR; 12 dispatches; the ticket id; the checked-in
+  other run holds the PR; `wl redraft` (back in draft, then the acks of the
+  unanswered comments only; on a failed `gh pr ready --undo`, a held, merged
+  or already answered PR, a note and no ack); 12 dispatches; the ticket id; the checked-in
   factory refusing every step, the claim included; broken copies failing
   validate-warp; `--set` (an empty or second `log_authors`, `ticket_prefix`,
   `credential_strategy`, `ui_paths`, the deny list); a snapshot of a `--set`

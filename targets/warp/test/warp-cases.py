@@ -669,35 +669,88 @@ def redraft_case(work, fac):
     ok("the steward's rework route goes to the redraft stage, not to the rework",
        "- stage: 'redraft'\n          when: 'The steer stage reported route = `rework`.'" in steer
        and "- stage: 'rework'" not in steer, steer[-900:])
-    ok("the steward is never told to re-draft; it is told the foreman does",
+    ok("the steward is never told to re-draft, nor to ack a comment it routes to rework",
        "gh pr ready --undo" not in steer and "re-draft it, write" not in steer
-       and "Never change a PR's draft state yourself." in steer and "`wl redraft`" in steer, steer[:400])
+       and "Never change a PR's draft state yourself." in steer and "`wl redraft`" in steer
+       and "write no `human` entry for them" in steer and "in `acks`" in steer, steer[:400])
     ok("the redraft stage is the foreman's one command, and only drafted = true reaches the rework",
-       "worker: 'foreman'" in redraft and 'bash "$WL" redraft <pr> <run>' in redraft
+       "worker: 'foreman'" in redraft and 'bash "$WL" redraft <pr> <run> "<acks>"' in redraft
        and "- stage: 'rework'\n          when: 'The redraft stage reported drafted = true.'" in redraft, redraft)
+    ok("no sentence points at the `invalid` paragraph the agents' copies leave out",
+       "invalid` label on the same PR" not in text, "")
+    for w in ("steer", "review"):
+        t = open(os.path.join(fac, "workers", w, "skills", "draft-means-something", "SKILL.md"), encoding="utf-8").read() \
+            if os.path.exists(os.path.join(fac, "workers", w, "skills", "draft-means-something", "SKILL.md")) else ""
+        o = open(os.path.join(fac, "workers", w, "skills", "one-log-comment", "SKILL.md"), encoding="utf-8").read()
+        ok("%s's skills: no agent is told to re-draft, and none points at a dropped paragraph" % w,
+           "ready --undo" not in t + o and "invalid` label on the same PR" not in o
+           and "write no `human` entry for them: the foreman's `wl redraft` (no model)" in o, w)
+
+    def unanswered(c):
+        return [i for i in c.gate_view().get("ids", "").split("-") if i]
+
+    def log_body(c):
+        return "".join(x["body"] for x in log_comments(c))
 
     c = Case(work, "redraft", "unanswered-comment.json", fac, assoc={"acme-pm": "MEMBER"}, draft=False)
     code, out, err = c.wl("comment-gate", c.number)
     run = out.get("run", "")
-    code, out, err = c.wl("redraft", c.number, run)
-    ok("wl redraft on the loop's open, promoted PR: back in draft",
+    ids = unanswered(c)
+    ok("the case has a trusted person's unanswered comment", len(ids) >= 1, ids)
+    n0, notes0 = len(c.calls()), log_body(c).count("kind=note")
+    code, out, err = c.wl("redraft", c.number, run, " ".join(ids) + " 123")
+    calls, body = c.calls()[n0:], log_body(c)
+    undo = next((i for i, a in enumerate(calls) if a[:2] == ["pr", "ready"] and "--undo" in a), None)
+    write = next((i for i, a in enumerate(calls) if a[:1] == ["api"] and "-X" in a), None)
+    ok("wl redraft on the loop's open, promoted PR: back in draft, then an ack per comment routed to rework",
        code == 0 and out.get("drafted") is True and c.load("pull")["draft"] is True
-       and any(a[:2] == ["pr", "ready"] and "--undo" in a for a in c.calls()), "%s %s" % (out, err))
+       and undo is not None and write is not None and undo < write
+       and all("ack:%s -->" % i in body for i in ids) and body.count("kind=note") == notes0,
+       "%s %s %s %s" % (out, err, calls, body[-500:]))
+    ok("… only for the unanswered comments: an id that is not one gets no ack", "ack:123" not in body
+       and "123 is not an unanswered comment" in err and unanswered(c) == [], err[-300:])
     n = len(c.calls())
-    code, out, err = c.wl("redraft", c.number, run)
-    ok("… again: already a draft, nothing called", out.get("drafted") is True and "already" in out.get("why", "")
+    code, out, err = c.wl("redraft", c.number, run, " ".join(ids))
+    ok("… again: the comments are answered, so no re-draft and no second ack",
+       out.get("drafted") is False and "named none" in out.get("why", "")
        and not any(a[:2] == ["pr", "ready"] for a in c.calls()[n:]), "%s %s" % (out, c.calls()[n:]))
+    code, out, err = c.wl("redraft", c.number, run)
+    ok("wl redraft without the acks argument: refused", code == 2, "%s %s" % (out, err))
+
+    d = Case(work, "redraft-draft", "unanswered-comment.json", fac, assoc={"acme-pm": "MEMBER"}, draft=True)
+    ids = unanswered(d)
+    code, out, err = d.wl("redraft", d.number, "e" * 12, ",".join(ids))
+    ok("wl redraft on a PR that is already a draft: no gh pr ready, and the acks", out.get("drafted") is True
+       and "already" in out.get("why", "") and not any(a[:2] == ["pr", "ready"] for a in d.calls())
+       and unanswered(d) == [], "%s %s" % (out, err))
+
+    # The gh-aw pattern: an ack is written only once the PR is a draft. A failed
+    # re-draft leaves the comment unanswered, with a note, for the next steward.
+    f = Case(work, "redraft-fails", "unanswered-comment.json", fac, assoc={"acme-pm": "MEMBER"}, draft=False)
+    with open(os.path.join(f.dir, "ready-fails"), "w") as fh:
+        fh.write("1")
+    ids = unanswered(f)
+    code, out, err = f.wl("redraft", f.number, "e" * 12, " ".join(ids))
+    body = log_body(f)
+    ok("a failed gh pr ready --undo: no rework, a note, and the comment stays unanswered",
+       code == 0 and out.get("drafted") is False and "gh pr ready --undo failed" in out.get("why", "")
+       and "kind=note" in body and "Rework not started" in body and "ack:" not in body
+       and unanswered(f) == ids, "%s %s %s" % (out, err, body[-400:]))
+
     h = Case(work, "redraft-held", "unanswered-comment.json", fac, assoc={"acme-pm": "MEMBER"}, draft=False)
     h.save("comments", h.load("comments") + [lease_comment(8000000003, "d" * 12, "needs-answer", "0" * 40, later(NOW, 1))])
-    code, out, err = h.wl("redraft", h.number, "e" * 12)
-    ok("wl redraft while another run holds the PR: no, and no gh pr ready",
+    ids = unanswered(h)
+    code, out, err = h.wl("redraft", h.number, "e" * 12, " ".join(ids))
+    ok("wl redraft while another run holds the PR: no gh pr ready, a note, and the comment stays unanswered",
        out.get("drafted") is False and "holds" in out.get("why", "") and h.load("pull")["draft"] is False
-       and not any(a[:2] == ["pr", "ready"] for a in h.calls()), "%s %s" % (out, err))
+       and not any(a[:2] == ["pr", "ready"] for a in h.calls()) and "kind=note" in log_body(h)
+       and unanswered(h) == ids, "%s %s" % (out, err))
     m = Case(work, "redraft-merged", "unanswered-comment.json", fac, assoc={"acme-pm": "MEMBER"}, draft=False)
     m.edit("pull", lambda p: dict(p, state="closed", merged_at="2026-12-02T09:00:00Z"))
-    code, out, err = m.wl("redraft", m.number, "e" * 12)
-    ok("wl redraft on a merged PR: no", out.get("drafted") is False and "not open" in out.get("why", "")
-       and not any(a[:2] == ["pr", "ready"] for a in m.calls()), "%s %s" % (out, err))
+    code, out, err = m.wl("redraft", m.number, "e" * 12, " ".join(ids))
+    ok("wl redraft on a merged PR: no, a note and no ack", out.get("drafted") is False and "not open" in out.get("why", "")
+       and not any(a[:2] == ["pr", "ready"] for a in m.calls()) and "kind=note" in log_body(m)
+       and "ack:" not in log_body(m), "%s %s" % (out, err))
 
 
 def nothing_case(work, fac):
