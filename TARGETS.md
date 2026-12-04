@@ -60,7 +60,7 @@ README gives the reasons.
 | a stage that leaves no evidence stops | the tick | 1:1 (seen within a run; the record holds across runs) | 1:1 (the lease's dispatch lines, also when the run died) | 1:1 |
 | a failed stage goes back to the router | the next tick | degraded (a failed start is fired again the next hour) | 1:1 (the failure edge goes to `classify`) | 1:1 |
 | threat detection on the agent's writes | none | none, as the reference | none, as the reference | more than the reference: it blocks every write |
-| trigger: a comment | the 60 s shell gate | degraded (a 60 s poll) | degraded (the 30-minute sweep; events only from `feedback_logins`) | degraded (`issue_comment`; a review only by the sweep; a comment goes through the router, which ends on `needs-human`, so a PR it holds as `needs-human`, a finished split or an edited log, answers no comment until a person clears the hold; Archon and Warp gate a comment before they classify) |
+| trigger: a comment | the 60 s shell gate | degraded (a 60 s poll) | degraded (the 30-minute sweep; events only from `feedback_logins`) | degraded (`issue_comment`; a review only by the sweep; a comment goes through the router, which ends on `needs-human`, so a PR it holds as `needs-human`, a finished split, an edited log or a log whose edit history was not read whole, answers no comment until a person clears the hold; Archon and Warp gate a comment before they classify) |
 | trigger: CI done | the shell gate | degraded (the 30-minute sweep) | 1:1 (`check_suite_completed`) | 1:1 for Actions CI |
 | trigger: a ready ticket | the 60 s shell gate | degraded (a 60 s poll) | degraded (an event only: a missed one waits) | degraded (the 30-minute cron) |
 | the sweep | the tick | 1:1 | 1:1 | 1:1 |
