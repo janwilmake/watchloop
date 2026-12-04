@@ -146,107 +146,15 @@ nodes:
       properties:
         route: { type: string, enum: ["rework", "ticket", "answered", "none"] }
         request: { type: string }
-        acks: { type: string }
-        understood: { type: string }
-      required: [route, request, acks, understood]
-      additionalProperties: false
-  - id: pr-comment-redraft
-    display: { label: "redraft: pr.draft (after a comment)" }
-    depends_on: [pr-comment-steer]
-    when: "$pr-comment-steer.output.route == 'rework'"
-    bash: |
-      # pr.draft: 2a's re-draft, between the steward's answer and the rework, with no
-      # model. No agent changes a PR's draft state (the standing rules); this step
-      # does, on fresh PR state, and only an open PR of the loop's (pr-gate.sh's own
-      # test). Only once the PR is a draft does it write the `human` entries of the
-      # comments the steward sent to rework (`acks`), with its summary and each
-      # comment quoted. A re-draft that does not happen ends the flow with a `note`
-      # and no ack, so the comments stay unanswered for the next steward; and when
-      # nothing else changed since the steward started, the stuck record holds the
-      # steward back until the PR changes, as for a stage that did nothing.
-      set -u
-      if [ -n "$INPUTS_BASE_BRANCH" ]; then export LO_BASE="$INPUTS_BASE_BRANCH"; fi
-      if [ -n "$INPUTS_OWNER" ]; then export LO_OWNER="$INPUTS_OWNER"; fi
-      if [ -n "$INPUTS_REQUIRED_CHECK" ]; then export LO_REQUIRED_CHECK="$INPUTS_REQUIRED_CHECK"; fi
-      if [ -n "$INPUTS_FEEDBACK_LOGINS" ]; then export LO_FEEDBACK_LOGINS="$INPUTS_FEEDBACK_LOGINS"; fi
-      if [ -n "$INPUTS_FEEDBACK_SINCE" ]; then export LO_FEEDBACK_SINCE="$INPUTS_FEEDBACK_SINCE"; fi
-      if [ -n "$INPUTS_LOG_AUTHORS" ]; then export LO_LOG_AUTHORS="$INPUTS_LOG_AUTHORS"; fi
-      if [ -n "$INPUTS_UI_PATHS" ]; then export LO_UI_PATHS="$INPUTS_UI_PATHS"; fi
-      export PG_STATE="$STATE_DIR/watchloop-build"
-      export PG_CLASSIFY="$INPUTS_CORE_DIR/checks/classify-draft.sh"
-      acks=$pr-comment-steer.output.acks
-      understood=$pr-comment-steer.output.understood
-      was=$held.output.evidence
-      logw() { LO_OWNER="$INPUTS_OWNER" LO_LOG_REPO="$INPUTS_REPO" bash "$INPUTS_CORE_DIR/lo-log.sh" "$@"; }
-      no() { jq -nc --arg w "$1" '{drafted: false, why: $w}'; exit 0; }
-      # valid_acks <view> <acks>: the ids of <acks> that pr-gate.sh's <view> lists as
-      # unanswered comments of trusted people, once each, space-separated.
-      valid_acks() {
-        local a ok="" ids
-        ids=" $(jq -r .ids <<<"$1" | tr - ' ') "
-        set -f
-        for a in $(printf '%s' "$2" | tr ',' ' '); do
-          case "$ids" in
-            *" $a "*) case " $ok " in *" $a "*) ;; *) ok="${ok:+$ok }$a" ;; esac ;;
-            *) echo "$a is not an unanswered comment of a trusted person: no ack" >&2 ;;
-          esac
-        done
-        set +f
-        printf '%s' "$ok"
-      }
-      # ack_rework <pr> <view> <ids> <understood>: one `human` entry per id: the
-      # steward's summary, and the comment quoted from the view. It tries every id: an
-      # entry that could not be written leaves that comment unanswered, for the next
-      # steward, and the status says so.
-      ack_rework() {
-        local a sum bad=0
-        sum=$(jq -rn --arg s "$4" '$s | gsub("\\s+"; " ") | ltrimstr(" ") | .[0:200]')
-        [ -n "$sum" ] || sum="Taken to rework"
-        for a in $3; do
-          { printf 'Sent to the rework with the comments %s of this pass. What the loop understood: %s\n\n' "$3" "$sum"
-            jq -r --arg a "$a" '.bodies[$a] // "(the comment could not be read)"' <<<"$2" | sed 's/^/> /'
-          } | logw "$1" human "$sum" - --ack "$a" >&2 || { echo "the ack of $a could not be written: it stays unanswered" >&2; bad=1; }
-        done
-        return "$bad"
-      }
-      # not_started <why>: the note of a request whose rework does not start, then
-      # the stuck record when the steward's pass changed nothing else.
-      not_started() {
-        printf 'A request routed to rework%s was not started: %s\nIts comments stay unanswered, so the next steward takes them up again.\n' \
-          "${ok:+ (comments $ok)}" "$1" | logw "$INPUTS_PR" note "Rework not started; its comments stay unanswered" - >&2 || exit 1
-        now=$(bash "$PACK_DIR/.shared/bin/pr-gate.sh" pr "$INPUTS_REPO" "$INPUTS_PR" | jq -r .evidence) || exit 1
-        if [ -n "$now" ] && [ "$now" = "$was" ]; then
-          bash "$PACK_DIR/.shared/bin/pr-gate.sh" mark-stuck "$INPUTS_REPO" "$INPUTS_PR" steer "$now" || exit 1
-        fi
-        no "$1"
-      }
-      v=$(bash "$PACK_DIR/.shared/bin/pr-gate.sh" pr "$INPUTS_REPO" "$INPUTS_PR") || exit 1
-      [ "$(jq -r .ours <<<"$v")" = true ] || no "not the loop's PR: $(jq -r .why <<<"$v")"
-      ok=""
-      [ "$(jq -r .state <<<"$v")" = OPEN ] || not_started "the PR is $(jq -r .state <<<"$v"), not open"
-      ok=$(valid_acks "$v" "$acks")
-      [ -n "$ok" ] || not_started "the steward named none of the unanswered comments in acks"
-      why="already a draft"
-      if [ "$(jq -r .draft <<<"$v")" != true ]; then
-        gh pr ready "$INPUTS_PR" --repo "$INPUTS_REPO" --undo >&2 || not_started "gh pr ready --undo failed"
-        why="back in draft for the rework"
-      fi
-      ack_rework "$INPUTS_PR" "$v" "$ok" "$understood" || why="$why; an ack could not be written, so its comment comes back to the next steward"
-      jq -nc --arg w "$why" '{drafted: true, why: $w}'
-    output_format:
-      type: object
-      properties:
-        drafted: { type: boolean }
-        why: { type: string }
-      required: [drafted, why]
+      required: [route, request]
       additionalProperties: false
   - id: pr-comment-rework
     display: { label: "rework: the author agent (after a comment)" }
     command: rework
-    depends_on: [pr-comment-redraft]
+    depends_on: [pr-comment-steer]
     with:
       request: $pr-comment-steer.output.request
-    when: "$pr-comment-redraft.output.drafted == true"
+    when: "$pr-comment-steer.output.route == 'rework'"
     context: fresh
     model: ['@watchloop-agent', opus]
     settingSources: [project]
@@ -297,9 +205,13 @@ nodes:
       - "Bash(git push *:develop)"
       - "Bash(git push *:develop *)"
       - "Bash(git push *heads/develop*)"
+      - "Bash(gh pr ready:*)"
+      - "Bash(gh * pr ready *)"
+      - "Bash(gh api graphql*markPullRequestReadyForReview*)"
+      - "Bash(gh api graphql*convertPullRequestToDraft*)"
   - id: enter
     display: { label: "Into the flow's loop?" }
-    depends_on: [held, pr-comment-steer, pr-comment-redraft, pr-comment-rework]
+    depends_on: [held, pr-comment-steer, pr-comment-rework]
     trigger_rule: all_done
     bash: |
       # Into the loop when the PR is the loop's, free and not stuck, and the entry
@@ -320,7 +232,7 @@ nodes:
       why=$held.output.why
       if [ "$kind" != free ]; then go false "$kind" "$why"; exit 0; fi
       if [ "$INPUTS_START" = classify ]; then go true free "start at the router"; exit 0; fi
-      leaves='[{"node":"pr-comment-rework","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"pr-comment-redraft","field":"drafted","value":"false","outcome":"done","next":"end"},{"node":"pr-comment-steer","field":"route","value":"ticket","outcome":"again","next":"classify"},{"node":"pr-comment-steer","field":"route","value":"answered","outcome":"again","next":"classify"},{"node":"pr-comment-steer","field":"route","value":"none","outcome":"done","next":"end"}]'
+      leaves='[{"node":"pr-comment-rework","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"pr-comment-steer","field":"route","value":"ticket","outcome":"again","next":"classify"},{"node":"pr-comment-steer","field":"route","value":"answered","outcome":"again","next":"classify"},{"node":"pr-comment-steer","field":"route","value":"none","outcome":"done","next":"end"}]'
       jq -c --argjson leaves "$leaves" '
         [.nodes[] | select(.loop_group_path == null)] as $ns
         | [$ns[] | select(.state == "failed") | .node_id] as $failed
@@ -478,107 +390,15 @@ nodes:
             properties:
               route: { type: string, enum: ["rework", "ticket", "answered", "none"] }
               request: { type: string }
-              acks: { type: string }
-              understood: { type: string }
-            required: [route, request, acks, understood]
-            additionalProperties: false
-        - id: redraft
-          display: { label: "redraft: pr.draft" }
-          depends_on: [steer]
-          when: "$steer.output.route == 'rework'"
-          bash: |
-            # pr.draft: 2a's re-draft, between the steward's answer and the rework, with no
-            # model. No agent changes a PR's draft state (the standing rules); this step
-            # does, on fresh PR state, and only an open PR of the loop's (pr-gate.sh's own
-            # test). Only once the PR is a draft does it write the `human` entries of the
-            # comments the steward sent to rework (`acks`), with its summary and each
-            # comment quoted. A re-draft that does not happen ends the flow with a `note`
-            # and no ack, so the comments stay unanswered for the next steward; and when
-            # nothing else changed since the steward started, the stuck record holds the
-            # steward back until the PR changes, as for a stage that did nothing.
-            set -u
-            if [ -n "$INPUTS_BASE_BRANCH" ]; then export LO_BASE="$INPUTS_BASE_BRANCH"; fi
-            if [ -n "$INPUTS_OWNER" ]; then export LO_OWNER="$INPUTS_OWNER"; fi
-            if [ -n "$INPUTS_REQUIRED_CHECK" ]; then export LO_REQUIRED_CHECK="$INPUTS_REQUIRED_CHECK"; fi
-            if [ -n "$INPUTS_FEEDBACK_LOGINS" ]; then export LO_FEEDBACK_LOGINS="$INPUTS_FEEDBACK_LOGINS"; fi
-            if [ -n "$INPUTS_FEEDBACK_SINCE" ]; then export LO_FEEDBACK_SINCE="$INPUTS_FEEDBACK_SINCE"; fi
-            if [ -n "$INPUTS_LOG_AUTHORS" ]; then export LO_LOG_AUTHORS="$INPUTS_LOG_AUTHORS"; fi
-            if [ -n "$INPUTS_UI_PATHS" ]; then export LO_UI_PATHS="$INPUTS_UI_PATHS"; fi
-            export PG_STATE="$STATE_DIR/watchloop-build"
-            export PG_CLASSIFY="$INPUTS_CORE_DIR/checks/classify-draft.sh"
-            acks=$steer.output.acks
-            understood=$steer.output.understood
-            was=$classify.output.evidence
-            logw() { LO_OWNER="$INPUTS_OWNER" LO_LOG_REPO="$INPUTS_REPO" bash "$INPUTS_CORE_DIR/lo-log.sh" "$@"; }
-            no() { jq -nc --arg w "$1" '{drafted: false, why: $w}'; exit 0; }
-            # valid_acks <view> <acks>: the ids of <acks> that pr-gate.sh's <view> lists as
-            # unanswered comments of trusted people, once each, space-separated.
-            valid_acks() {
-              local a ok="" ids
-              ids=" $(jq -r .ids <<<"$1" | tr - ' ') "
-              set -f
-              for a in $(printf '%s' "$2" | tr ',' ' '); do
-                case "$ids" in
-                  *" $a "*) case " $ok " in *" $a "*) ;; *) ok="${ok:+$ok }$a" ;; esac ;;
-                  *) echo "$a is not an unanswered comment of a trusted person: no ack" >&2 ;;
-                esac
-              done
-              set +f
-              printf '%s' "$ok"
-            }
-            # ack_rework <pr> <view> <ids> <understood>: one `human` entry per id: the
-            # steward's summary, and the comment quoted from the view. It tries every id: an
-            # entry that could not be written leaves that comment unanswered, for the next
-            # steward, and the status says so.
-            ack_rework() {
-              local a sum bad=0
-              sum=$(jq -rn --arg s "$4" '$s | gsub("\\s+"; " ") | ltrimstr(" ") | .[0:200]')
-              [ -n "$sum" ] || sum="Taken to rework"
-              for a in $3; do
-                { printf 'Sent to the rework with the comments %s of this pass. What the loop understood: %s\n\n' "$3" "$sum"
-                  jq -r --arg a "$a" '.bodies[$a] // "(the comment could not be read)"' <<<"$2" | sed 's/^/> /'
-                } | logw "$1" human "$sum" - --ack "$a" >&2 || { echo "the ack of $a could not be written: it stays unanswered" >&2; bad=1; }
-              done
-              return "$bad"
-            }
-            # not_started <why>: the note of a request whose rework does not start, then
-            # the stuck record when the steward's pass changed nothing else.
-            not_started() {
-              printf 'A request routed to rework%s was not started: %s\nIts comments stay unanswered, so the next steward takes them up again.\n' \
-                "${ok:+ (comments $ok)}" "$1" | logw "$INPUTS_PR" note "Rework not started; its comments stay unanswered" - >&2 || exit 1
-              now=$(bash "$PACK_DIR/.shared/bin/pr-gate.sh" pr "$INPUTS_REPO" "$INPUTS_PR" | jq -r .evidence) || exit 1
-              if [ -n "$now" ] && [ "$now" = "$was" ]; then
-                bash "$PACK_DIR/.shared/bin/pr-gate.sh" mark-stuck "$INPUTS_REPO" "$INPUTS_PR" needs-answer "$now" || exit 1
-              fi
-              no "$1"
-            }
-            v=$(bash "$PACK_DIR/.shared/bin/pr-gate.sh" pr "$INPUTS_REPO" "$INPUTS_PR") || exit 1
-            [ "$(jq -r .ours <<<"$v")" = true ] || no "not the loop's PR: $(jq -r .why <<<"$v")"
-            ok=""
-            [ "$(jq -r .state <<<"$v")" = OPEN ] || not_started "the PR is $(jq -r .state <<<"$v"), not open"
-            ok=$(valid_acks "$v" "$acks")
-            [ -n "$ok" ] || not_started "the steward named none of the unanswered comments in acks"
-            why="already a draft"
-            if [ "$(jq -r .draft <<<"$v")" != true ]; then
-              gh pr ready "$INPUTS_PR" --repo "$INPUTS_REPO" --undo >&2 || not_started "gh pr ready --undo failed"
-              why="back in draft for the rework"
-            fi
-            ack_rework "$INPUTS_PR" "$v" "$ok" "$understood" || why="$why; an ack could not be written, so its comment comes back to the next steward"
-            jq -nc --arg w "$why" '{drafted: true, why: $w}'
-          output_format:
-            type: object
-            properties:
-              drafted: { type: boolean }
-              why: { type: string }
-            required: [drafted, why]
+            required: [route, request]
             additionalProperties: false
         - id: rework
           display: { label: "rework: the author agent" }
           command: rework
-          depends_on: [redraft]
+          depends_on: [steer]
           with:
             request: $steer.output.request
-          when: "$redraft.output.drafted == true"
+          when: "$steer.output.route == 'rework'"
           context: fresh
           model: ['@watchloop-agent', opus]
           settingSources: [project]
@@ -629,6 +449,10 @@ nodes:
             - "Bash(git push *:develop)"
             - "Bash(git push *:develop *)"
             - "Bash(git push *heads/develop*)"
+            - "Bash(gh pr ready:*)"
+            - "Bash(gh * pr ready *)"
+            - "Bash(gh api graphql*markPullRequestReadyForReview*)"
+            - "Bash(gh api graphql*convertPullRequestToDraft*)"
         - id: merge-base
           display: { label: "merge-base: the finisher agent" }
           command: merge-base
@@ -684,6 +508,10 @@ nodes:
             - "Bash(git push *:develop)"
             - "Bash(git push *:develop *)"
             - "Bash(git push *heads/develop*)"
+            - "Bash(gh pr ready:*)"
+            - "Bash(gh * pr ready *)"
+            - "Bash(gh api graphql*markPullRequestReadyForReview*)"
+            - "Bash(gh api graphql*convertPullRequestToDraft*)"
         - id: fix-only
           display: { label: "fix-only: the reviewer agent" }
           command: fix-only
@@ -739,6 +567,10 @@ nodes:
             - "Bash(git push *:develop)"
             - "Bash(git push *:develop *)"
             - "Bash(git push *heads/develop*)"
+            - "Bash(gh pr ready:*)"
+            - "Bash(gh * pr ready *)"
+            - "Bash(gh api graphql*markPullRequestReadyForReview*)"
+            - "Bash(gh api graphql*convertPullRequestToDraft*)"
         - id: split
           display: { label: "split: the finisher agent" }
           command: split
@@ -794,6 +626,10 @@ nodes:
             - "Bash(git push *:develop)"
             - "Bash(git push *:develop *)"
             - "Bash(git push *heads/develop*)"
+            - "Bash(gh pr ready:*)"
+            - "Bash(gh * pr ready *)"
+            - "Bash(gh api graphql*markPullRequestReadyForReview*)"
+            - "Bash(gh api graphql*convertPullRequestToDraft*)"
         - id: review
           display: { label: "review: the reviewer agent" }
           command: review
@@ -849,6 +685,10 @@ nodes:
             - "Bash(git push *:develop)"
             - "Bash(git push *:develop *)"
             - "Bash(git push *heads/develop*)"
+            - "Bash(gh pr ready:*)"
+            - "Bash(gh * pr ready *)"
+            - "Bash(gh api graphql*markPullRequestReadyForReview*)"
+            - "Bash(gh api graphql*convertPullRequestToDraft*)"
           output_format:
             type: object
             properties:
@@ -911,6 +751,10 @@ nodes:
             - "Bash(git push *:develop)"
             - "Bash(git push *:develop *)"
             - "Bash(git push *heads/develop*)"
+            - "Bash(gh pr ready:*)"
+            - "Bash(gh * pr ready *)"
+            - "Bash(gh api graphql*markPullRequestReadyForReview*)"
+            - "Bash(gh api graphql*convertPullRequestToDraft*)"
           output_format:
             type: object
             properties:
@@ -973,6 +817,10 @@ nodes:
             - "Bash(git push *:develop)"
             - "Bash(git push *:develop *)"
             - "Bash(git push *heads/develop*)"
+            - "Bash(gh pr ready:*)"
+            - "Bash(gh * pr ready *)"
+            - "Bash(gh api graphql*markPullRequestReadyForReview*)"
+            - "Bash(gh api graphql*convertPullRequestToDraft*)"
         - id: promote
           display: { label: "promote: pr.ready" }
           depends_on: [classify]
@@ -998,12 +846,12 @@ nodes:
             additionalProperties: false
         - id: next
           display: { label: "Back to the router, or the end" }
-          depends_on: [classify, steer, redraft, rework, merge-base, fix-only, split, review, fix, screenshot, promote]
+          depends_on: [classify, steer, rework, merge-base, fix-only, split, review, fix, screenshot, promote]
           trigger_rule: all_done
           bash: |
             # Where this pass of the flow went: back to the router (again), or to its end.
             set -u
-            leaves='[{"node":"classify","field":"stuck","value":"true","outcome":"stuck","next":"end"},{"node":"classify","field":"state","value":"skip","outcome":"done","next":"end"},{"node":"rework","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"redraft","field":"drafted","value":"false","outcome":"done","next":"end"},{"node":"steer","field":"route","value":"ticket","outcome":"again","next":"classify"},{"node":"steer","field":"route","value":"answered","outcome":"again","next":"classify"},{"node":"steer","field":"route","value":"none","outcome":"done","next":"end"},{"node":"classify","field":"state","value":"waiting","outcome":"done","next":"end"},{"node":"merge-base","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"fix-only","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"split","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"fix","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"review","field":"result","value":"unreviewable","outcome":"again","next":"classify"},{"node":"screenshot","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"promote","field":null,"value":null,"outcome":"done","next":"end"},{"node":"classify","field":"state","value":"needs-human","outcome":"done","next":"end"},{"node":"classify","field":"state","value":"unknown","outcome":"done","next":"end"}]'
+            leaves='[{"node":"classify","field":"stuck","value":"true","outcome":"stuck","next":"end"},{"node":"classify","field":"state","value":"skip","outcome":"done","next":"end"},{"node":"rework","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"steer","field":"route","value":"ticket","outcome":"again","next":"classify"},{"node":"steer","field":"route","value":"answered","outcome":"again","next":"classify"},{"node":"steer","field":"route","value":"none","outcome":"done","next":"end"},{"node":"classify","field":"state","value":"waiting","outcome":"done","next":"end"},{"node":"merge-base","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"fix-only","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"split","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"fix","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"review","field":"result","value":"unreviewable","outcome":"again","next":"classify"},{"node":"screenshot","field":null,"value":null,"outcome":"again","next":"classify"},{"node":"promote","field":null,"value":null,"outcome":"done","next":"end"},{"node":"classify","field":"state","value":"needs-human","outcome":"done","next":"end"},{"node":"classify","field":"state","value":"unknown","outcome":"done","next":"end"}]'
             jq -c --argjson leaves "$leaves" '
               ([.nodes[] | select(.node_id | startswith("pass.")) | .loop_group_path[-1].iteration] | max) as $it | [.nodes[] | select(.node_id | startswith("pass.")) | select(.loop_group_path[-1].iteration == $it) | .node_id |= ltrimstr("pass.")] as $ns
               | [$ns[] | select(.state == "failed") | .node_id] as $failed

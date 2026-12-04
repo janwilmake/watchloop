@@ -16,8 +16,7 @@
   then emptied
   gh pr list …                                      prs.json
   gh pr view <n> … --json headRefOid --jq .headRefOid
-  gh pr ready <n> … [--undo]                        pull.json and prs.json leave draft (or go back);
-                                                    exits 1, changing nothing, while ready-fails is not empty
+  gh pr ready <n> …                                 pull.json and prs.json leave draft
 
 A PR <n> with files of its own (pull-<n>.json, comments-<n>.json,
 reviews-<n>.json) is served from those: a case with more than one PR.
@@ -159,15 +158,10 @@ if args[:2] == ["pr", "list"]:
 if args[:2] == ["pr", "view"] and opt("--json") == "headRefOid":
     reply({"headRefOid": load(of("pull", args[2]))["head"]["sha"]})
 if args[:2] == ["pr", "ready"]:
-    fails = os.path.join(case, "ready-fails")
-    if os.path.exists(fails) and os.path.getsize(fails):
-        sys.stderr.write("fake-gh: GraphQL: could not convert the pull request to draft\n")
-        sys.exit(1)
-    draft = "--undo" in args
     p = load("pull.json")
-    p["draft"] = draft
+    p["draft"] = False
     save("pull.json", p)
-    save("prs.json", [dict(x, isDraft=draft) for x in load("prs.json")])
+    save("prs.json", [dict(x, isDraft=False) for x in load("prs.json")])
     sys.exit(0)
 sys.stderr.write("fake-gh: no reply for %s\n" % " ".join(args))
 sys.exit(1)

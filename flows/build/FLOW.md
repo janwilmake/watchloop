@@ -169,15 +169,13 @@ The units rely on a runtime that provides these:
   PR's draft state, `mergeable`, checks and body from the forge on the
   tick that acts on them, never from an old copy
   (`draft-means-something`, "When the forge cannot be read").
-- **The loop changes the draft state, never an agent.** The standing
-  rules forbid an agent to change the draft state of a PR it did not
-  open, whatever its task says. So where a unit says to re-draft or
-  promote, the runtime does it in a step with no model: the re-draft
-  of 2a between the answer to a comment and its rework, and the
-  promote of 2c. The comments routed to that rework are acked only
-  when the rework is about to run, by the runtime, never by the
-  agent: a rework that does not run leaves them unanswered, with a
-  `note`, for the next pass.
+- **Only the steward re-drafts, and only the PR it answers.** 2a
+  re-drafts a PR before its rework. On a target the steward does it,
+  under its own second standing rule (`briefs/standing-rules.md`),
+  which lets it put back in draft the one PR its task names and
+  nothing else. Every other agent's rule forbids
+  changing the draft state of a PR it did not open, and the promote of
+  2c is the runtime's, done in a step with no model.
 - **The unanswered comments**, found as `one-log-comment` defines them.
 - **A merge channel**, if the runtime takes merge orders: one that
   tells the person apart from every account the loop and its agents

@@ -108,8 +108,7 @@ needs-screenshot. Oldest PR first within a kind.
 
 #### Stacks
 
-**Stack order** — sort the layers bottom-up by their `base` and review and promote
-them in that order.
+**Stack order** — sort the layers bottom-up by their `base`: they are reviewed, and promoted by the runtime, in that order.
 
 **Restack** — the stack cannot merge even though every layer reads
 `MERGEABLE` with green CI. Restack the **whole** stack bottom-up in one
@@ -249,7 +248,7 @@ The settings, words and step labels this file uses, as the build flow's
 - **a tick** — one pass of the loop.
 - **the user** — the person who runs the loop.
 - **promote** — take a PR out of draft. Never an agent's work: the runtime does it, on the router's `ready` (2c).
-- **re-draft** — put a PR back in draft. Never an agent's work: the runtime does it, before a rework (2a).
+- **re-draft** — put a PR back in draft. Only the steward does, before a rework (2a), and only the PR its task names.
 - **the gate** — a cheap check, with no model call, that reads the forge and the tracker and says what work there is.
 - **the dispatcher** — the loop as it starts an agent. It picks the brief, fills in the brief's placeholders and hands the prompt to the spawner.
 - **a brief** — what the dispatcher puts in an agent's prompt. The briefs are the files in the build flow's `briefs/`.

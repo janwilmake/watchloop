@@ -41,6 +41,10 @@
 #                       is the head, or one whose summary starts "no code
 #                       fix:". A person looks; a push makes a new head, which
 #                       gets its two tries again.
+#                     - the PR was split into a stack (after the latest
+#                       review, a `split` entry and a later one that names a
+#                       layer as #<number>: see "Added for portability"
+#                       below). A person closes it.
 #   needs-answer      a person's comment or review on the PR has no ack:<id> in
 #                     an entry of the log (gate.sh's FEEDBACK, SKILL.md 2a, which
 #                     the tick handles before 2c)
@@ -118,6 +122,12 @@
 #     negated ("not indivisible", "isn't indivisible", "never indivisible"), is
 #     the split agent's answer "this is one indivisible change". It ends
 #     needs-split, and no later `split` entry starts it again.
+#   * A later `split` entry after the latest review's first one (that one asked
+#     for the split; the later one is the split agent's), whose summary names a
+#     layer as #<number>, means the PR is split, and its layers carry the work.
+#     A target's agents close no PR, so the original stays open: needs-human,
+#     for a person to close, and never needs-split again. (The reference's split
+#     agent closes it.)
 #   * A `screenshot` or `note` entry whose summary starts with "Not visual",
 #     written at the current head (its sha= starts the head sha), is the
 #     screenshot agent's answer "nothing a user sees changed". It ends
@@ -695,6 +705,8 @@ cap jq -c --argjson rules "$RULES" \
   | last_at($es; .k == "rework") as $rw
   | ([ $es[] | select(.k == "split" and (.sum | test("(?<!not )(?<!n\\x27t )(?<!never )\\bindivisible\\b"; "i"))) ] | length > 0) as $indivisible
   | last_at($es; .k == "split") as $sp
+  | ([ $es | to_entries[] | select(.value.k == "split" and .key > $rv) ]
+     | length >= 2 and (.[1:] | any(.value.sum | test("#[0-9]+")))) as $splitdone
   | ([ $es[] | select((.k == "screenshot" or .k == "note") and (.sum | test("^not visual"; "i"))
                      and .sha != "" and (.sha as $s | $h | startswith($s))) ] | last) as $notvisual
   | [ .files[] | select(test($ui)) | select(test($uiex) | not) ] as $uifiles
@@ -712,6 +724,7 @@ cap jq -c --argjson rules "$RULES" \
        elif $ci.v == "red" and ($citries | length) >= 2 then {s: "needs-human", r: "CI still red after two CI-fix tries at \($h[0:7]): \($ci.why)"}
        elif $ci.v == "red" then {s: "needs-mergeable", r: "ci red: \($ci.why)\(if ($citries | length) == 1 then " (one CI-fix try at this head so far)" else "" end)"} else empty end),
       (if $rv >= 0 and $rv > $rw and $fxe < $rv then {s: "needs-fix", r: "review entry without a fix entry after it"} else empty end),
+      (if ($indivisible | not) and $splitdone then {s: "needs-human", r: "split: the split agent wrote its split entry naming the layers; a person closes this PR, which is not split again"} else empty end),
       (if ($indivisible | not) and $sp >= 0 and $rv < $sp then {s: "needs-split", r: "split entry without a review after it"} else empty end),
       (if $rv < 0 then {s: "needs-review", r: ("no review entry in the log" + (if $indivisible then " (an indivisible split is in the log: review it, do not split again)" else "" end))}
        elif $rw > $rv then {s: "needs-review", r: "a rework entry after the latest review: the reworked code is unreviewed"} else empty end),

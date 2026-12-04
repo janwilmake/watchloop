@@ -205,6 +205,8 @@ t "an Indivisible split ends needs-split"           split-indivisible.json 0 nee
 t "the word indivisible anywhere in a split"        split-indivisible-word.json 0 needs-review false "do not split again"
 t "not indivisible keeps needs-split"               split-not-indivisible.json 0 needs-split false "split entry without a review"
 t "a split after an Indivisible one is ignored"     split-indivisible-then-split.json 0 needs-review false "do not split again"
+t "the split agent's entry after the ask: a person"  split-done.json 0 needs-human true "a person closes this PR"
+t "a later split entry that names no layer: split"  split-tried.json 0 needs-split false "split entry without a review"
 t "a conflict fix (merge entry) is no fix pass"      review-conflict-fix.json 0 needs-fix false "review entry without a fix"
 t "a rework after the review: needs-review"         review-fix-rework.json 0 needs-review false "a rework entry after the latest review"
 t "a rework before any fix pass: needs-review"       review-rework.json 0 needs-review false "a rework entry after the latest review"

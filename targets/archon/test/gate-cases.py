@@ -532,152 +532,61 @@ def nothing_case(work):
     ok("the steward runs only when held goes", "$held.output.go == true && $INPUTS.start == 'steer'" in text)
 
 
-def redraft_case(work):
-    print("# redraft: the re-draft before a rework is a node with no model")
+def steward_case(work):
+    print("# steward: only it re-drafts, and only the PR it answers; split")
     text = open(os.path.join(PACK, "build-pr", "build-pr.yaml"), encoding="utf-8").read()
     steer = open(os.path.join(PACK, "build-pr", "commands", "steer.md"), encoding="utf-8").read()
-    # The standing rules forbid any agent to change a draft state it did not set:
-    # a steward told to re-draft would not, and the rework would land on a ready PR.
-    for p in ("", "pr-comment-"):
-        ok("%sredraft runs on the steward's route rework, and the rework only on drafted = true" % p,
-           re.search(r"- id: %sredraft\n.*\n\s+depends_on: \[%ssteer\]\n\s+when: \"\$%ssteer\.output\.route == 'rework'\"\n\s+bash: \|"
-                     % (p, p, p), text) is not None
-           and re.search(r"- id: %srework\n(?:.*\n){2}\s+depends_on: \[%sredraft\]\n(?:.*\n){2}\s+when: \"\$%sredraft\.output\.drafted == true\""
-                         % (p, p, p), text) is not None, p)
-    ok("the steward is never told to re-draft, nor to ack a comment it routes to rework",
-       "gh pr ready --undo" not in steer and "re-draft it, write" not in steer
-       and "Never change a PR's draft state yourself." in steer
-       and "write no `human` entry for them" in steer and "in `acks`" in steer, steer[:300])
+    review = open(os.path.join(PACK, "build-pr", "commands", "review.md"), encoding="utf-8").read()
+    ok("no step re-drafts with no model: the steward routes rework straight to the rework agent",
+       "redraft" not in text and "pr.draft" not in text, "")
+    ok("the steward re-drafts its own PR before a rework, and writes one human entry per comment",
+       "first re-draft it (`gh pr ready --undo $INPUTS.pr`; your standing rule" in steer
+       and "write one `human` entry per comment" in steer, steer[:300])
+    ok("… and when the re-draft fails, a note, no ack, and no rework", "If the re-draft fails" in steer
+       and "write no `human` entry for those comments" in steer, "")
+    ok("the steward's standing rules: its own second rule, which lets it re-draft this PR only",
+       "You may put the loop's PR this task names back into draft before a rework" in steer
+       and "never change the draft state of a PR you did not open" not in steer, "")
+    ok("every other agent keeps the usual rule", "never change the draft state of a PR you did not open" in review
+       and "You may put the loop's PR" not in review, "")
+    # Every agent node but the steward is denied a change of draft state.
+    nodes = re.split(r"\n(?=\s+- id: )", text)
+    def node(nid):
+        return next((n for n in nodes if re.match(r"\s+- id: %s\n" % re.escape(nid), n)), "")
+    agents = ["pr-comment-rework", "rework", "merge-base", "fix-only", "split", "review", "fix", "screenshot"]
+    ok("the deny list: no agent but the steward may run gh pr ready",
+       all('"Bash(gh pr ready:*)"' in node(n) for n in agents) and text.count('"Bash(gh pr ready:*)"') == len(agents),
+       [n for n in agents if '"Bash(gh pr ready:*)"' not in node(n)])
+    ok("… and the steward may, for its re-draft", node("steer") != "" and '"Bash(gh pr ready:*)"' not in node("steer")
+       and '"Bash(gh pr ready:*)"' not in node("pr-comment-steer"), node("steer")[:200])
     skill = open(os.path.join(PACK, ".shared", "skills", "one-log-comment", "SKILL.md"), encoding="utf-8").read()
-    ok("… nor by the one-log-comment skill the agents read", "re-draft (`gh pr ready --undo" not in skill
-       and "write no `human` entry for them. The loop's redraft step (no model) re-drafts the PR, never you" in skill
-       and "in `understood`" in skill)
+    ok("the shared one-log-comment: 2a's re-draft is the steward's, under its own standing rule",
+       "re-draft (the steward's, under its own standing rule: `gh pr ready --undo <PR#>`)" in skill, "")
     for rel in ("build-pr/commands/steer.md", ".shared/skills/one-log-comment/SKILL.md"):
         t = open(os.path.join(PACK, rel), encoding="utf-8").read()
         ok("%s: no sentence points at the `invalid` paragraph it leaves out" % rel,
            "invalid` label on the same PR" not in t and "**The `invalid` label**" not in t)
     t = open(os.path.join(PACK, ".shared", "skills", "draft-means-something", "SKILL.md"), encoding="utf-8").read()
-    ok("draft-means-something: no agent is told to re-draft or promote (2b, 2b2, Terms)", "gh pr ready" not in t
+    ok("draft-means-something: no agent is told to re-draft or promote (2b, 2b2, Terms, stacks)", "gh pr ready" not in t
        and "2. Re-draft it: not in this flow, and never an agent's work." in t
        and "re-draft even when none can" not in t.replace("\n", " ")
-       and "is re-drafted first" not in t.replace("\n", " "))
+       and "is re-drafted first" not in t.replace("\n", " ")
+       and "review and promote them" not in t.replace("\n", " "))
     sp = open(os.path.join(PACK, "build-pr", "commands", "split.md"), encoding="utf-8").read()
     ok("split: the agent leaves the original PR open, as the deny list makes it", "Close the original" not in sp
        and "Leave the original PR open" in sp and "Bash(gh pr close" in text, "")
 
-    def gh_calls(c):
-        return [json.loads(l) for l in open(os.path.join(c.dir, "gh-calls"), encoding="utf-8") if l.strip()]
-
-    def log_body(c):
-        cs = json.load(open(os.path.join(c.dir, "comments.json"), encoding="utf-8"))
-        return "".join(x["body"] for x in cs if "<!-- 🌙 lo:night log -->" in x["body"])
-
-    def view(c):
-        code, v = c.gate("pr", REPO, str(c.number))
-        return v if isinstance(v, dict) else {}
-
-    def unanswered(c):
-        return [i for i in view(c).get("ids", "").split("-") if i]
-
-    def steer(acks, understood="Make the button blue"):
-        return {"steer": {"acks": acks, "understood": understood}}
-
-    c = Case(work, "redraft", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
-    v0 = view(c)
-    ids = unanswered(c)
-    first = v0.get("bodies", {}).get(ids[0], "") if ids else ""
-    ok("the case has a trusted person's unanswered comment, and pr-gate.sh gives its words",
-       len(ids) >= 1 and first != "", v0.get("bodies"))
-    code, out, err = c.run("build-pr", "redraft", outputs=dict(steer(" ".join(ids) + " 123"),
-                                                                classify={"evidence": v0["evidence"]}))
-    calls, body = gh_calls(c), log_body(c)
-    undo = next((i for i, a in enumerate(calls) if a[:2] == ["pr", "ready"] and "--undo" in a), None)
-    write = next((i for i, a in enumerate(calls) if a[:3] == ["api", "-X", "POST"] or a[:3] == ["api", "-X", "PATCH"]), None)
-    ok("redraft on the loop's open, promoted PR: back in draft, then an ack per comment routed to rework",
-       code == 0 and out.get("drafted") is True and json.load(open(os.path.join(c.dir, "pull.json")))["draft"] is True
-       and undo is not None and write is not None and undo < write
-       and all("ack:%s -->" % i in body for i in ids)
-       and "kind=note" not in body, "%s %s %s" % (out, err[-300:], body[-600:]))
-    ok("… each entry: what the steward understood, and the comment quoted",
-       "Make the button blue" in body and "> " + first.split("\n")[0] in body, body[-600:])
-    ok("… only for the unanswered comments: an id that is not one gets no ack", "ack:123" not in body
-       and "123 is not an unanswered comment" in err and unanswered(c) == [], err[-300:])
-
-    d = Case(work, "redraft-draft", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=True, start="steer")
-    ids = unanswered(d)
-    code, out, err = d.run("build-pr", "redraft", outputs=dict(steer(",".join(ids)), classify={"evidence": "x"}))
-    ok("redraft on a PR that is already a draft: no gh pr ready, and the acks", out.get("drafted") is True
-       and "already" in out.get("why", "") and not any(a[:2] == ["pr", "ready"] for a in gh_calls(d))
-       and unanswered(d) == [], "%s %s" % (out, err[-300:]))
-
-    # The gh-aw pattern: an ack is written only once the PR is a draft. A failed
-    # re-draft leaves the comment unanswered, with a note, for the next steward,
-    # and, when the steward's pass changed nothing else, the stuck record holds it.
-    f = Case(work, "redraft-fails", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
-    with open(os.path.join(f.dir, "ready-fails"), "w") as fh:
-        fh.write("1")
-    v0 = view(f)
-    ids = unanswered(f)
-    code, out, err = f.run("build-pr", "redraft", outputs=dict(steer(" ".join(ids)), classify={"evidence": v0["evidence"]}))
-    body = log_body(f)
-    ok("a failed gh pr ready --undo: no rework, a note, and the comment stays unanswered",
-       code == 0 and out.get("drafted") is False and "gh pr ready --undo failed" in out.get("why", "")
-       and "kind=note" in body and "Rework not started" in body and "ack:" not in body
-       and unanswered(f) == ids, "%s %s %s" % (out, err[-300:], body[-400:]))
-    ok("… and nothing else changed since the steward started: stuck at needs-answer, so no hourly steward",
-       "needs-answer" in (view(f).get("stuck_in") or []), view(f).get("stuck_in"))
-    e = Case(work, "redraft-fails-entry", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
-    with open(os.path.join(e.dir, "ready-fails"), "w") as fh:
-        fh.write("1")
-    v0 = view(e)
-    code, out, err = e.run("build-pr", "pr-comment-redraft",
-                           outputs={"pr-comment-steer": {"acks": " ".join(unanswered(e)), "understood": "x"},
-                                    "held": {"evidence": v0["evidence"]}})
-    ok("… from a comment's start: stuck at steer, which the held node reads", out.get("drafted") is False
-       and "steer" in (view(e).get("stuck_in") or []), "%s %s" % (out, view(e).get("stuck_in")))
-    g = Case(work, "redraft-fails-moved", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
-    with open(os.path.join(g.dir, "ready-fails"), "w") as fh:
-        fh.write("1")
-    code, out, err = g.run("build-pr", "redraft", outputs=dict(steer(" ".join(unanswered(g))),
-                                                               classify={"evidence": "an older evidence"}))
-    ok("… but not when the steward's pass changed something else (it answered another comment)",
-       out.get("drafted") is False and not view(g).get("stuck_in"), view(g).get("stuck_in"))
-
-    # An ack whose write fails: the others are still written, the rework still
-    # runs, and that comment comes back to the next steward.
-    w = Case(work, "redraft-ack-fails", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
-    w.edit("comments", lambda cs: cs + [{"id": 1000000010, "user": {"login": "acme-pm", "type": "User"},
-                                         "body": "And rename the label.", "created_at": "2026-12-01T09:00:00Z",
-                                         "updated_at": "2026-12-01T09:00:00Z", "author_association": "MEMBER"}])
-    ids = unanswered(w)
-    with open(os.path.join(w.dir, "ack-fails"), "w") as fh:
-        fh.write(ids[0])
-    code, out, err = w.run("build-pr", "redraft", outputs=dict(steer(" ".join(ids)), classify={"evidence": "x"}))
-    ok("an ack that cannot be written: the other is, the rework still runs, that comment stays unanswered",
-       len(ids) == 2 and code == 0 and out.get("drafted") is True and "an ack could not be written" in out.get("why", "")
-       and unanswered(w) == ids[:1], "%s %s %s" % (ids, out, err[-300:]))
-
-    n = Case(work, "redraft-noacks", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
-    ids = unanswered(n)
-    code, out, err = n.run("build-pr", "redraft", outputs=dict(steer("$(touch x) 99", "$(touch y)"),
-                                                               classify={"evidence": "x"}))
-    ok("acks that name no unanswered comment: no re-draft, a note, nothing acked, nothing run",
-       out.get("drafted") is False and "named none" in out.get("why", "")
-       and not any(a[:2] == ["pr", "ready"] for a in gh_calls(n)) and "kind=note" in log_body(n)
-       and unanswered(n) == ids and not os.path.exists(os.path.join(n.dir, "x"))
-       and not os.path.exists(os.path.join(n.dir, "y")), "%s %s" % (out, err[-300:]))
-
-    m = Case(work, "redraft-merged", "unanswered-comment.json", assoc={"acme-pm": "MEMBER"}, draft=False, start="steer")
-    m.edit("pull", lambda p: dict(p, state="closed", merged_at="2026-12-02T09:00:00Z"))
-    code, out, err = m.run("build-pr", "redraft", outputs=dict(steer(" ".join(ids)), classify={"evidence": "x"}))
-    ok("redraft on a merged PR: no, no gh pr ready, a note and no ack", out.get("drafted") is False
-       and "not open" in out.get("why", "") and not any(a[:2] == ["pr", "ready"] for a in gh_calls(m))
-       and "kind=note" in log_body(m) and "ack:" not in log_body(m), "%s %s" % (out, err[-300:]))
-    fk = Case(work, "redraft-fork", "fork.json", draft=False, start="steer")
-    code, out, err = fk.run("build-pr", "redraft", outputs=dict(steer("1"), classify={"evidence": "x"}))
-    ok("redraft on a PR that is not the loop's: no, and nothing written to it", out.get("drafted") is False
-       and "not the loop" in out.get("why", "")
-       and not any(a[:2] == ["api", "-X"] for a in gh_calls(fk)), "%s %s" % (out, err[-300:]))
+    # The split agent's own `split` entry after the reviewer's: the original is a
+    # person's to close, and no pass sends it to the split again.
+    c = Case(work, "split-done", "split-done.json", assoc={})
+    code, v, err = c.run("build-pr", "classify")
+    ok("a split original: needs-human, not needs-split", code == 0 and v.get("state") == "needs-human"
+       and "a person closes this PR" in v.get("reasons", ""), "%s %s" % (v, err))
+    out = run_next(c, v)
+    ok("… and the pass ends with no stage", out.get("stage", "") in ("", None) and out.get("outcome") != "split",
+       str(out))
+    code, out, err = c.run("build-sweep", "drafts")
+    ok("… and the drafts poll does not fire it", code == 0 and c.fired() == [], "%s %s" % (c.fired(), err))
 
 
 def protect_case(work):
@@ -753,7 +662,7 @@ def main(argv):
     notes_case(work)
     author_case(work)
     nothing_case(work)
-    redraft_case(work)
+    steward_case(work)
     protect_case(work)
     print("gate-cases: %s" % ("FAILED (%d)" % len(failures) if failures else "passed, %d cases" % passed[0]))
     return 1 if failures else 0

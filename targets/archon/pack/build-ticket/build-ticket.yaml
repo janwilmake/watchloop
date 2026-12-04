@@ -114,6 +114,10 @@ nodes:
       - "Bash(git push *:develop)"
       - "Bash(git push *:develop *)"
       - "Bash(git push *heads/develop*)"
+      - "Bash(gh pr ready:*)"
+      - "Bash(gh * pr ready *)"
+      - "Bash(gh api graphql*markPullRequestReadyForReview*)"
+      - "Bash(gh api graphql*convertPullRequestToDraft*)"
     output_format:
       type: object
       properties:

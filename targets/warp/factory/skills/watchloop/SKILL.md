@@ -25,7 +25,6 @@ from the PR's checkout, which the PR itself can change.
 | `wl classify <pr> [<run>]` | foreman | the router: classify-draft.sh through pr-gate.sh, plus `run`, `stuck`, `exhausted`, `busy` |
 | `wl comment-gate <pr> [<run>]` | foreman | may a comment start the steward: `{go, asks, run, why}` |
 | `wl promote <pr> <head> <run>` | foreman | `gh pr ready`, only on `ready` at that head |
-| `wl redraft <pr> <run> '<acks>'` (`understood` on stdin) | foreman | `gh pr ready --undo` before a rework, only on an open PR of the loop's; then the `human` entry of each id in `acks`, with `understood` and the comment quoted, or a `note` and no ack |
 | `wl release <pr> <run>` | foreman | the run lets go of the PR |
 | `wl sweep [<merged>]` | foreman | the next draft whose verdict names a stage and that no run holds: `{pr, state}` |
 

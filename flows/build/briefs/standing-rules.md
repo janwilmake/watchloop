@@ -43,10 +43,15 @@ A promoted restack layer stays promoted, and an adopted PR keeps the
 draft state its author gave it.
 
 <!-- added for portability, not in the reference -->
-No agent changes the draft state of a PR it did not open, so a re-draft
-or a promote that a unit asks for is the runtime's, done in a step with
-no model: the re-draft of 2a before a rework, and the promote of 2c
-(`FLOW.md`, "Runtime duties"). A runtime never tells an agent to do it.
+**On a target, a third kind gets its own second rule: the steward**, the
+stage that answers a person's comments (in the reference the tick does
+that itself, in 2a). 2a re-drafts the PR before its rework, so the
+steward, and no other agent, may put back in draft the one PR its task
+names. In place of the second rule:
+
+```text
+- Never merge a PR, never push to <BASE_BRANCH> or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open a draft. You may put the loop's PR this task names back into draft before a rework; never take a PR out of draft, and never change the draft state of any other PR: only the orchestrator promotes.
+```
 
 **A coding agent gets no web fetch or search, and no tool that sends to a
 customer**: it reads a ticket a customer's words may have written. It

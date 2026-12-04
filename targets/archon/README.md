@@ -90,6 +90,15 @@ These hold with no setting, on a public repository too.
   call with `gh auth token` or a bare `git push` with an upstream set pass the
   rules. The agents' copy of `draft-means-something` leaves out its merge
   procedure.
+- **Only the steward changes a draft state.** Every agent node but the
+  steward's also denies `gh pr ready` and the GraphQL calls that promote or
+  re-draft (`markPullRequestReadyForReview`, `convertPullRequestToDraft`). The
+  steward re-drafts its PR before a rework (2a), under its own second standing
+  rule ("You may put the loop's PR this task names back into draft …"), so its
+  node does not deny `gh pr ready`: a deny pattern cannot tell `--undo` from a
+  promote. Its rule and its prompt forbid the promote; `tools/build-target`
+  fails when an agent's text tells one to promote, close or merge a PR, or to
+  re-draft outside the steward's own rule. Promote is the `promote` node's.
 - **A node's output is data in a bash node.** A bash node takes another
   node's output field only as a whole assignment (`why=$held.output.why`).
   Archon quotes the value itself: a string in single quotes, each `'` as
@@ -255,7 +264,7 @@ What the flow asks for, and how the pack does it.
 | `to: classify` (the cycle) | the next iteration of a `loop_group` in the same run |
 | the router check | a `bash:` node running the pinned `classify-draft.sh` through `pr-gate.sh`; exit 2 or 3 is `unknown`, which ends the pass |
 | `promote` only at the verdict's head | a `bash:` node: reads the head again, `gh pr ready` only when it is the verdict's `head` |
-| `redraft` (`pr.draft`), between the steward's `route: rework` and the rework | a `bash:` node: `pr-gate.sh pr` reads the PR again; only an open PR of the loop's goes back in draft (`gh pr ready --undo`), and only `drafted: true` starts the rework. No agent changes a draft state: the standing rules forbid it, and the steward's prompt and skills say this node re-drafts. The steward writes no entry for the comments it routes to rework; it names them in `acks` and says in `understood`, in one line, what it took them to ask. This node writes their `human` entries with `--ack` once the PR is a draft, only for ids `pr-gate.sh` lists as unanswered: the summary is that line, the detail quotes the comment as `pr-gate.sh` read it. A PR that is not open, a failed `gh pr ready --undo` or no valid id writes a `note` and no ack, so the comments stay unanswered for the next steward; when nothing else on the PR changed since the steward started, it also writes the stuck record (at `steer` or `needs-answer`), so an hourly steward does not answer the same comment again until something moves. A PR that is not the loop's gets nothing |
+| the re-draft before a rework (2a) | the steward, as in the reference's tick: it re-drafts its PR (`gh pr ready --undo`), writes one `human` entry per comment, and answers `route: rework` with the words. When the re-draft fails it writes a `note`, no `human` entry, and route `none`: the comments stay unanswered for the next steward |
 | the standing rules on every prompt; refuse unfilled placeholders | appended to every command at build time; `tools/build-target` fails on a placeholder left |
 | the record (one log comment) | `lo-log.sh` from the pinned core; Archon keeps no state the next run needs but the stuck record, which only holds a PR back |
 | fresh PR state before a promote | every iteration starts with the router, which reads the forge |
@@ -300,14 +309,12 @@ What the flow asks for, and how the pack does it.
   the hour; a steward's start with nothing left to answer runs no agent
   (outcome `stopped`); the log author's own plain comment is a request; a
   note that copies a stuck record neither holds nor releases a PR; the
-  `redraft` node puts the PR back in draft and only then acks the unanswered
-  comments the steward named, each with its line and the comment quoted, and
-  on a failed `gh pr ready --undo`, a merged PR or no valid id writes a note
-  and no ack (and the stuck record, when nothing else changed; not when the
-  steward's pass changed something); an ack whose write fails leaves only
-  that comment unanswered, and the rework still runs; acks and a line holding
-  `$(…)` run nothing; a fork's PR gets nothing; a pack built with `--protect`
-  denies that branch too.
+  steward routes rework straight to the rework node, re-drafts under its own
+  second standing rule, which no other agent's prompt carries, and every other
+  agent node denies `gh pr ready`; a split original whose split agent wrote
+  its entry is `needs-human`, and neither the pass nor the drafts poll sends
+  it to the split again; a pack built with `--protect` denies that branch
+  too.
 - `targets/shared/test/tracker-linear.test.py`, offline: `tracker-linear` against a stub of
   Linear's API: the order of `list`, every page past 250, a claim that a
   person beats between the reads, https only.
