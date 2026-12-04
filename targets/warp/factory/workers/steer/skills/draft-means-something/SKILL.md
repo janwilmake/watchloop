@@ -18,7 +18,7 @@ PR would fight the first.
 For each promoted PR that stopped being mergeable or went red:
 
 1. **Skip it if a live agent holds its branch.**
-2. `gh pr ready --undo <PR#>`.
+2. Re-draft it: not in this flow, and never an agent's work.
 3. Record it as `needs-mergeable`.
 4. **Dispatch the fix when an agent can start.** Steps 1–3 need no agent:
    re-draft even when none can. The agent logs a
@@ -56,8 +56,8 @@ for needs-mergeable (never `fix`: 2c counts a `fix` entry as the review's fix
 pass). On an
 adopted PR the agent changes only what the conflict needs and keeps the
 person's commits; the rest of the adopted-PR rule holds (no promote, re-draft,
-merge, close or retitle). A promoted PR goes through 2b as well, so it is
-re-drafted first.
+merge, close or retitle). A promoted PR goes through 2b as well, which is not in this flow: no agent
+re-drafts it.
 
 #### 2c — Finish the drafts
 
@@ -253,7 +253,8 @@ The settings, words and step labels this file uses, as the build flow's
 - **a tick** — one pass of the loop.
 - **the user** — the person who runs the loop.
 - **promote** — take a PR out of draft (`gh pr ready`).
-- **re-draft** — put a PR back in draft (`gh pr ready --undo`).
+- **re-draft** — put a PR back in draft. Never an agent's work: the runtime
+  does it, before a rework (2a).
 - **the gate** — a cheap check, with no model call, that reads the forge and the tracker and says what work there is.
 - **the dispatcher** — the loop as it starts an agent. It picks the brief, fills in the brief's placeholders and hands the prompt to the spawner.
 - **a brief** — what the dispatcher puts in an agent's prompt. The briefs are the files in the build flow's `briefs/`.

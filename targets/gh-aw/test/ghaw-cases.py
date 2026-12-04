@@ -1223,7 +1223,28 @@ def output_case(work, repo):
     ok("a rework verdict on a merged PR: no re-draft, no rework, the note says why",
        not m.runs() and not any(a[:2] == ["pr", "ready"] for a in m.calls())
        and [x for x in summaries(m) if x.startswith("Request not started")], "%s %s" % (m.calls(), err[-300:]))
+    # An ack is written only once the PR is a draft: a failed re-draft leaves the
+    # comment unanswered, with a note, for the next steward.
+    r = Case(work, "output-steer-undo-fails", "unanswered-comment.json", repo, assoc={"acme-pm": "MEMBER"}, draft=False)
+    with open(os.path.join(r.dir, "ready-fails"), "w") as fh:
+        fh.write("1")
+    ids = [i for i in r.gate_view().get("ids", "").split("-") if i]
+    f = r.agent_output([{"type": "log_entry", "kind": "human", "summary": "Make it blue", "detail": "x", "ack": "1000000003"},
+                        {"type": "verdict", "route": "rework", "request": "Make it blue.", "acks": "1000000003"}])
+    r.wl("from-output", "log-entry", "steer", r.number, f)
+    code, out, err = r.wl("from-output", "verdict", "steer", r.number, f, extra={"WL_NOW": iso(0)})
+    ok("a failed gh pr ready --undo: no rework, a note, and the comment stays unanswered",
+       "1000000003" in ids and not r.runs() and r.load("pull")["draft"] is False
+       and [x for x in summaries(r) if x.startswith("Request not started")]
+       and not any("ack:1000000003" in c["body"] for c in log_comments(r))
+       and [i for i in r.gate_view().get("ids", "").split("-") if i] == ids, "%s %s" % (summaries(r), err[-300:]))
     steer = open(os.path.join(OWN, ".github", "workflows", "watchloop-steer.md"), encoding="utf-8").read()
+    for w in ("steer", "merge-base", "review", "fix-only", "split", "screenshot"):
+        t = open(os.path.join(OWN, ".github", "workflows", "watchloop-%s.md" % w), encoding="utf-8").read()
+        ok("watchloop-%s.md: 2b is not in this flow, no agent re-drafts, and no sentence points at a dropped paragraph" % w,
+           "ready --undo" not in t and "verdict` job, not yours here" not in t
+           and "invalid` label on the same PR" not in t
+           and ("2. Re-draft it: not in this flow, and never an agent's work." in t or "#### 2b — De-gate" not in t), w)
     # The standing rules forbid any agent to change a draft state it did not set:
     # a steward told to re-draft would not, and the rework would land on a ready PR.
     ok("the steward has no re-draft tool and is never told to re-draft",

@@ -255,7 +255,7 @@ What the flow asks for, and how the pack does it.
 | `to: classify` (the cycle) | the next iteration of a `loop_group` in the same run |
 | the router check | a `bash:` node running the pinned `classify-draft.sh` through `pr-gate.sh`; exit 2 or 3 is `unknown`, which ends the pass |
 | `promote` only at the verdict's head | a `bash:` node: reads the head again, `gh pr ready` only when it is the verdict's `head` |
-| `redraft` (`pr.draft`), between the steward's `route: rework` and the rework | a `bash:` node: `pr-gate.sh pr` reads the PR again; only an open PR of the loop's goes back in draft (`gh pr ready --undo`), and only `drafted: true` starts the rework. No agent changes a draft state: the standing rules forbid it, and the steward's prompt and skills say this node re-drafts |
+| `redraft` (`pr.draft`), between the steward's `route: rework` and the rework | a `bash:` node: `pr-gate.sh pr` reads the PR again; only an open PR of the loop's goes back in draft (`gh pr ready --undo`), and only `drafted: true` starts the rework. No agent changes a draft state: the standing rules forbid it, and the steward's prompt and skills say this node re-drafts. The steward writes no entry for the comments it routes to rework; it names them in `acks`, and this node writes their `human` entries with `--ack` once the PR is a draft, only for ids `pr-gate.sh` lists as unanswered. A PR that is not open, a failed `gh pr ready --undo` or no valid id writes a `note` and no ack, so the comments stay unanswered for the next steward |
 | the standing rules on every prompt; refuse unfilled placeholders | appended to every command at build time; `tools/build-target` fails on a placeholder left |
 | the record (one log comment) | `lo-log.sh` from the pinned core; Archon keeps no state the next run needs but the stuck record, which only holds a PR back |
 | fresh PR state before a promote | every iteration starts with the router, which reads the forge |
@@ -285,7 +285,7 @@ What the flow asks for, and how the pack does it.
 | --- | --- |
 | a merge channel (a person's order, e.g. in Slack, from `MERGE_LIST`) | nothing in the pack can tell a person apart from the accounts the loop posts through, so it never merges. Archon's attention queue answered by a signed-in person could be one later |
 | Step 5: report what landed | no report of merged PRs, promotions or stuck PRs is sent or written; `archon workflow runs` and `archon workflow attention` are where a person reads them |
-| 2b (re-draft a promoted PR), 2b2 on promoted PRs, 2e (adopted PRs), restack, the `invalid` label | not in the flow (`flow.yaml`, `not_in_flow`): `classify-draft.sh` skips promoted PRs. The agents' copies of the skills leave out the `invalid` paragraph |
+| 2b (re-draft a promoted PR), 2b2 on promoted PRs, 2e (adopted PRs), restack, the `invalid` label | not in the flow (`flow.yaml`, `not_in_flow`): `classify-draft.sh` skips promoted PRs. The agents' copies of the skills leave out the `invalid` paragraph and the sentence of 2a that points at it, and say that 2b's re-draft is not in this flow |
 | `needs-human` and `waiting` told to a person | the pass ends; nothing is sent (no messages). The PR body and log say what the person owes |
 
 ## Verified
@@ -299,8 +299,11 @@ What the flow asks for, and how the pack does it.
   review leave it in force; an unchanged draft keeps its delivery id within
   the hour; a steward's start with nothing left to answer runs no agent
   (outcome `stopped`); the log author's own plain comment is a request; a
-  note that copies a stuck record neither holds nor releases a PR; a
-  pack built with `--protect` denies that branch too.
+  note that copies a stuck record neither holds nor releases a PR; the
+  `redraft` node puts the PR back in draft and only then acks the unanswered
+  comments the steward named, and on a failed `gh pr ready --undo`, a merged
+  PR or no valid id writes a note and no ack; a pack built with `--protect`
+  denies that branch too.
 - `targets/shared/test/tracker-linear.test.py`, offline: `tracker-linear` against a stub of
   Linear's API: the order of `list`, every page past 250, a claim that a
   person beats between the reads, https only.
