@@ -188,7 +188,10 @@ comments.
 PRs, from the last 14 days and after `LO_FEEDBACK_SINCE`, with no `ack:<id>`
 for it in the log. Each gets one `human` entry that quotes it, even when it
 needs no work. An open PR is reworked when the comment asks for a change;
-on a merged or closed one, such a comment becomes a ticket. The reference
+on a merged or closed one, such a comment becomes a ticket. On the
+targets, the entry of a comment sent to rework is written only once the PR
+is back in draft. When it cannot be re-drafted, a `note` says why, and the
+comment stays unanswered until the next pass takes it up. The reference
 and the router count the logins in `LO_FEEDBACK_LOGINS`, or else the repo's
 owners, members and collaborators. A comment is the loop's own only when
 the loop's login wrote it with a `🌙` outside a quote; the router also
