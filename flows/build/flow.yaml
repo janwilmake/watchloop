@@ -1,0 +1,396 @@
+# The build flow as an engine sees it: stages, their verdicts, how a verdict
+# routes, what starts a stage, and where the state lives. Schema flow/v1,
+# checked by tools/check-flow. The procedure is not here: it is in the briefs
+# and skills beside this file, which every stage names. A runtime target is
+# built from this file (tools/build-target) and owes the duties at the end.
+#
+# Every path is relative to this folder; `../../` reaches the repository root.
+
+flow: watchloop.build
+format: flow/v1
+description: |-
+  A ready ticket becomes a draft pull request that leaves draft only on
+  evidence: a review entry, a fix entry after it, a screenshot when a user can
+  see the change, no conflict, and green CI. A person's comment steers it. A
+  person decides every merge.
+
+# The settings of FLOW.md, by the names a target uses. `setting` is the row of
+# FLOW.md's settings table; every row has one param.
+params:
+  repo:
+    setting: REPO
+    description: the repository the agents work in, as owner/name
+  base_branch:
+    setting: BASE_BRANCH
+    default: main
+    description: branch to cut from and target
+  tracker_team:
+    setting: TRACKER_TEAM
+    description: the tracker's team
+  ticket_prefix:
+    setting: TICKET_PREFIX
+    description: ticket id prefix, e.g. ENG
+  assignee_tiers:
+    setting: ASSIGNEE_TIER_1/2
+    description: preferred and fallback assignee; only these are taken
+  assignee_tier_ids:
+    setting: ASSIGNEE_TIER_1/2_ID
+    description: the same assignees by tracker user id
+  allow_unassigned:
+    setting: ALLOW_UNASSIGNED
+    default: '0'
+    description: 1 to also take unassigned tickets
+  allow_backlog:
+    setting: ALLOW_BACKLOG
+    default: '0'
+    description: 1 to fall to Backlog when Todo is empty
+  owner:
+    setting: OWNER
+    default: ''
+    description: the tag in the marker; required when two loops share one repo
+  feedback_since:
+    setting: FEEDBACK_SINCE
+    description: nothing older is read as feedback
+  feedback_logins:
+    setting: FEEDBACK_LOGINS
+    default: ''
+    description: logins whose comments steer the loop; empty means the repository's owner, members and collaborators
+  adopt_authors:
+    setting: ADOPT_AUTHORS
+    default: ''
+    description: logins whose PRs the loop looks after (2e)
+  adopt_since:
+    setting: ADOPT_SINCE
+    description: only their PRs created after this count (2e)
+  required_check:
+    setting: REQUIRED_CHECK
+    description: name prefix of the CI check that proves the workflow ran
+  merge_list:
+    setting: MERGE_LIST
+    default: ''
+    description: the people who may order a merge on the merge channel; empty means never merge
+
+skills:
+  - skills/ticket-intake
+  - skills/one-log-comment
+  - skills/draft-means-something
+
+# Appended to every agent's prompt by the spawner (FLOW.md, Runtime duties).
+standing_rules: briefs/standing-rules.md
+
+# One agent definition each. A stage names its role and its brief section.
+roles:
+  author:
+    description: writes the code and opens the draft; never reviews it
+    skills: []
+  reviewer:
+    description: reviews a draft it did not write, in a fresh context, then makes the one fix pass
+    skills: [one-log-comment]
+  finisher:
+    description: the other passes on a draft; changes nothing but what its pass names
+    skills: [one-log-comment, draft-means-something]
+  steward:
+    description: an agent acting for the loop on a person's comment (2a); writes no code
+    skills: [one-log-comment, draft-means-something]
+
+# Where the flow's state lives. Every stage leaves evidence here, and the
+# checks read it back, so any target can resume any PR from the forge.
+record:
+  pr_log:
+    contract: skills/one-log-comment/SKILL.md
+    section: 2a — Act on what a person said
+    reference_writer: ../../lo-log.sh
+    marker: '<!-- 🌙 lo:{owner} log -->'
+    entry: '<!-- 🌙 lo:{owner} entry kind={kind} at={at} sha={sha} -->'
+    kinds: [review, fix, merge, ci, rework, human, adopt-review, split, restack, note]
+
+# Deterministic programs: no model, JSON on stdout, the verdict a switch reads.
+checks:
+  classify-draft:
+    run: ../../checks/classify-draft.sh {repo} {pr}
+    pinned: true
+    readme: ../../checks/README.md
+    rule: skills/draft-means-something/SKILL.md
+    rule_section: 2c — Finish the drafts
+    env:
+      LO_BASE: base_branch
+      LO_OWNER: owner
+      LO_REQUIRED_CHECK: required_check
+      LO_FEEDBACK_LOGINS: feedback_logins
+      LO_FEEDBACK_SINCE: feedback_since
+    unknown_exits: [2, 3]
+    # The answer an agent may give instead of the work, in the exact shape the
+    # check reads (checks/README.md, "What each state asks the caller to do").
+    answers:
+      needs-split: a `split` entry whose summary starts `Indivisible:` and gives the reason, when the change cannot be cut into layers
+      needs-screenshot: a `note` entry whose summary starts `Not visual:` and gives the reason, when nothing a user sees changed; the log writer records the head, and only an entry at the current head counts
+    verdict:
+      state:
+        enum: [skip, needs-answer, waiting, needs-mergeable, needs-fix, needs-split, needs-review, needs-screenshot, ready, needs-human, unknown]
+      held:
+        type: boolean
+      head:
+        type: string
+      reasons:
+        type: string
+
+# What starts a stage. Sources are abstract; a target maps each to its own
+# event or, without one, to a poll.
+triggers:
+  ticket-ready:
+    source: tracker
+    event: issue.ready
+    rule: skills/ticket-intake/SKILL.md
+    rule_section: 2d — Start a new ticket
+    poll: 60s
+    start: claim
+    with:
+      ticket: issue.identifier
+  pr-comment:
+    source: forge
+    event: pr.commented
+    poll: 60s
+    start: steer
+    with:
+      pr: pr.number
+  checks-completed:
+    source: forge
+    event: checks.completed
+    start: classify
+    with:
+      pr: pr.number
+  sweep:
+    source: schedule
+    every: 30m
+    start: classify
+    with:
+      pr: each-open-draft
+
+stages:
+  claim:
+    action: ticket.claim
+    rule: skills/ticket-intake/SKILL.md
+    rule_section: Step 3 — claim before spawning
+    inputs: [ticket]
+    verdict:
+      claimed:
+        type: boolean
+      branch:
+        type: string
+    to:
+      switch: claimed
+      cases:
+        true: implement
+        false: end
+
+  implement:
+    role: author
+    context: fresh
+    brief: briefs/implement.md
+    section: The prompt to send
+    inputs: [ticket, branch]
+    verdict:
+      outcome:
+        enum: [pr-opened, no-pr]
+      pr:
+        type: integer
+    to:
+      switch: outcome
+      cases:
+        pr-opened: classify
+        no-pr: end
+
+  # The router. Every PR trigger and every stage on a PR comes back here.
+  classify:
+    check: classify-draft
+    inputs: [pr]
+    to:
+      switch: state
+      cases:
+        skip: end
+        needs-answer: steer
+        waiting: end
+        needs-mergeable: merge-base
+        needs-fix: fix-only
+        needs-split: split
+        needs-review: review
+        needs-screenshot: screenshot
+        ready: promote
+        needs-human: end
+        unknown: end
+
+  # 2a: re-draft an open PR, one human entry with --ack, then rework, a
+  # ticket, or the answer alone. A comment never orders a merge.
+  steer:
+    role: steward
+    context: fresh
+    brief: skills/one-log-comment/SKILL.md
+    section: 2a — Act on what a person said
+    inputs: [pr]
+    leaves: human
+    verdict:
+      route:
+        enum: [rework, ticket, answered, none]
+      request:
+        type: string
+    to:
+      switch: route
+      cases:
+        rework: rework
+        ticket: classify
+        answered: classify
+        none: end
+
+  rework:
+    role: author
+    context: fresh
+    brief: briefs/rework.md
+    section: Changes to the implement prompt
+    inputs: [pr, request]
+    leaves: rework
+    to: classify
+
+  review:
+    role: reviewer
+    context: fresh
+    brief: briefs/review.md
+    section: needs-review
+    until: Then **one** fix pass
+    inputs: [pr]
+    leaves: review
+    verdict:
+      result:
+        enum: [reviewed, unreviewable]
+      blockers:
+        type: integer
+    to:
+      switch: result
+      cases:
+        reviewed: fix
+        unreviewable: classify
+
+  # Exactly one pass: classify never says needs-fix again after a fix entry.
+  fix:
+    role: reviewer
+    context:
+      continue: review
+    brief: briefs/review.md
+    section: needs-review
+    from: Then **one** fix pass
+    inputs: [pr]
+    leaves: fix
+    verdict:
+      fixed:
+        type: integer
+      left:
+        type: integer
+    to: classify
+
+  fix-only:
+    role: reviewer
+    context: fresh
+    brief: briefs/review.md
+    section: needs-fix
+    inputs: [pr]
+    leaves: fix
+    to: classify
+
+  merge-base:
+    role: finisher
+    context: fresh
+    brief: briefs/finish-draft.md
+    section: needs-mergeable
+    inputs: [pr]
+    leaves: merge
+    to: classify
+
+  split:
+    role: finisher
+    context: fresh
+    brief: briefs/finish-draft.md
+    section: needs-split
+    inputs: [pr]
+    leaves: split
+    to: classify
+
+  screenshot:
+    role: finisher
+    context: fresh
+    brief: briefs/finish-draft.md
+    section: needs-screenshot
+    inputs: [pr]
+    leaves: note
+    to: classify
+
+  # The only place a PR leaves draft: on classify's `ready`, and only while
+  # the head is still the one the verdict was made on.
+  promote:
+    action: pr.ready
+    rule: skills/draft-means-something/SKILL.md
+    rule_section: 2c — Finish the drafts
+    inputs: [pr, head]
+    to: end
+
+# A person decides every merge, on a channel that tells the person apart from
+# every account the loop posts through. No stage merges.
+merge:
+  by: person-order
+  rule: skills/draft-means-something/SKILL.md
+  rule_section: Merge on a person's order
+  never_via: [pr-comment, pr-body, ticket]
+
+end:
+  handoff: person
+  never: [merge, close, approve]
+
+# Steps of the core this file does not route yet, and why. A target names
+# each in its capability table.
+not_in_flow:
+  - step: 2b
+    why: no deterministic check reads a promoted PR yet; classify-draft skips it
+  - step: 2b2
+    why: covered for drafts by classify (needs-mergeable); promoted and adopted PRs wait for 2b and 2e
+  - step: 2e
+    why: adopted PRs need their own check (needs mergeable, ci, review)
+  - step: restack
+    why: a finished stack that cannot merge is read on promoted PRs, like 2b
+  - step: invalid-label
+    why: the `invalid` reclaim (2a) is not read by classify-draft
+    # A target leaves this paragraph out of every agent's copy.
+    drop: skills/one-log-comment/SKILL.md
+    paragraph: '**The `invalid` label**'
+    # Sentences elsewhere in that file that point at the paragraph: left out too.
+    mentions:
+      - 'An `invalid` label on the same PR (below) joins that one rework: its reclaim and the feedback are one dispatch.'
+
+# FLOW.md "Runtime duties": every duty has a holder. `by` is a part of this
+# file (stages.<s>, checks.<c>, record.<r>, roles, standing_rules, merge,
+# triggers) or `runtime`, with what the runtime must do.
+duties:
+  - duty: One agent per PR at a time
+    by: runtime
+    note: a target holds one lock per PR, from dispatch until the agent ends, across every stage that can start on it
+  - duty: The log writer
+    by: record.pr_log
+  - duty: The spawner
+    by: standing_rules
+    note: every role stage gets the standing rules appended; a target refuses an unfilled placeholder
+  - duty: A fresh context for the reviewer
+    by: stages.review
+  - duty: Fresh PR state before any promote, re-draft or merge
+    by: checks.classify-draft
+    note: promote also re-reads the head and acts only when it is the verdict's head
+  - duty: Only the steward re-drafts, and only the PR it answers
+    by: standing_rules
+    note: the steward re-drafts the loop's PR before its rework (2a) under its own second standing rule; every other agent's rule forbids changing the draft state of a PR it did not open, and promote (pr.ready) is the runtime's
+  - duty: The unanswered comments
+    by: checks.classify-draft
+    note: on drafts as needs-answer; on promoted, merged and closed PRs the steer stage applies the definition in one-log-comment
+  - duty: A merge channel
+    by: merge
+  - duty: The agent's tools
+    by: runtime
+    note: tracker read access, a browser for screenshots, an upload tool for attachments, a media tool
+  - duty: A tick that keeps nothing in its head
+    by: record.pr_log
+    note: the claim is the ticket status; the rest is the log comment and the draft flag, read again by classify

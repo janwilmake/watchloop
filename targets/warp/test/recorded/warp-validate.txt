@@ -1,0 +1,43 @@
+# python3 scripts/validate_factory_files.py (warpdotdev/warp-factory-examples e37a1a9), WARP_API_KEY unset, 2026-12-03
+## targets/warp/factory
+{
+  "validated": true,
+  "valid": true,
+  "schema_version": "v1alpha1",
+  "disclosure": "Validated with the warp-server parser for v1alpha1; state-dependent apply checks were not run.",
+  "problems": [],
+  "deferred_resolutions": [
+    {
+      "field": "triggers[0].filter.states",
+      "kind": "linear_name_alias",
+      "path": "automations/ticket-ready/automation.md"
+    },
+    {
+      "field": "triggers[0].filter.teams",
+      "kind": "linear_name_alias",
+      "path": "automations/ticket-ready/automation.md"
+    }
+  ]
+}
+exit 0
+## targets/warp/example/blueprint-script-gate
+{
+  "validated": true,
+  "valid": true,
+  "schema_version": "v1alpha1",
+  "disclosure": "Validated with the warp-server parser for v1alpha1; state-dependent apply checks were not run.",
+  "problems": [],
+  "deferred_resolutions": []
+}
+exit 0
+## check_conventions.py --root <a copy holding examples/blueprint-script-gate>
+Conventions OK: structure, example links, and terminology.
+exit 0
+## a --set build with assignee_tier_ids and feedback_logins (two Linear triggers, the comment automation)
+<build>: factory files are valid.
+Validated with the warp-server parser for v1alpha1; state-dependent apply checks were not run.
+  deferred: automations/ticket-ready/automation.md triggers[0].filter.states (linear_name_alias) is resolved when the plan is applied
+  deferred: automations/ticket-ready/automation.md triggers[0].filter.teams (linear_name_alias) is resolved when the plan is applied
+  deferred: automations/ticket-ready/automation.md triggers[1].filter.states (linear_name_alias) is resolved when the plan is applied
+  deferred: automations/ticket-ready/automation.md triggers[1].filter.teams (linear_name_alias) is resolved when the plan is applied
+exit 0

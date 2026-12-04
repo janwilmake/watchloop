@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""A `gh` for feedback-cross.py: serves one PR from the files of $GATE_CASE.
+
+  gh api user [--jq .login]                 $GATE_LOGIN
+  gh api repos/<r>/pulls/<n>                pull.json
+  gh api repos/<r>/issues/<n>/comments…     comments.json
+  gh api repos/<r>/pulls/<n>/reviews…       reviews.json
+  gh api repos/<r>/pulls/<n>/comments…      line-comments.json
+  gh api graphql … (lastEditedAt)           each comment's last_edited_at, from comments.json;
+                                            refused, as GraphQL does, when -F makes owner or
+                                            name a number or a boolean
+
+Anything else exits 1: the test reaches no network and no repository, and
+writes nothing.
+"""
+import json
+import os
+import re
+import sys
+
+case = os.environ["GATE_CASE"]
+args = sys.argv[1:]
+
+
+def serve(name):
+    with open(os.path.join(case, name), encoding="utf-8") as f:
+        sys.stdout.write(f.read())
+    sys.exit(0)
+
+
+if args[:2] == ["api", "user"]:
+    print(os.environ.get("GATE_LOGIN", "acme-dev"))
+    sys.exit(0)
+if args[:2] == ["api", "graphql"]:
+    # pr-gate.sh's read of when each comment was last edited: a comment's
+    # last_edited_at, or, when it has none, its updated_at if that differs
+    # from created_at (how the recorded REST replies show an edit).
+    # Typed as gh types them: -F turns a number, true, false or null into that
+    # JSON value, -f keeps a string; GraphQL refuses anything but a string
+    # for owner and name (String!).
+    for flag, kv in zip(args, args[1:]):
+        k, _, v = kv.partition("=")
+        if flag == "-F" and k in ("owner", "name") and (re.fullmatch(r"-?\d+", v) or v in ("true", "false", "null")):
+            sys.stderr.write("gh: Variable $%s of type String! was provided invalid value (HTTP 200)\n" % k)
+            sys.exit(1)
+    with open(os.path.join(case, "comments.json"), encoding="utf-8") as f:
+        cs = json.load(f)
+    nodes = [{"databaseId": c["id"],
+              "lastEditedAt": c["last_edited_at"] if "last_edited_at" in c else
+              (c.get("updated_at") if c.get("updated_at") and c.get("updated_at") != c.get("created_at") else None)}
+             for c in cs]
+    json.dump({"data": {"repository": {"pullRequest": {"comments": {
+        "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}}, sys.stdout)
+    sys.exit(0)
+if args[:1] == ["api"] and len(args) > 1:
+    path = args[1]
+    if re.fullmatch(r"repos/[^/]+/[^/]+/pulls/\d+", path):
+        serve("pull.json")
+    if re.match(r"repos/[^/]+/[^/]+/issues/\d+/comments(\?|$)", path):
+        serve("comments.json")
+    if re.match(r"repos/[^/]+/[^/]+/pulls/\d+/reviews(\?|$)", path):
+        serve("reviews.json")
+    if re.match(r"repos/[^/]+/[^/]+/pulls/\d+/comments(\?|$)", path):
+        serve("line-comments.json")
+sys.stderr.write("fake-gh: no reply for %s\n" % " ".join(args))
+sys.exit(1)

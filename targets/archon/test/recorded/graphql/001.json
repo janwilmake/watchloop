@@ -1,0 +1,117 @@
+{
+ "data": {
+  "repository": {
+   "defaultBranchRef": {
+    "name": "main"
+   },
+   "pullRequest": {
+    "number": 101,
+    "state": "OPEN",
+    "isDraft": true,
+    "isCrossRepository": false,
+    "mergeable": "MERGEABLE",
+    "author": {
+     "login": "sandbox-bot",
+     "__typename": "User"
+    },
+    "body": "Ticket: ENG-42\n\ud83c\udf19 lo:sandbox opened by the nightly orchestrator. Not seen by a human. Read the Decisions section before merging.\n\n\u2705 Merges alone.\n\n<details><summary><b>Problem</b> (no slugify helper)</summary>\n\n`widgets.text` has no way to turn a title such as `Hello, World!` into a slug such as `hello-world`, so callers have nothing shared to use. Ticket: ENG-42.\n\n</details>\n\n<details><summary><b>Solution</b> (add slugify)</summary>\n\n`widgets.text.slugify(s)` keeps the runs of ASCII letters and digits, lower-cases them and joins them with one `-`, so neither end has a `-`.\n\n- Non-ASCII characters act as separators: `caf\u00e9 au lait` becomes `caf-au-lait`.\n- It matches before lower-casing, because some non-ASCII characters (the Kelvin sign, dotted capital `\u0130`) lower-case to ASCII and would otherwise slip into the slug.\n- Input with nothing to keep gives an empty string.\n\n</details>\n\n<details><summary><b>Background</b></summary>\n\n`widgets` is a small standard-library-only Python package. Before this change `widgets.text` held `title_case`.\n\n</details>\n\n<details><summary><b>Tested by AI</b></summary>\n\n`python3 -m unittest discover -s tests -q`: 6 tests ran, all passed. The new ones cover the ticket's example, digits, collapsing and trimming, empty results and non-ASCII input.\n\n</details>\n\n<details><summary><b>Post-merge runbook</b> (nothing)</summary>\n\nNothing.\n\n</details>\n\n<details><summary><b>Decisions</b> (0)</summary>\n\nNone.\n\n</details>\n\n<details><summary><b>Out of scope & Suggestions</b> (1)</summary>\n\n1. Transliterating accented letters (`caf\u00e9` to `cafe`). The ticket keeps only ASCII letters and digits, so this would need its own ticket.\n\n</details>\n\n<details><summary><b>Needs human verification</b> (Nothing)</summary>\n\nNothing.\n\n</details>\n\n<details><summary><b>Risk / rollback</b> (Low, new function)</summary>\n\nAdds a function and its tests; existing behaviour is unchanged. Roll back by reverting the PR.\n\n</details>\n\n<details><summary><b>Checklist</b></summary>\n\n- [x] Tests added\n- [x] Checks from the agent guide pass\n- [x] Function has a one-line docstring\n- [x] Standard library only\n- [x] No screenshot: nothing is user-visible in a browser\n\n</details>\n\n\ud83c\udfbc Generated with [watchloop](https://github.com/janwilmake/watchloop)\n",
+    "headRefName": "eng-42-slugify",
+    "headRefOid": "4a7539ed9eceada514d82fce563579342388f399",
+    "baseRefName": "main",
+    "labels": {
+     "nodes": []
+    },
+    "baseRef": {
+     "associatedPullRequests": {
+      "nodes": []
+     },
+     "refUpdateRule": null
+    },
+    "reviews": {
+     "nodes": []
+    },
+    "files": {
+     "pageInfo": {
+      "hasNextPage": false,
+      "endCursor": null
+     },
+     "nodes": [
+      {
+       "path": "tests/test_text.py"
+      },
+      {
+       "path": "widgets/text.py"
+      }
+     ]
+    },
+    "comments": {
+     "pageInfo": {
+      "hasNextPage": false,
+      "endCursor": null
+     },
+     "nodes": []
+    },
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "4a7539ed9eceada514d82fce563579342388f399",
+        "checkSuites": {
+         "pageInfo": {
+          "hasNextPage": false
+         },
+         "nodes": [
+          {
+           "status": "COMPLETED",
+           "app": {
+            "slug": "github-actions"
+           },
+           "checkRuns": {
+            "totalCount": 1
+           },
+           "workflowRun": {
+            "workflow": {
+             "name": "CI"
+            }
+           }
+          }
+         ]
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS",
+         "contexts": {
+          "pageInfo": {
+           "hasNextPage": false,
+           "endCursor": null
+          },
+          "nodes": [
+           {
+            "__typename": "CheckRun",
+            "name": "Test (shard 1/1)",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "startedAt": "2026-12-02T21:58:49Z",
+            "completedAt": "2026-12-02T21:58:49Z",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CI"
+              }
+             }
+            },
+            "isRequired": true
+           }
+          ]
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,718 @@
+#!/usr/bin/env python3
+"""Check each portable core in flows/ against the SKILL.md it comes from.
+
+    tools/check-core                    checks (b) to (g), (b) to (d) for every flow
+    tools/check-core --against <ref>    also check (a)
+    tools/check-core --flow customer    (a) to (d) for that flow only, then (e)
+                                        and (f); (g) runs with the build flow
+    tools/check-core --terms <file>     read the private terms from <file>
+    tools/check-core --terms none       skip the private-term scan (CI)
+    tools/check-core --offline          never reach the network (CI)
+    tools/check-core --upstream-only    only (f), online: the pins against
+                                        their upstream repos (CI)
+
+The flows are tools/extract-core's: build (SKILL.md into flows/build/) and
+customer (runtime/customer/SKILL.md into flows/customer/). Checks (a) to (d)
+run once per flow.
+
+(a) Only with --against: the flow's SKILL.md and every other file its spec
+    extracts from are byte-identical to the same file at <ref>, e.g.
+    origin/main. Use it on a branch that must not change the sources. A
+    source that <ref> does not have yet is a warning, not a failure.
+(b) tools/extract-core runs clean, and running it again changes nothing in
+    the flow's folder. The extraction itself stops when a content line of
+    SKILL.md is in no chunk, or in both a core and a runtime chunk.
+(c) Coverage: the source lines each unit holds, and how SKILL.md's content
+    lines split into core and runtime.
+(d) Each skill under the flow's skills/ loads as an Agent Skill: `---` on
+    line 1, a `name` that matches its folder, a `description` that says when
+    to use it. The `agentskills` validator runs too: from PATH, or else
+    through `uvx --from skills-ref` when uvx is installed.
+(e) No private term in the name or the text of any file git tracks or
+    would track. The terms live in the git-ignored tools/private-terms.local
+    (or the file --terms names), one per line (see
+    tools/private-terms.example). A `[not runtime]` line opens a block, up
+    to the next blank line, whose terms are not scanned inside a runtime
+    folder that runtime/upstream.txt pins and whose tree matches the pin,
+    and are scanned everywhere else: for words a byte-identical upstream
+    copy still holds, but nothing else may repeat. A malformed scope fails
+    the check. Without the file the check warns; `--terms none` skips it.
+    A hit in a file byte-identical to the same file at --base (origin/main
+    by default) was already there: a warning with a count per file, not a
+    failure, so the check holds a branch to adding none. So was a hit in a
+    changed file on a line that the same file at --base holds byte for byte
+    (no more times than it holds it), or in a file name --base has. Messages
+    name a term by its number in the list, never by the term itself.
+(f) Each runtime pinned in runtime/upstream.txt is byte-identical to one
+    commit of its upstream. The pin records the repo, the commit and its
+    tree; the folder holds the files only, never the upstream history.
+    Offline: `git rev-parse HEAD:<folder>` is the pinned tree, and the folder
+    has no uncommitted change. When this clone holds the pinned commit, its
+    tree must be the pinned tree. Online, unless --offline: the upstream
+    commit's tree, read through GitHub's REST API (read-only; GITHUB_TOKEN
+    when set), must be the pinned tree, and an upstream without that commit
+    fails; and the commit must be on the pin's `branch`: GitHub's compare of
+    the commit with the branch says `ahead` or `identical`. An upstream it
+    cannot reach fails under CI and warns elsewhere.
+    No runtime/upstream.txt means no pinned runtime (then a scoped term is
+    exempt nowhere); a file with no pin or a malformed one fails.
+(g) tools/check-flow passes on flows/build/flow.yaml, and every target that
+    tools/build-target writes is up to date with it. The offline suites run
+    too: checks/classify-draft.sh's, checks/test/feedback-cross.py (the
+    feedback rule of classify-draft.sh and pr-gate.sh agrees on every
+    fixture), each target's own tests (Archon's recorded run replayed through
+    the current pack by targets/archon/test/replay.sh among them), and
+    tools/validate-warp on the Warp factory (Warp's schema only when a
+    verified copy is cached; a warning otherwise). The gh-aw suite lints the
+    compiled workflows with actionlint when it is on PATH or WL_ACTIONLINT
+    names it, and warns otherwise. Each target's build-target --check line
+    is printed.
+
+Exit 0 when every check passes, 1 otherwise. Python standard library only.
+"""
+
+import sys
+
+# Load tools/extract-core without leaving a tools/__pycache__ behind.
+sys.dont_write_bytecode = True
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOLS = os.path.join(ROOT, "tools")
+TERMS = os.path.join(TOOLS, "private-terms.local")
+
+_loader = importlib.machinery.SourceFileLoader("extract_core", os.path.join(TOOLS, "extract-core"))
+_spec = importlib.util.spec_from_loader("extract_core", _loader)
+extract = importlib.util.module_from_spec(_spec)
+_loader.exec_module(extract)
+
+failures = []
+warnings = []
+OFFLINE = False
+
+
+def fail(msg):
+    failures.append(msg)
+    print("  FAIL " + msg)
+
+
+def warn(msg):
+    warnings.append(msg)
+    print("  WARN " + msg)
+
+
+def out_name():
+    return os.path.relpath(extract.OUT_DIR, ROOT)
+
+
+def check_source(ref):
+    print("(a) the sources are byte-identical to %s" % ref)
+    try:
+        spec = extract.load_spec()
+    except extract.SpecError as e:
+        fail("tools/extract-core: %s" % e)
+        return
+    names = sorted(extract.read_sources(spec), key=lambda n: (n != extract.MAIN, n))
+    for name in names:
+        known = subprocess.run(["git", "-C", ROOT, "cat-file", "-e", "%s:%s" % (ref, name)],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if known.returncode != 0 and subprocess.run(
+                ["git", "-C", ROOT, "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0:
+            warn("%s is not in %s yet: nothing to compare it with" % (name, ref))
+            continue
+        try:
+            theirs = subprocess.run(["git", "-C", ROOT, "show", "%s:%s" % (ref, name)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    check=True).stdout
+        except (OSError, subprocess.CalledProcessError) as e:
+            err = getattr(e, "stderr", b"") or b""
+            fail("cannot read %s:%s: %s" % (ref, name, err.decode().strip() or e))
+            continue
+        with open(os.path.join(ROOT, name), "rb") as f:
+            here = f.read()
+        if here == theirs:
+            print("  ok   %s: %d bytes, same as %s" % (name, len(here), ref))
+        else:
+            fail("%s differs from %s:%s" % (name, ref, name))
+
+
+def check_extract():
+    print("(b) extraction runs clean and is up to date")
+    try:
+        files, ranges, counts, classes = extract.build()
+    except extract.SpecError as e:
+        fail("tools/extract-core: %s" % e)
+        return None, None, None
+    print("  ok   %d units, %d neutral entries applied (%d replacements)"
+          % (len(files), len(counts["neutral"]), sum(counts["neutral"])))
+    print("  ok   no forbidden runtime word: %d from the spec, %d from the repo's file"
+          " names and SKILL.md's names" % (counts["forbid"], counts["forbid_repo"]))
+    print("  ok   %d gate anchors hold: each restated rule still matches its script"
+          % counts["anchors"])
+    stale = extract.stale(files)
+    for path in stale:
+        fail("%s/%s differs from what tools/extract-core writes;"
+             " run tools/extract-core" % (out_name(), path))
+    known = set(files) | {"extract.yaml"} | ({"flow.yaml"} if extract.FLOW == "build" else set())
+    for dirpath, _, names in os.walk(extract.OUT_DIR):
+        for name in names:
+            path = os.path.relpath(os.path.join(dirpath, name), extract.OUT_DIR)
+            if path not in known:
+                fail("%s/%s is not written by tools/extract-core" % (out_name(), path))
+    if not stale:
+        print("  ok   %s/ matches a fresh extraction" % out_name())
+    return files, ranges, classes
+
+
+def check_coverage(ranges, classes):
+    print("(c) coverage: every content line of %s is core or runtime, not both" % extract.MAIN)
+    print("  source lines in %s/, by unit:" % out_name())
+    for path, rs in ranges.items():
+        print("    %-38s %s" % (path, extract.describe(rs)))
+    n_all, n_core, n_rt = len(classes["content"]), len(classes["core"]), len(classes["runtime"])
+    print("  %s content lines: %d = %d core + %d runtime" % (extract.MAIN, n_all, n_core, n_rt))
+    if n_core + n_rt != n_all:
+        fail("the classes do not add up")
+    else:
+        print("  ok   no line unclassed, none in both")
+
+
+NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+def frontmatter(text):
+    """The `key: value` pairs of a front matter that opens on line 1, or None."""
+    if not text.startswith("---\n"):
+        return None
+    end = text.find("\n---\n", 3)
+    if end < 0:
+        return None
+    out = {}
+    for line in text[4:end].split("\n"):
+        m = re.match(r"^([a-z][a-z0-9-]*): (.*)$", line)
+        if not m:
+            return None
+        out[m.group(1)] = m.group(2)
+    return out
+
+
+def check_skills(files):
+    print("(d) each skill loads as an Agent Skill")
+    skills = sorted(p for p in files if re.match(r"^skills/[^/]+/SKILL\.md$", p))
+    for path in skills:
+        folder = path.split("/")[1]
+        meta = frontmatter(files[path])
+        if meta is None:
+            fail("%s: no front matter that opens with `---` on line 1" % path)
+            continue
+        name, desc = meta.get("name", ""), meta.get("description", "")
+        problems = []
+        if name != folder:
+            problems.append("name %r is not its folder %r" % (name, folder))
+        if not NAME_RE.match(name) or len(name) > 64:
+            problems.append("name must be lowercase letters, digits and single hyphens, at most 64")
+        if not desc or len(desc) > 1024:
+            problems.append("description must be 1 to 1024 characters (it is %d)" % len(desc))
+        if "Use when" not in desc:
+            problems.append("description does not say when to use it ('Use when …')")
+        for p in problems:
+            fail("%s: %s" % (path, p))
+        if not problems:
+            print("  ok   %s (description %d chars)" % (path, len(desc)))
+    if shutil.which("agentskills"):
+        cmd = ["agentskills", "validate"]
+    elif shutil.which("uvx") and OFFLINE:
+        print("  note --offline: the validator through uvx (which may download it) did not run")
+        return
+    elif shutil.which("uvx"):
+        cmd = ["uvx", "--from", "skills-ref", "agentskills", "validate"]
+    else:
+        print("  note neither agentskills nor uvx is on PATH; the validator did not run")
+        return
+    for path in skills:
+        d = os.path.join(extract.OUT_DIR, os.path.dirname(path))
+        try:
+            r = subprocess.run(cmd + [d], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               timeout=300)
+        except subprocess.TimeoutExpired:
+            warn("%s timed out on %s; the validator did not run" % (" ".join(cmd), path))
+            continue
+        out = r.stdout.decode(errors="replace").strip()
+        if r.returncode == 0:
+            print("  ok   %s %s" % (" ".join(cmd[-2:]), path))
+        elif cmd[0] == "uvx" and "Validation failed" not in out \
+                and re.search(r"(?m)^error: ", out):
+            # uv could not install the validator (offline, say): not the skill's fault.
+            warn("uvx could not run the validator: %s" % out.splitlines()[-1][:160])
+        else:
+            fail("%s %s: %s" % (" ".join(cmd[-2:]), path, out))
+
+
+class TermsError(Exception):
+    pass
+
+
+SCOPE_RE = re.compile(r"^\[(.*)\]$")
+# The one scope there is. It exempts a term only inside a runtime folder that
+# runtime/upstream.txt pins and whose tree matches the pin (pinned_clean).
+SCOPE = "[not runtime]"
+
+
+def read_terms(path):
+    r"""(term, scoped) pairs from a term list.
+
+    One term per line. A line that starts with `#` is a comment; write a
+    term that starts with `#` (a channel name) as `\#name`. A line
+    `[not runtime]` opens a block: the terms after it, up to the first blank
+    line or the end of the file, are not scanned inside a runtime folder
+    that is a pinned, unchanged copy of its upstream (runtime/upstream.txt),
+    and are scanned everywhere else. Any other bracket line, or a scope line
+    inside a block, is an error, so no term can drop out of the scan
+    unnoticed.
+    """
+    terms, scoped = [], None
+    with open(path, encoding="utf-8") as f:
+        for line_no, line in enumerate(f, 1):
+            t = line.strip()
+            if not t:
+                scoped = None
+                continue
+            if t.startswith("#"):
+                continue
+            if t.startswith("\\#"):
+                t = t[1:]
+            elif SCOPE_RE.match(t):
+                where = "%s:%d" % (path, line_no)
+                if scoped is not None:
+                    raise TermsError("%s: a scope line inside a block; end the block above it"
+                                     " with a blank line" % where)
+                if " ".join(t[1:-1].split()) != SCOPE[1:-1]:
+                    raise TermsError("%s: %r is not a scope; the only scope is %s"
+                                     % (where, t, SCOPE))
+                scoped = True
+                continue
+            terms.append((t, bool(scoped)))
+    return terms
+
+
+def scanned_files():
+    """Every file git tracks or would track (untracked, not ignored)."""
+    out = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--cached", "--others",
+                          "--exclude-standard"], stdout=subprocess.PIPE, check=True).stdout
+    return [p for p in sorted(set(out.decode("utf-8").split("\0")) - {""})
+            if os.path.isfile(os.path.join(ROOT, p))]  # not deleted in the working tree
+
+
+def term_regex(term):
+    """A term that starts and ends with a letter or digit matches as a whole word."""
+    body = re.escape(term)
+    if term[0].isalnum():
+        body = r"(?<![A-Za-z0-9])" + body
+    if term[-1].isalnum():
+        body = body + r"(?![A-Za-z0-9])"
+    return re.compile(body, re.IGNORECASE)
+
+
+def hits_in(rel_path, text, patterns, exempt):
+    """(line, term number) for each hit in a file: line 0 is its path.
+
+    patterns: (number, scoped, regex). A scoped term is skipped only in a file
+    under one of the exempt folder prefixes."""
+    inside = any(rel_path.startswith(prefix) for prefix in exempt)
+    active = [(n, rx) for n, scoped, rx in patterns if not (scoped and inside)]
+    found = [(0, n) for n, rx in active if rx.search(rel_path)]
+    for k, line in enumerate(text.split("\n"), 1):
+        found += [(k, n) for n, rx in active if rx.search(line)]
+    return found
+
+
+def unchanged_since(base, rel_path, text_bytes):
+    """True when the file is byte-identical to the same path at base."""
+    if not base:
+        return False
+    theirs = git("show", "%s:%s" % (base, rel_path))
+    return theirs.returncode == 0 and theirs.stdout == text_bytes
+
+
+def old_hits(base, rel_path, text, found):
+    """The hits of a changed file that were already at base: on a line that
+    the same path at base holds byte for byte (no more times than base holds
+    it), or in a file name that base has. The rest are new."""
+    if not base:
+        return []
+    theirs = git("show", "%s:%s" % (base, rel_path))
+    if theirs.returncode != 0:
+        return []
+    left = {}
+    for line in theirs.stdout.decode("utf-8", errors="replace").split("\n"):
+        left[line] = left.get(line, 0) + 1
+    lines = text.split("\n")
+    old, seen = [], {}
+    for k, n in found:
+        if k == 0:
+            old.append((k, n))
+            continue
+        line = lines[k - 1]
+        # Each line of the file once, however many terms it holds.
+        if (k, line) not in seen:
+            seen[(k, line)] = left.get(line, 0) > 0
+            if seen[(k, line)]:
+                left[line] -= 1
+        if seen[(k, line)]:
+            old.append((k, n))
+    return old
+
+
+def check_private(terms_path, base):
+    if terms_path is None:
+        print("(e) private terms: skipped (--terms none)")
+        return
+    paths = scanned_files()
+    print("(e) no private term in the name or text of any file git tracks or would track"
+          " (%d files)" % len(paths))
+    if not os.path.exists(terms_path):
+        warn("privacy check skipped: %s is missing"
+             " (copy tools/private-terms.example and fill it in, or pass --terms none)"
+             % terms_path)
+        return
+    try:
+        terms = read_terms(terms_path)
+    except TermsError as e:
+        fail("term list: %s" % e)
+        return
+    exempt = [folder + "/" for folder in pinned_clean()]
+    patterns = [(n, scoped, term_regex(t)) for n, (t, scoped) in enumerate(terms, 1)]
+    skip = {TERMS, os.path.abspath(terms_path)}
+    new_hits, old = 0, {}
+    for rel_path in paths:
+        path = os.path.join(ROOT, rel_path)
+        if os.path.abspath(path) in skip:
+            continue
+        with open(path, "rb") as f:
+            raw = f.read()
+        text = raw.decode("utf-8", errors="replace")
+        found = hits_in(rel_path, text, patterns, exempt)
+        if not found:
+            continue
+        if unchanged_since(base, rel_path, raw):
+            old[rel_path] = (len(found), "the file is unchanged since")
+            continue
+        kept = old_hits(base, rel_path, text, found)
+        if kept:
+            old[rel_path] = (len(kept), "on lines unchanged since")
+        for k, n in found:
+            if (k, n) in kept:
+                continue
+            new_hits += 1
+            # The term's number in the list, never the term, so a log can be shared.
+            fail("%s:%s: private term #%d of %s"
+                 % (rel_path, k if k else "(file name)", n, terms_path))
+    for rel_path, (count, why) in sorted(old.items()):
+        warn("%s: %d private-term hit(s), already in %s (%s);"
+             " scrub them at the source" % (rel_path, count, base, why))
+    if not new_hits:
+        scoped = sum(1 for _, sc in terms if sc)
+        print("  ok   none of %d terms (%d scoped, exempt only in %s) in a file this branch"
+              " adds or changes, but on lines the base already held"
+              % (len(terms), scoped, ", ".join(exempt) or "no folder"))
+
+
+UPSTREAM = os.path.join(ROOT, "runtime", "upstream.txt")
+HEX40 = re.compile(r"^[0-9a-f]{40}$")
+BRANCH = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
+
+
+def read_pins():
+    """{folder: {"repo", "commit", "tree", "branch"}} from runtime/upstream.txt."""
+    pins, cur = {}, None
+    with open(UPSTREAM, encoding="utf-8") as f:
+        for k, line in enumerate(f, 1):
+            t = line.strip()
+            if not t or t.startswith("#"):
+                continue
+            m = re.match(r"^\[(runtime/[a-z0-9-]+)\]$", t)
+            if m:
+                if m.group(1) in pins:
+                    raise ValueError("runtime/upstream.txt:%d: [%s] twice" % (k, m.group(1)))
+                cur = pins.setdefault(m.group(1), {})
+                continue
+            m = re.match(r"^(repo|commit|tree|branch) = (\S+)$", t)
+            if not m or cur is None:
+                raise ValueError("runtime/upstream.txt:%d: cannot read %r" % (k, t))
+            cur[m.group(1)] = m.group(2)
+    for folder, pin in pins.items():
+        missing = {"repo", "commit", "tree", "branch"} - set(pin)
+        if missing:
+            raise ValueError("runtime/upstream.txt: [%s] lacks %s" % (folder, ", ".join(sorted(missing))))
+        for key in ("commit", "tree"):
+            if not HEX40.match(pin[key]):
+                raise ValueError("runtime/upstream.txt: [%s] %s is not a 40-digit hash" % (folder, key))
+        if not BRANCH.match(pin["branch"]):
+            raise ValueError("runtime/upstream.txt: [%s] branch %r is not a branch name" % (folder, pin["branch"]))
+    return pins
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", ROOT] + list(args), stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE)
+
+
+def pin_state(folder, pin):
+    """None when the folder in HEAD and in the working tree is the pinned tree,
+    else why not."""
+    got = git("rev-parse", "HEAD:" + folder)
+    tree = got.stdout.decode().strip()
+    if got.returncode != 0:
+        return "%s is not in HEAD" % folder
+    if tree != pin["tree"]:
+        return ("HEAD:%s is tree %s, not the pinned %s (%s at %s). Copy the upstream commit's"
+                " tree in and update the pin (README.md, \"Which repo is upstream\"), or retire"
+                " the pin on purpose"
+                % (folder, tree, pin["tree"], pin["repo"], pin["commit"][:7]))
+    dirty = git("status", "--porcelain", "--", folder).stdout.decode().strip()
+    if dirty:
+        return "%s has uncommitted changes: %s" % (folder, " ".join(dirty.split()[:6]))
+    return None
+
+
+def pinned_clean():
+    """The pinned runtime folders that match their pin: where scoped terms are exempt."""
+    try:
+        pins = read_pins()
+    except (OSError, ValueError):
+        return []
+    return sorted(folder for folder, pin in pins.items() if pin_state(folder, pin) is None)
+
+
+def check_upstream():
+    print("(f) each pinned runtime is byte-identical to its upstream (runtime/upstream.txt)")
+    if not os.path.exists(UPSTREAM):
+        print("  ok   no runtime/upstream.txt: no runtime is pinned, so a scoped term is"
+              " exempt nowhere")
+        return
+    try:
+        pins = read_pins()
+    except (OSError, ValueError) as e:
+        fail(str(e))
+        return
+    if not pins:
+        fail("runtime/upstream.txt pins no folder; a runtime with no pin has no exemption,"
+             " so remove the file on purpose rather than leave it empty")
+        return
+    for folder, pin in sorted(pins.items()):
+        problem = pin_state(folder, pin)
+        if problem:
+            fail(problem)
+            continue
+        print("  ok   %s is tree %s, as pinned (%s at %s)"
+              % (folder, pin["tree"][:12], pin["repo"], pin["commit"][:7]))
+        check_pinned_commit(pin)
+
+
+def github_read(repo, path):
+    """(data, problem, reached): GET https://api.github.com/repos/<owner>/<name>/<path>
+    for a github.com `repo`, read-only. reached is True when GitHub answered,
+    so that a problem is about the answer (404, 422), not about the network."""
+    m = re.match(r"^https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", repo)
+    if not m:
+        return None, "%s is not a github.com repository; it cannot be read here" % repo, False
+    url = "https://api.github.com/repos/%s/%s/%s" % (m.group(1), m.group(2), path)
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "watchloop-check-core"}
+    if os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as r:
+            return json.loads(r.read().decode("utf-8")), None, True
+    except urllib.error.HTTPError as e:
+        if e.code in (404, 422):
+            return None, "HTTP %d" % e.code, True
+        return None, "cannot read %s: HTTP %d" % (url, e.code), False
+    except (OSError, ValueError) as e:
+        return None, "cannot read %s: %s" % (url, e), False
+
+
+def upstream_tree(repo, commit):
+    """(tree, problem, reached): the tree of `commit` in the upstream repo,
+    read through GitHub's REST API, without git and without writing anything.
+
+    reached is True when the upstream answered, so that a problem is about
+    the commit (it has no such commit), not about the network."""
+    data, problem, reached = github_read(repo, "git/commits/%s" % commit)
+    if problem and reached:
+        return None, "%s has no commit %s (%s)" % (repo, commit, problem), True
+    if problem:
+        return None, problem, False
+    node = data.get("tree") if isinstance(data, dict) else None
+    tree = node.get("sha") if isinstance(node, dict) else None
+    if not isinstance(tree, str) or not HEX40.match(tree):
+        return None, "the answer for commit %s of %s names no tree" % (commit, repo), True
+    return tree, None, True
+
+
+def upstream_reachable(repo, commit, branch):
+    """(status, problem, reached): GitHub's compare of `commit` with `branch`
+    upstream, read-only. `ahead` (the branch has moved on from the commit) and
+    `identical` mean the commit is on the branch; `behind` and `diverged` mean
+    it is not, so the pin names a commit the branch does not hold."""
+    path = "compare/%s...%s" % (commit, urllib.parse.quote(branch, safe="/"))
+    data, problem, reached = github_read(repo, path)
+    if problem and reached:
+        return None, "%s cannot compare %s with the branch %s (%s)" % (repo, commit[:7], branch, problem), True
+    if problem:
+        return None, problem, False
+    status = data.get("status") if isinstance(data, dict) else None
+    if not isinstance(status, str):
+        return None, "the compare of %s with %s in %s names no status" % (commit[:7], branch, repo), True
+    return status, None, True
+
+
+def check_pinned_commit(pin):
+    """The pinned commit must have the pinned tree: in this clone when it holds
+    the commit, and upstream, read-only, unless --offline."""
+    short = pin["commit"][:7]
+    if git("cat-file", "-e", pin["commit"] + "^{commit}").returncode == 0:
+        up = git("rev-parse", pin["commit"] + "^{tree}").stdout.decode().strip()
+        if up != pin["tree"]:
+            fail("the pinned commit %s has tree %s in this clone, not the pinned %s"
+                 % (short, up, pin["tree"]))
+        else:
+            print("  ok   the pinned commit %s has that tree in this clone" % short)
+    if OFFLINE:
+        print("  note --offline: the upstream commit %s was not read" % short)
+        return
+    tree, problem, reached = upstream_tree(pin["repo"], pin["commit"])
+    if tree == pin["tree"]:
+        print("  ok   upstream, the commit %s has that tree (%s)" % (short, pin["repo"]))
+    elif tree:
+        fail("upstream, the commit %s has tree %s, not the pinned %s (%s)"
+             % (short, tree, pin["tree"], pin["repo"]))
+    elif reached or os.environ.get("CI"):
+        fail(problem)
+    else:
+        warn("%s; only the tree in HEAD was checked against the pin" % problem)
+    # The commit must also be on the pinned branch: a commit only some fork or
+    # deleted branch holds is no upstream state anyone can take again.
+    status, problem, reached = upstream_reachable(pin["repo"], pin["commit"], pin["branch"])
+    if status in ("ahead", "identical"):
+        print("  ok   upstream, the commit %s is on the branch %s (%s)" % (short, pin["branch"], status))
+    elif status:
+        fail("upstream, the commit %s is not on the branch %s: the compare says %s (%s)"
+             % (short, pin["branch"], status, pin["repo"]))
+    elif reached or os.environ.get("CI"):
+        fail(problem)
+    else:
+        warn("%s; whether the commit %s is on the branch %s was not checked" % (problem, short, pin["branch"]))
+
+
+# The offline suites (no model, no network): what the shared checks, each
+# target's own code and the core tools decide.
+SUITES = [["bash", "checks/test/classify-draft.test.sh"],
+          ["python", "checks/test/feedback-cross.py"],
+          ["python", "targets/archon/test/gate-cases.py"],
+          ["bash", "targets/archon/test/replay.sh"],
+          ["python", "targets/shared/test/tracker-linear.test.py"],
+          ["python", "tools/validate-warp"],
+          ["python", "targets/warp/test/warp-cases.py"],
+          ["python", "targets/gh-aw/test/ghaw-cases.py"],
+          ["python", "-m", "unittest", "discover", "-s", "tools/tests"]]
+
+
+def check_flow_and_targets():
+    print("(g) the flow, the targets built from it, and the offline suites")
+    cmds = [["python", "tools/check-flow"], ["python", "tools/build-target", "--check"]] + SUITES
+    for cmd in cmds:
+        # Paths are relative to the repo root, the suites' working directory.
+        run = [sys.executable if cmd[0] == "python" else cmd[0]] + cmd[1:]
+        r = subprocess.run(run, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = r.stdout.decode(errors="replace").strip().splitlines()
+        for line in out:
+            if line.lstrip().startswith("WARN"):
+                warn(line.strip()[4:].strip())
+            elif line.lstrip().startswith("FAIL"):
+                print("  " + line.strip())
+            elif cmd[1:2] == ["tools/build-target"] and line.startswith("build-target "):
+                # Every target's own result, not only the last one's.
+                print("       " + line.strip())
+        last = out[-1] if out else ""
+        ran = [line for line in out if line.startswith("Ran ")]
+        if ran:
+            last = "%s: %s" % (ran[-1], last)
+        name = " ".join(cmd[1:])
+        if r.returncode == 0:
+            print("  ok   %s: %s" % (name, last))
+        else:
+            fail("%s: %s" % (name, last))
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--against", metavar="REF",
+                    help="also check that the source files equal those at this git ref")
+    ap.add_argument("--flow", choices=sorted(extract.FLOWS), action="append",
+                    help="check only this flow (repeatable); default: every flow")
+    ap.add_argument("--terms", metavar="FILE", default=TERMS,
+                    help="the private-term list (default: tools/private-terms.local);"
+                         " 'none' skips the scan")
+    ap.add_argument("--base", metavar="REF",
+                    help="a term hit in a file byte-identical to the same file at REF is old:"
+                         " a warning, not a failure (default: origin/main when it exists;"
+                         " 'none' makes every hit a failure)")
+    ap.add_argument("--offline", action="store_true",
+                    help="never reach the network (skips the validator when only uvx could run"
+                         " it, and the read of each pin's upstream commit)")
+    ap.add_argument("--upstream-only", action="store_true",
+                    help="run only (f), online: each pin against its upstream repo")
+    args = ap.parse_args(argv)
+    global OFFLINE
+    OFFLINE = args.offline
+    if args.upstream_only:
+        if args.offline:
+            ap.error("--upstream-only reads the upstream repos; it cannot be --offline")
+        check_upstream()
+        print("check-core: %s, %d warning(s)"
+              % ("FAILED (%d)" % len(failures) if failures else "passed", len(warnings)))
+        return 1 if failures else 0
+    for flow in args.flow or list(extract.FLOWS):
+        extract.select(flow)
+        print("== the %s flow: %s -> %s/" % (flow, extract.MAIN, out_name()))
+        if args.against:
+            check_source(args.against)
+        else:
+            print("(a) skipped: pass --against <ref> to check the sources against a ref")
+        files, ranges, classes = check_extract()
+        if files is None:
+            print("(c) coverage: skipped, the extraction failed")
+            print("(d) skills: skipped, the extraction failed")
+        else:
+            check_coverage(ranges, classes)
+            check_skills(files)
+    print("== the whole repo")
+    base = args.base
+    if base is None and git("rev-parse", "--verify", "--quiet", "origin/main^{commit}").returncode == 0:
+        base = "origin/main"
+    check_private(None if args.terms == "none" else os.path.abspath(args.terms),
+                  None if base == "none" else base)
+    check_upstream()
+    if "build" in (args.flow or list(extract.FLOWS)):
+        check_flow_and_targets()
+    else:
+        print("(g) skipped: the targets are built from the build flow")
+    print("check-core: %s, %d warning(s)"
+          % ("FAILED (%d)" % len(failures) if failures else "passed", len(warnings)))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

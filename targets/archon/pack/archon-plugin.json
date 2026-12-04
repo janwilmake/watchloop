@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "kind": "workflow-pack",
+  "name": "watchloop-build",
+  "description": "watchloop's build flow: tickets in, reviewed draft PRs out; a person merges.",
+  "compatibility": {
+    "archon": ">=0.18.0"
+  },
+  "entrypoints": {
+    "build-ticket": "build-ticket/build-ticket.yaml",
+    "build-pr": "build-pr/build-pr.yaml",
+    "build-sweep": "build-sweep/build-sweep.yaml"
+  }
+}

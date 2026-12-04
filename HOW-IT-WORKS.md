@@ -31,6 +31,48 @@ Run it as `gate.sh --wait` and it blocks until work exists, then exits — and t
 exit is what wakes the model. A night with nothing to do costs zero turns instead
 of one every five minutes.
 
+## The draft gates as one check
+
+`checks/classify-draft.sh <owner/repo> <pr>` applies the five draft gates of
+2c (and the unanswered-comment test of 2a) to one PR, and prints a flat JSON
+verdict. The tick does not need it: it exists so another runtime (Archon, Warp
+Factories, GitHub Agentic Workflows) can drive the same flow from the evidence
+on the PR. [`checks/README.md`](checks/README.md) says what each state asks of
+the caller and how to call it.
+
+## One flow, several runtimes
+
+The loop above is the reference: `SKILL.md` and its scripts at the repo root,
+run by Claude Code on your machine. Nothing in it reads the other folders, so
+it runs as it did before they came.
+
+- **`flows/`** holds what is true on any runtime: `flows/build/` from the
+  root `SKILL.md`, and `flows/customer/` from `runtime/customer/SKILL.md`.
+  The units (`FLOW.md`, the briefs, the skills, `ledger.md`) are generated
+  from each `SKILL.md` by `tools/extract-core`; `flow.yaml` and each
+  `extract.yaml` are written by hand. `flows/build/flow.yaml` is the build
+  flow as data: stages, the flat verdict each stage answers with, switches on
+  one field of a verdict, triggers, the record.
+- **`checks/`** holds the decisions no model makes. `classify-draft.sh` is
+  the router: which stage a draft needs next, or `ready`. `pr-gate.sh` wraps
+  it for the targets: only the loop's PRs (the marker, not a fork, opened by
+  a log author), only trusted people's comments, and the stuck record. A
+  stage that leaves no new evidence (no push, no log entry but a note, no
+  trusted comment, no body edit) is recorded as stuck, and no run sends the
+  PR there again until it changes. A runtime whose runs keep no disk takes
+  each PR in a lease comment, so two runs never work one PR.
+- **`targets/`** holds the flow built for Archon, Warp Factories and GitHub
+  Agentic Workflows by `tools/build-target`. Each runs a pinned copy of the
+  checks, never the PR's own checkout, so a PR's code never decides what
+  happens to it.
+  [`TARGETS.md`](./TARGETS.md) says what each does as this loop does, what
+  it does less well, and what it cannot do.
+- **`runtime/customer/`** is the customer flow's runtime, customer-watch,
+  byte-identical to its upstream at the commit `runtime/upstream.txt` pins.
+- **`tools/`** keeps it honest: `tools/check-core` runs the extraction, the
+  pin, the private-term scan, `tools/check-flow`, `tools/build-target
+  --check` and every offline suite.
+
 ## How it tells your comments from its own
 
 Every agent posts through your own `gh`, so every comment on every PR carries

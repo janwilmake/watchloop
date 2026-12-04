@@ -1,0 +1,17 @@
+# Each runtime folder below is a byte-identical copy of one commit of its
+# upstream repo: its files only, never the upstream history. tools/check-core
+# (f) holds the folder to the pinned tree offline, and, when it can reach
+# the upstream repo read-only, checks that the pinned commit has that tree
+# and is on the pinned branch (GitHub's compare says ahead or identical).
+# To take upstream changes, see "Which repo is upstream" in README.md: copy
+# the new commit's tree in, then set commit, tree and branch to its values.
+# Once this repo becomes the upstream, delete the folder's section here on
+# purpose, in the commit that first changes the folder.
+
+# The pin is customer-watch#12's commit, which that PR's merge commit put
+# on main.
+[runtime/customer]
+repo = https://github.com/janwilmake/customer-watch
+commit = ad8a0501e3ec71523e7c69a2bec447da1af43f4a
+tree = 65b893e6a299b4931ba7d39a2e682a77841c0be8
+branch = main

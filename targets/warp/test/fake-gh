@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""A `gh` for warp-cases.py: serves, and records writes to, one PR in $GATE_CASE.
+
+  gh api user [--jq .login]                         $GATE_LOGIN
+  gh api repos/<r>/pulls/<n>                        pull.json
+  gh api repos/<r>/issues/<n>/comments… [--jq q]    comments.json (q through jq)
+  gh api repos/<r>/pulls/<n>/reviews…               reviews.json
+  gh api repos/<r>/pulls/<n>/comments…              line-comments.json, or none
+  gh api graphql … -F num=<n> (lastEditedAt)        each comment's last_edited_at, from comments.json
+  gh api -X POST repos/<r>/issues/<n>/comments -F body=@<file|->
+  gh api -X PATCH repos/<r>/issues/comments/<id> -F body=@<file|->
+                                                    a comment by $GATE_LOGIN, written to comments.json
+  gh api -X DELETE repos/<r>/issues/comments/<id>   taken out of comments.json
+  $GATE_RACE, a file of comments: on the next POST or PATCH they are added
+  first, as if another run had written them a moment before; the file is
+  then emptied
+  gh pr list …                                      prs.json
+  gh pr view <n> … --json headRefOid --jq .headRefOid
+  gh pr ready <n> …                                 pull.json and prs.json leave draft
+
+A PR <n> with files of its own (pull-<n>.json, comments-<n>.json,
+reviews-<n>.json) is served from those: a case with more than one PR.
+
+Every call is appended to $GATE_CASE/gh-calls. Anything else exits 1: these
+tests reach no network and no repository.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+case = os.environ["GATE_CASE"]
+args = sys.argv[1:]
+with open(os.path.join(case, "gh-calls"), "a", encoding="utf-8") as f:
+    f.write(json.dumps(args) + "\n")
+NOW = os.environ.get("CLASSIFY_NOW", "2026-12-02T10:00:00Z")
+
+
+def load(name):
+    with open(os.path.join(case, name), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def of(name, n):
+    """name.json, or name-<n>.json when the case has that PR's own file."""
+    own = "%s-%s.json" % (name, n)
+    return own if n and os.path.exists(os.path.join(case, own)) else name + ".json"
+
+
+def comment_files():
+    return sorted(f for f in os.listdir(case) if re.fullmatch(r"comments(-\d+)?\.json", f))
+
+
+def save(name, data):
+    with open(os.path.join(case, name), "w", encoding="utf-8") as f:
+        json.dump(data, f)
+
+
+def opt(name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+def reply(data):
+    q = opt("--jq")
+    text = json.dumps(data)
+    if q is None:
+        sys.stdout.write(text)
+    else:
+        p = subprocess.run(["jq", "-c", "-r", q], input=text, capture_output=True, text=True)
+        if p.returncode:
+            sys.stderr.write(p.stderr)
+            sys.exit(1)
+        sys.stdout.write(p.stdout)
+    sys.exit(0)
+
+
+def body_arg():
+    for i, a in enumerate(args):
+        if a == "-F" and args[i + 1].startswith("body=@"):
+            src = args[i + 1][len("body=@"):]
+            if src == "-":
+                return sys.stdin.read()
+            with open(src, encoding="utf-8") as f:
+                return f.read()
+    sys.stderr.write("fake-gh: a write without -F body=@<file>\n")
+    sys.exit(1)
+
+
+login = os.environ.get("GATE_LOGIN", "acme-dev")
+if args[:2] == ["api", "user"]:
+    reply({"login": login}) if "--jq" in args else print(login)
+    sys.exit(0)
+if args[:2] == ["api", "graphql"]:
+    # pr-gate.sh's read of when each comment was last edited: a comment's
+    # last_edited_at, or, when it has none, its updated_at if that differs
+    # from created_at (how the recorded REST replies show an edit).
+    n = next((a[4:] for a in args if a.startswith("num=")), None)
+    nodes = [{"databaseId": c["id"],
+              "lastEditedAt": c["last_edited_at"] if "last_edited_at" in c else
+              (c.get("updated_at") if c.get("updated_at") and c.get("updated_at") != c.get("created_at") else None)}
+             for c in load(of("comments", n))]
+    json.dump({"data": {"repository": {"pullRequest": {"comments": {
+        "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}}, sys.stdout)
+    sys.exit(0)
+if args[:1] == ["api"]:
+    method = opt("-X") or "GET"
+    path = next(a for a in args[1:] if a.startswith("repos/"))
+    n = (re.match(r"repos/[^/]+/[^/]+/(?:pulls|issues)/(\d+)", path) or [None, None])[1]
+    if method == "GET":
+        if re.fullmatch(r"repos/[^/]+/[^/]+/pulls/\d+", path):
+            reply(load(of("pull", n)))
+        if re.match(r"repos/[^/]+/[^/]+/issues/\d+/comments(\?|$)", path):
+            reply(load(of("comments", n)))
+        if re.match(r"repos/[^/]+/[^/]+/pulls/\d+/reviews(\?|$)", path):
+            reply(load(of("reviews", n)))
+        if re.match(r"repos/[^/]+/[^/]+/pulls/\d+/comments(\?|$)", path):
+            lines = of("line-comments", n)
+            reply(load(lines) if os.path.exists(os.path.join(case, lines)) else [])
+    if method == "POST" and re.fullmatch(r"repos/[^/]+/[^/]+/issues/\d+/comments", path):
+        cfile = of("comments", n)
+        cs = load(cfile)
+        race = os.environ.get("GATE_RACE")
+        if race and os.path.exists(race) and os.path.getsize(race):
+            with open(race, encoding="utf-8") as f:
+                cs += json.load(f)
+            open(race, "w").close()
+        everyone = [c for f in comment_files() for c in load(f)] + cs
+        new = {"id": max([9000000000] + [c["id"] + 1 for c in everyone]), "user": {"login": login, "type": "Bot" if login.endswith("[bot]") else "User"},
+               "body": body_arg(), "created_at": NOW, "updated_at": NOW, "author_association": "NONE"}
+        save(cfile, cs + [new])
+        reply(dict(new, html_url="https://github.invalid/c/%d" % new["id"]))
+    m = re.fullmatch(r"repos/[^/]+/[^/]+/issues/comments/(\d+)", path)
+    if method == "DELETE" and m:
+        for f in comment_files():
+            cs = load(f)
+            if any(str(c["id"]) == m.group(1) for c in cs):
+                save(f, [c for c in cs if str(c["id"]) != m.group(1)])
+                sys.exit(0)
+        sys.exit(1)
+    if method == "PATCH" and m:
+        for f in comment_files():
+            cs = load(f)
+            hit = [c for c in cs if str(c["id"]) == m.group(1)]
+            if hit:
+                race = os.environ.get("GATE_RACE")
+                if race and os.path.exists(race) and os.path.getsize(race):
+                    with open(race, encoding="utf-8") as rf:
+                        cs += json.load(rf)
+                    open(race, "w").close()
+                hit[0]["body"] = body_arg()
+                hit[0]["updated_at"] = NOW
+                save(f, cs)
+                reply(dict(hit[0], html_url="https://github.invalid/c/%s" % m.group(1)))
+        sys.exit(1)
+if args[:2] == ["pr", "list"]:
+    reply(load("prs.json"))
+if args[:2] == ["pr", "view"] and opt("--json") == "headRefOid":
+    reply({"headRefOid": load(of("pull", args[2]))["head"]["sha"]})
+if args[:2] == ["pr", "ready"]:
+    p = load("pull.json")
+    p["draft"] = False
+    save("pull.json", p)
+    save("prs.json", [dict(x, isDraft=False) for x in load("prs.json")])
+    sys.exit(0)
+sys.stderr.write("fake-gh: no reply for %s\n" % " ".join(args))
+sys.exit(1)

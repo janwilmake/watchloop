@@ -1,0 +1,3 @@
+# The GitHub logins whose review comments draft-gate accepts, one per line.
+# Replace with the login the reviewer worker posts as.
+acme-reviewer

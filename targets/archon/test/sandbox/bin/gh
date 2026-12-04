@@ -1,0 +1,524 @@
+#!/usr/bin/env python3
+"""A stand-in for GitHub's `gh`, for the Archon sandbox. It reaches no network.
+
+It keeps one repository's pull requests and comments in $GH_STUB_STATE (JSON),
+reads branches and diffs from the local bare repository $GH_STUB_ORIGIN, and
+appends every call to $GH_STUB_LOG, one JSON line each: argv, cwd, exit code.
+
+What it answers, in the shapes the core's scripts read:
+  gh api user                                   {"login": $GH_STUB_LOGIN}
+  gh repo view --json nameWithOwner             $GH_STUB_REPO
+  gh pr create|view|list|diff|checkout|edit|ready|comment|checks
+  gh api repos/R/issues/N/comments [-X POST]    REST comments
+  gh api -X PATCH repos/R/issues/comments/ID
+  gh api repos/R/pulls/N/reviews|comments       []
+  gh api repos/R/rules/branches/B               []
+  gh api graphql (classify-draft.sh's query)    the PR, CI green on "Test (shard 1/1)"
+The sandbox itself (not GitHub):
+  gh sandbox comment <pr> --as <login> --body <text> [--association A]
+                                                     a person's comment (COLLABORATOR)
+  gh sandbox set <pr> <field> <json value>             e.g. mergeable '"CONFLICTING"'
+  gh sandbox show                                      the state
+Anything else exits 1 with "gh stub: unsupported", and is logged.
+
+Each classify query's reply is also saved as $GH_STUB_LOG.graphql-<n>.json, so
+test/replay.sh can run classify-draft.sh on it again without a model.
+"""
+
+import datetime
+import json
+import os
+import subprocess
+import sys
+
+STATE = os.environ.get("GH_STUB_STATE", "")
+LOG = os.environ.get("GH_STUB_LOG", "")
+ORIGIN = os.environ.get("GH_STUB_ORIGIN", "")
+REPO = os.environ.get("GH_STUB_REPO", "acme/widgets")
+LOGIN = os.environ.get("GH_STUB_LOGIN", "sandbox-bot")
+NOW = os.environ.get("GH_STUB_NOW", "")
+
+
+class Fail(Exception):
+    pass
+
+
+def now():
+    if NOW:
+        return NOW
+    return datetime.datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+
+
+def load():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"next_pr": 101, "next_comment": 3000001, "prs": {}}
+
+
+def save(st):
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(st, f, indent=1, sort_keys=True)
+    os.replace(tmp, STATE)
+
+
+def git(*args, cwd=None):
+    r = subprocess.run(["git"] + list(args), cwd=cwd or ORIGIN, capture_output=True, text=True)
+    if r.returncode:
+        raise Fail("git %s: %s" % (" ".join(args), r.stderr.strip()))
+    return r.stdout
+
+
+def head_oid(pr):
+    try:
+        return git("rev-parse", "refs/heads/" + pr["headRefName"]).strip()
+    except Fail:
+        return pr.get("headRefOid", "")
+
+
+def files(pr):
+    try:
+        out = git("diff", "--name-only", "%s...%s" % (pr["baseRefName"], pr["headRefName"]))
+    except Fail:
+        return []
+    return [l for l in out.split("\n") if l]
+
+
+def mergeable(pr):
+    if pr.get("mergeable"):
+        return pr["mergeable"]
+    r = subprocess.run(["git", "merge-tree", "--write-tree", pr["baseRefName"], pr["headRefName"]],
+                       cwd=ORIGIN, capture_output=True, text=True)
+    return "MERGEABLE" if r.returncode == 0 else "CONFLICTING"
+
+
+def opts(args, flags_with_value, bool_flags=()):
+    """Split argv into positionals and options. Repeated options become lists."""
+    pos, o = [], {}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("--") and "=" in a:
+            k, v = a.split("=", 1)
+            o.setdefault(k, []).append(v)
+        elif a in flags_with_value:
+            if i + 1 >= len(args):
+                raise Fail("flag needs an argument: " + a)
+            o.setdefault(a, []).append(args[i + 1])
+            i += 1
+        elif a in bool_flags:
+            o[a] = [True]
+        elif a.startswith("-") and a != "-":
+            raise Fail("unsupported flag " + a)
+        else:
+            pos.append(a)
+        i += 1
+    return pos, o
+
+
+def one(o, *names):
+    for n in names:
+        if n in o:
+            return o[n][-1]
+    return None
+
+
+def emit(value, jq=None, template=None):
+    text = json.dumps(value)
+    if jq:
+        r = subprocess.run(["jq", "-r", "-c", jq], input=text, capture_output=True, text=True)
+        if r.returncode:
+            raise Fail("jq: " + r.stderr.strip())
+        sys.stdout.write(r.stdout)
+    else:
+        sys.stdout.write(json.dumps(value, indent=2) + "\n")
+
+
+def body_arg(o):
+    b = one(o, "--body", "-b")
+    f = one(o, "--body-file", "-F")
+    if f is not None:
+        with open(f if f != "-" else "/dev/stdin") as fh:
+            return fh.read()
+    return b
+
+
+def find_pr(st, sel, cwd):
+    if sel is None:
+        r = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd, capture_output=True, text=True)
+        sel = r.stdout.strip()
+    sel = str(sel).rsplit("/", 1)[-1].lstrip("#")
+    if sel in st["prs"]:
+        return st["prs"][sel]
+    for p in st["prs"].values():
+        if p["headRefName"] == sel:
+            return p
+    raise Fail("no pull requests found for branch \"%s\"" % sel)
+
+
+def pr_json(pr, st):
+    oid = head_oid(pr)
+    return {
+        "number": pr["number"], "title": pr["title"], "body": pr["body"],
+        "isDraft": pr["isDraft"], "state": pr["state"], "url": url(pr),
+        "headRefName": pr["headRefName"], "headRefOid": oid, "baseRefName": pr["baseRefName"],
+        "mergeable": mergeable(pr), "mergeStateStatus": "CLEAN",
+        "author": {"login": pr["author"]}, "labels": [{"name": l} for l in pr.get("labels", [])],
+        "comments": [{"id": "IC_%d" % c["id"], "author": {"login": c["login"]}, "body": c["body"],
+                      "createdAt": c["created_at"]} for c in pr["comments"]],
+        "reviews": [], "reviewDecision": "",
+        "files": [{"path": p, "additions": 0, "deletions": 0} for p in files(pr)],
+        "statusCheckRollup": [{"__typename": "CheckRun", "name": "Test (shard 1/1)", "status": "COMPLETED",
+                               "conclusion": "SUCCESS"}],
+        "updatedAt": pr.get("updatedAt", pr["createdAt"]), "createdAt": pr["createdAt"],
+        "isCrossRepository": False,
+    }
+
+
+def url(pr):
+    return "https://github.com/%s/pull/%d" % (REPO, pr["number"])
+
+
+def select(obj, fields):
+    if not fields:
+        return obj
+    return {k: obj.get(k) for k in fields.split(",")}
+
+
+def rest_comment(c, pr):
+    return {"id": c["id"], "body": c["body"], "user": {"login": c["login"], "type": c["type"]},
+            "created_at": c["created_at"], "updated_at": c["updated_at"],
+            "author_association": c.get("association") or ("OWNER" if c["login"] == LOGIN else "NONE"),
+            "html_url": "%s#issuecomment-%d" % (url(pr), c["id"])}
+
+
+def rest_pull(pr, st):
+    """GET repos/<repo>/pulls/<n>, in REST's shape."""
+    j = pr_json(pr, st)
+    return {"number": j["number"], "title": j["title"], "body": j["body"], "draft": j["isDraft"],
+            "state": "open" if j["state"] == "OPEN" else "closed",
+            "merged_at": pr.get("mergedAt") if j["state"] == "MERGED" else None,
+            "user": {"login": pr["author"], "type": "User"}, "html_url": j["url"],
+            "head": {"ref": j["headRefName"], "sha": j["headRefOid"], "repo": {"full_name": REPO}},
+            "base": {"ref": j["baseRefName"], "repo": {"full_name": REPO}},
+            "mergeable": {"MERGEABLE": True, "CONFLICTING": False}.get(j["mergeable"]),
+            "created_at": j["createdAt"], "updated_at": j["updatedAt"]}
+
+
+# --- gh pr ------------------------------------------------------------------
+
+def cmd_pr(args, cwd):
+    st = load()
+    sub, rest = args[0], args[1:]
+    if sub == "create":
+        _, o = opts(rest, ["--title", "-t", "--body", "-b", "--body-file", "-F", "--base", "-B", "--head", "-H",
+                           "--repo", "-R", "--label", "-l", "--assignee", "-a"], ["--draft", "-d", "--fill"])
+        if "--draft" not in o and "-d" not in o:
+            raise Fail("the sandbox opens drafts only: pass --draft")
+        head = one(o, "--head", "-H")
+        if not head:
+            head = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd,
+                                  capture_output=True, text=True).stdout.strip()
+        git("rev-parse", "refs/heads/" + head)  # pushed?
+        for p in st["prs"].values():
+            if p["headRefName"] == head and p["state"] == "OPEN":
+                raise Fail("a pull request for branch \"%s\" already exists:\n%s" % (head, url(p)))
+        n = st["next_pr"]
+        st["next_pr"] += 1
+        t = now()
+        pr = {"number": n, "title": one(o, "--title", "-t") or head, "body": body_arg(o) or "",
+              "isDraft": True, "state": "OPEN", "headRefName": head,
+              "baseRefName": one(o, "--base", "-B") or "main", "author": LOGIN, "labels": [],
+              "comments": [], "createdAt": t, "updatedAt": t}
+        st["prs"][str(n)] = pr
+        save(st)
+        print(url(pr))
+        return 0
+    if sub == "view":
+        pos, o = opts(rest, ["--json", "--jq", "-q", "--repo", "-R", "--template", "-t"], ["--comments", "-c", "--web", "-w"])
+        pr = find_pr(st, pos[0] if pos else None, cwd)
+        if "--json" in o:
+            emit(select(pr_json(pr, st), one(o, "--json")), one(o, "--jq", "-q"))
+        else:
+            j = pr_json(pr, st)
+            print("%s #%d\n%s • %s wants to merge into %s from %s\n\n%s" % (
+                j["title"], j["number"], "Draft" if j["isDraft"] else "Open", j["author"]["login"],
+                j["baseRefName"], j["headRefName"], j["body"]))
+            if "--comments" in o or "-c" in o:
+                for c in pr["comments"]:
+                    print("\n--\n%s (%s):\n%s" % (c["login"], c["created_at"], c["body"]))
+        return 0
+    if sub == "list":
+        _, o = opts(rest, ["--json", "--jq", "-q", "--repo", "-R", "--state", "-s", "--limit", "-L", "--head",
+                           "-H", "--base", "-B", "--author", "-A", "--search", "-S", "--label", "-l"], ["--draft", "-d"])
+        state = (one(o, "--state", "-s") or "open").upper()
+        out = []
+        for p in sorted(st["prs"].values(), key=lambda p: -p["number"]):
+            if state != "ALL" and p["state"] != state:
+                continue
+            if one(o, "--head", "-H") and p["headRefName"] != one(o, "--head", "-H"):
+                continue
+            out.append(pr_json(p, st))
+        if "--json" in o:
+            emit([select(x, one(o, "--json")) for x in out], one(o, "--jq", "-q"))
+        else:
+            for x in out:
+                print("%d\t%s\t%s\t%s" % (x["number"], x["title"], x["headRefName"], "DRAFT" if x["isDraft"] else "OPEN"))
+        return 0
+    if sub == "diff":
+        pos, o = opts(rest, ["--repo", "-R", "--color"], ["--name-only", "--patch"])
+        pr = find_pr(st, pos[0] if pos else None, cwd)
+        if "--name-only" in o:
+            print("\n".join(files(pr)))
+        else:
+            sys.stdout.write(git("diff", "%s...%s" % (pr["baseRefName"], pr["headRefName"])))
+        return 0
+    if sub == "checkout":
+        pos, o = opts(rest, ["--repo", "-R", "--branch", "-b"], ["--force", "-f", "--detach"])
+        pr = find_pr(st, pos[0] if pos else None, cwd)
+        b = pr["headRefName"]
+        git("fetch", "-q", "origin", "+refs/heads/%s:refs/remotes/origin/%s" % (b, b), cwd=cwd)
+        git("checkout", "-q", "-B", b, "origin/" + b, cwd=cwd)
+        git("branch", "-q", "--set-upstream-to=origin/" + b, b, cwd=cwd)
+        print("Switched to branch '%s'" % b)
+        return 0
+    if sub == "edit":
+        pos, o = opts(rest, ["--title", "-t", "--body", "-b", "--body-file", "-F", "--base", "-B", "--repo", "-R",
+                             "--add-label", "--remove-label"])
+        pr = find_pr(st, pos[0] if pos else None, cwd)
+        b = body_arg(o)
+        if b is not None:
+            pr["body"] = b
+        if one(o, "--title", "-t"):
+            pr["title"] = one(o, "--title", "-t")
+        if one(o, "--base", "-B"):
+            pr["baseRefName"] = one(o, "--base", "-B")
+        for l in o.get("--add-label", []):
+            pr["labels"] = sorted(set(pr["labels"]) | set(l.split(",")))
+        for l in o.get("--remove-label", []):
+            pr["labels"] = sorted(set(pr["labels"]) - set(l.split(",")))
+        pr["updatedAt"] = now()
+        save(st)
+        print(url(pr))
+        return 0
+    if sub == "ready":
+        pos, o = opts(rest, ["--repo", "-R"], ["--undo"])
+        pr = find_pr(st, pos[0] if pos else None, cwd)
+        pr["isDraft"] = "--undo" in o
+        pr["updatedAt"] = now()
+        save(st)
+        print("✓ Pull request %s#%d is %s" % (REPO, pr["number"],
+                                               "converted to draft" if pr["isDraft"] else "marked as \"ready for review\""))
+        return 0
+    if sub == "comment":
+        pos, o = opts(rest, ["--body", "-b", "--body-file", "-F", "--repo", "-R"])
+        pr = find_pr(st, pos[0] if pos else None, cwd)
+        c = add_comment(st, pr, LOGIN, "User", body_arg(o) or "")
+        save(st)
+        print(rest_comment(c, pr)["html_url"])
+        return 0
+    if sub == "checks":
+        pos, o = opts(rest, ["--repo", "-R", "--json", "--jq", "-q"], ["--required", "--watch", "--fail-fast"])
+        pr = find_pr(st, pos[0] if pos else None, cwd)
+        runs = [{"name": "Test (shard 1/1)", "state": "SUCCESS", "bucket": "pass", "workflow": "CI"}]
+        if "--json" in o:
+            emit([select(r, one(o, "--json")) for r in runs], one(o, "--jq", "-q"))
+        else:
+            for r in runs:
+                print("%s\tpass\t0s\t%s/actions" % (r["name"], url(pr)))
+        return 0
+    if sub in ("merge", "close", "review"):
+        raise Fail("the sandbox refuses `gh pr %s`: the loop never does that" % sub)
+    raise Fail("unsupported: gh pr " + sub)
+
+
+def add_comment(st, pr, login, typ, body):
+    t = now()
+    c = {"id": st["next_comment"], "login": login, "type": typ, "body": body, "created_at": t, "updated_at": t}
+    st["next_comment"] += 1
+    pr["comments"].append(c)
+    pr["updatedAt"] = t
+    return c
+
+
+# --- gh api -----------------------------------------------------------------
+
+def field_values(o):
+    vals = {}
+    for flag in ("-f", "--raw-field", "-F", "--field"):
+        for kv in o.get(flag, []):
+            k, v = kv.split("=", 1)
+            if flag in ("-F", "--field") and v.startswith("@"):
+                with open(v[1:]) as fh:
+                    v = fh.read()
+            vals[k] = v
+    return vals
+
+
+def cmd_api(args, cwd):
+    pos, o = opts(args, ["-X", "--method", "-f", "--raw-field", "-F", "--field", "--jq", "-q", "-H", "--header",
+                         "--input", "--hostname", "--cache", "-t", "--template"],
+                  ["--paginate", "--slurp", "-i", "--include", "--silent", "--verbose"])
+    if not pos:
+        raise Fail("gh api needs an endpoint")
+    ep = pos[0].lstrip("/")
+    method = (one(o, "-X", "--method") or "GET").upper()
+    vals = field_values(o)
+    if (vals and method == "GET" and ep != "graphql"):
+        method = "POST"
+    jq = one(o, "--jq", "-q")
+    path = ep.split("?", 1)[0]
+    parts = path.split("/")
+    st = load()
+    if path == "user":
+        return emit({"login": LOGIN, "type": "User"}, jq) or 0
+    if path == "graphql":
+        return graphql(st, vals, jq)
+    if len(parts) >= 3 and parts[0] == "repos" and "/".join(parts[1:3]) != REPO:
+        raise Fail("HTTP 404: Not Found (the sandbox has only %s)" % REPO)
+    rest = parts[3:]
+    if rest[:1] == ["issues"] and len(rest) == 3 and rest[2] == "comments":
+        pr = find_pr(st, rest[1], cwd)
+        if method == "GET":
+            return emit([rest_comment(c, pr) for c in pr["comments"]], jq) or 0
+        if method == "POST":
+            c = add_comment(st, pr, LOGIN, "User", vals.get("body", ""))
+            save(st)
+            return emit(rest_comment(c, pr), jq) or 0
+    if rest[:2] == ["issues", "comments"] and len(rest) == 3:
+        cid = int(rest[2])
+        for pr in st["prs"].values():
+            for c in pr["comments"]:
+                if c["id"] == cid:
+                    if method == "PATCH":
+                        if c["login"] != LOGIN:
+                            raise Fail("HTTP 403: you cannot edit another login's comment")
+                        c["body"] = vals.get("body", c["body"])
+                        c["updated_at"] = now()
+                        pr["updatedAt"] = c["updated_at"]
+                        save(st)
+                    elif method != "GET":
+                        raise Fail("unsupported: %s %s" % (method, path))
+                    return emit(rest_comment(c, pr), jq) or 0
+        raise Fail("HTTP 404: no comment %d" % cid)
+    if rest[:1] == ["pulls"] and len(rest) == 3 and rest[2] in ("reviews", "comments") and method == "GET":
+        return emit([], jq) or 0
+    if rest[:1] == ["pulls"] and len(rest) == 2 and method == "GET":
+        return emit(rest_pull(find_pr(st, rest[1], cwd), st), jq) or 0
+    if rest[:2] == ["rules", "branches"]:
+        return emit([], jq) or 0
+    raise Fail("unsupported: gh api %s %s" % (method, path))
+
+
+def graphql(st, vals, jq):
+    if "num" not in vals or "statusCheckRollup" not in vals.get("query", ""):
+        raise Fail("unsupported graphql query: the sandbox answers classify-draft.sh's only")
+    if vals.get("owner") + "/" + vals.get("name") != REPO:
+        out = {"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "message": "no repo"}]}
+        emit(out, jq)
+        return 1
+    pr = st["prs"].get(str(int(vals["num"])))
+    if pr is None:
+        emit({"data": {"repository": {"defaultBranchRef": {"name": "main"}, "pullRequest": None}},
+              "errors": [{"type": "NOT_FOUND", "message": "no pr"}]}, jq)
+        return 1
+    oid = head_oid(pr)
+    run = lambda name: {"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "SUCCESS",
+                        "startedAt": pr["createdAt"], "completedAt": pr["createdAt"],
+                        "checkSuite": {"app": {"slug": "github-actions"}, "workflowRun": {"workflow": {"name": "CI"}}},
+                        "isRequired": True}
+    reply = {"data": {"repository": {"defaultBranchRef": {"name": "main"}, "pullRequest": {
+        "number": pr["number"], "state": pr["state"], "isDraft": pr["isDraft"], "isCrossRepository": False,
+        "mergeable": mergeable(pr), "author": {"login": pr["author"], "__typename": "User"},
+        "body": pr["body"], "headRefName": pr["headRefName"], "headRefOid": oid, "baseRefName": pr["baseRefName"],
+        "labels": {"nodes": [{"name": l} for l in pr.get("labels", [])]},
+        "baseRef": {"associatedPullRequests": {"nodes": []}, "refUpdateRule": None},
+        "reviews": {"nodes": []},
+        "files": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [{"path": p} for p in files(pr)]},
+        "comments": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
+            {"databaseId": c["id"], "updatedAt": c["updated_at"],
+             "lastEditedAt": c["updated_at"] if c["updated_at"] != c["created_at"] else None,
+             "editor": {"login": c["login"], "__typename": c["type"]} if c["updated_at"] != c["created_at"] else None,
+             "author": {"login": c["login"], "__typename": c["type"]}, "body": c["body"]} for c in pr["comments"]]},
+        "commits": {"nodes": [{"commit": {"oid": oid,
+            "checkSuites": {"pageInfo": {"hasNextPage": False}, "nodes": [
+                {"status": "COMPLETED", "app": {"slug": "github-actions"}, "checkRuns": {"totalCount": 1},
+                 "workflowRun": {"workflow": {"name": "CI"}}}]},
+            "statusCheckRollup": {"state": "SUCCESS", "contexts": {
+                "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [run("Test (shard 1/1)")]}}}}]},
+    }}}}
+    if LOG:
+        n = sum(1 for x in os.listdir(os.path.dirname(LOG) or ".")
+                if x.startswith(os.path.basename(LOG) + ".graphql-")) + 1
+        with open("%s.graphql-%03d.json" % (LOG, n), "w") as f:
+            json.dump(reply, f, indent=1)
+    emit(reply, jq)
+    return 0
+
+
+# --- the sandbox's own commands --------------------------------------------
+
+def cmd_sandbox(args, cwd):
+    st = load()
+    if args[:1] == ["comment"]:
+        pos, o = opts(args[1:], ["--as", "--body", "--association"])
+        pr = find_pr(st, pos[0], cwd)
+        c = add_comment(st, pr, one(o, "--as"), "User", one(o, "--body") or "")
+        # GitHub's author_association: a person on the repository by default.
+        c["association"] = one(o, "--association") or "COLLABORATOR"
+        save(st)
+        print(c["id"])
+        return 0
+    if args[:1] == ["set"]:
+        pr = find_pr(st, args[1], cwd)
+        pr[args[2]] = json.loads(args[3])
+        save(st)
+        return 0
+    if args[:1] == ["show"]:
+        print(json.dumps(st, indent=1))
+        return 0
+    raise Fail("unsupported: gh sandbox " + " ".join(args))
+
+
+def main(argv):
+    cwd = os.getcwd()
+    code = 1
+    out_err = ""
+    try:
+        if not STATE or not ORIGIN:
+            raise Fail("set GH_STUB_STATE and GH_STUB_ORIGIN")
+        if argv[:1] == ["pr"] and len(argv) > 1:
+            code = cmd_pr(argv[1:], cwd)
+        elif argv[:1] == ["api"]:
+            code = cmd_api(argv[1:], cwd)
+        elif argv[:2] == ["repo", "view"]:
+            _, o = opts(argv[2:], ["--json", "--jq", "-q"])
+            emit(select({"nameWithOwner": REPO, "name": REPO.split("/")[1],
+                         "owner": {"login": REPO.split("/")[0]}, "defaultBranchRef": {"name": "main"}},
+                        one(o, "--json")), one(o, "--jq", "-q"))
+            code = 0
+        elif argv[:1] == ["sandbox"]:
+            code = cmd_sandbox(argv[1:], cwd)
+        elif argv[:1] in (["--version"], ["version"]):
+            print("gh version 0.0.0-sandbox-stub")
+            code = 0
+        elif argv[:2] == ["auth", "status"]:
+            print("github.com\n  ✓ Logged in to github.com account %s (sandbox stub)" % LOGIN)
+            code = 0
+        else:
+            raise Fail("unsupported: gh " + " ".join(argv[:2]))
+    except Fail as e:
+        out_err = "gh stub: %s" % e
+        sys.stderr.write(out_err + "\n")
+        code = 1
+    if LOG:
+        with open(LOG, "a") as f:
+            f.write(json.dumps({"at": now(), "argv": argv, "cwd": cwd, "exit": code,
+                                "error": out_err or None}, ensure_ascii=False) + "\n")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

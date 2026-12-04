@@ -2,3 +2,9 @@
 spawn-guard.md
 .env.bak*
 *.bak-*
+
+# The real private-term list for tools/check-core.
+tools/private-terms.local
+
+# Python byte code, from the tests of tools/ and runtime/.
+__pycache__/

@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# draft-gate <owner>/<repo> <number> [--review <comment-url> | --ready <head>]:
+# what a draft PR needs next, as one line of JSON. See ../SKILL.md.
+set -uo pipefail
+repo=${1:?owner/repo}; num=${2:?number}
+mode=${3:-}; arg=${4:-}
+case "$mode" in
+  ""|--ready|--review) ;;
+  *) echo "draft-gate: unknown option $mode" >&2; exit 2 ;;
+esac
+# The most reviews one pull request gets, and the most review comments one head
+# gets from the accounts that can post them (listed reviewers, the repository's
+# members, apps installed on it): past either, a person looks.
+max_reviews=10
+max_per_head=3
+unknown() { jq -nc --arg w "$1" '{state: "unknown", head: "", why: $w}'; exit 0; }
+# A review counts only when a login in ../reviewers posted it: anyone can
+# write the marker in a comment. The file comes with the skill, from the
+# factory definition, so neither a pull request nor an agent can add a login.
+list="$(dirname "$0")/../reviewers"
+[ -f "$list" ] || unknown "no reviewers file next to the script"
+# Logins as GitHub compares them: case ignored, and nothing else. `x` and
+# `x[bot]` are two accounts, a person and an app: an app is listed with its
+# [bot] suffix, as REST names it.
+reviewers=$(jq -Rsc 'split("\n") | map(gsub("^\\s+|\\s+$"; "") | select(. != "" and (startswith("#") | not))
+  | ascii_downcase)' "$list") \
+  || unknown "the reviewers file could not be read"
+[ "$reviewers" != "[]" ] || unknown "no reviewer login in the reviewers file"
+pr=$(gh pr view "$num" --repo "$repo" --json state,isDraft,headRefOid,commits,statusCheckRollup) \
+  || unknown "the pull request could not be read"
+# The comments through REST, which says what gh pr view does not: whether the
+# author is an app (user.type Bot, login name[bot]).
+comments=$(gh api "repos/$repo/issues/$num/comments?per_page=100" --paginate | jq -sc 'add // []
+  | map({author: {login: (.user.login // "")}, bot: ((.user.type // "") == "Bot"),
+         authorAssociation: (.author_association // ""), body: (.body // ""), url: (.html_url // ""),
+         createdAt: (.created_at // "")})') || unknown "the comments could not be read"
+pr=$(jq -c --argjson c "$comments" '. + {comments: $c}' <<<"$pr") || unknown "unexpected reply"
+review_url=""; [ "$mode" = --review ] && review_url=$arg
+verdict=$(jq -c --argjson rv "$reviewers" --argjson max "$max_reviews" --argjson perhead "$max_per_head" \
+  --arg url "$review_url" '
+  .headRefOid as $h
+  | def login: (.author.login // "") | ascii_downcase;
+    def marker: (.body // "") | startswith("<!-- draft-gate review sha=");
+    # The marker of a review of head $h: its first line names the head and
+    # then, as blockers=<n>, how many blocking findings the review has.
+    def at_head($h): (.body // "") | startswith("<!-- draft-gate review sha=" + $h + " ");
+    def blockers($h): (.body // "") | split("\n")[0]
+      | (capture("^<!-- draft-gate review sha=" + $h + " blockers=(?<n>[0-9]+) -->$") | .n | tonumber) // null;
+    # Listed: the whole login, and the account type it names. A login that
+    # ends in [bot] is an app; the same name without it is a person.
+    def listed: login as $a | (.bot == true) as $b | ($rv | index($a) != null) and (($a | endswith("[bot]")) == $b);
+    # Someone with write access, or near it: their marker means a reviewer
+    # posts as a login the list does not name. Anyone else is ignored.
+    def insider: (.authorAssociation // "") as $a | [ "OWNER", "MEMBER", "COLLABORATOR" ] | index($a) != null;
+    # Whose marker is held against the PR: a listed reviewer, a member, or an
+    # app (only an admin installs one). A stranger is none of these.
+    def accountable: listed or insider or .bot;
+  # The date of the head commit stands for its push. A committer sets that date: one
+  # that is missing or later than now counts every review comment on the PR.
+  ([ .commits[]? | select(.oid == $h) | .committedDate ] | first // ""
+   | if . == "" or . > (now | todate) then "" else . end) as $since
+  | [ .comments[]? | select(marker) ] as $markers
+  | [ $markers[] | select(at_head($h)) ] as $here
+  | [ $here[] | select(listed) ] as $reviewed
+  | [ $reviewed[] | select(blockers($h) == null) ] as $uncounted
+  | ([ $reviewed[] | blockers($h) // 0 ] | max // 0) as $blocking
+  | [ $here[] | select((listed | not) and (insider or .bot)) ] as $unlisted
+  # Every review pass at this head leaves a comment, whatever sha it names.
+  | [ $markers[] | select(accountable) | select($since == "" or .createdAt >= $since) ] as $passes
+  | [ $markers[] | select(listed) ] as $reviews
+  | ([.statusCheckRollup[]? | (.conclusion // .state // "") | ascii_upcase]) as $checks
+  # The comment the review stage just reported posting, by its URL.
+  | ([ .comments[]? | select($url != "" and .url == $url) ] | first // null) as $posted
+  | if .state != "OPEN" or (.isDraft | not) then {state: "skip", head: $h}
+    # The review that just ran posted no review this script counts: another
+    # review would post the same, so a person looks, whoever its author is.
+    elif $url != "" and ($posted == null or ($posted | marker | not)) then {state: "held", head: $h,
+      why: "the review stage reported \($url), which is not a review comment on this pull request"}
+    elif $url != "" and ($posted | listed | not) then {state: "held", head: $h,
+      why: "the review stage posted as \($posted.author.login // "ghost"), who is not in reviewers"}
+    elif $url != "" and ($posted | at_head($h) | not) then {state: "held", head: $h,
+      why: "the review stage posted a review of another head than \($h)"}
+    # A review that does not say how many blockers it found cannot pass: a
+    # person looks. One that found any ends the task: a new push gets a new
+    # review. Neither is ever marked ready.
+    elif ($uncounted | length) > 0 then {state: "held", head: $h,
+      why: "the review at this head by \($uncounted[0].author.login) does not say blockers=<n> in its first line"}
+    elif $blocking > 0 then {state: "blocked", head: $h,
+      why: "the review at this head found \($blocking) blocking finding(s): a new push needs a new review"}
+    elif ($reviewed | length) > 0 then
+      if ($checks | length) == 0 or any($checks[]; . != "SUCCESS" and . != "NEUTRAL" and . != "SKIPPED")
+        then {state: "waiting", head: $h} else {state: "ready", head: $h} end
+    # A marker at this head by a member or an app not in reviewers: the
+    # reviewer posts as someone the list does not name, and another review
+    # would do the same. A marker by a stranger is not a review and holds
+    # nothing.
+    elif ($unlisted | length) > 0 then {state: "held", head: $h,
+      why: "a review at this head by \($unlisted[0].author.login // "ghost") (\(if $unlisted[0].bot then "an app" else $unlisted[0].authorAssociation end)), who is not in reviewers"}
+    # The backstop: this head had its review passes, and none counted.
+    elif ($passes | length) >= $perhead then {state: "held", head: $h,
+      why: "\($passes | length) review comments since \($h[0:7]) was pushed, none a listed review of it: a person looks"}
+    elif ($reviews | length) >= $max then {state: "held", head: $h,
+      why: "\($reviews | length) reviews on this pull request already: a person looks"}
+    else {state: "needs-review", head: $h} end' <<<"$pr") || unknown "unexpected reply"
+if [ "$mode" = --ready ]; then
+  want=${arg:?head}
+  if [ "$(jq -r .state <<<"$verdict")" != ready ] || [ "$(jq -r .head <<<"$verdict")" != "$want" ]; then
+    jq -nc --argjson v "$verdict" --arg h "$want" '{ready: false,
+      why: (if $v.state != "ready" then "the verdict is \($v.state)" else "the head moved since \($h)" end)}'; exit 0
+  fi
+  gh pr ready "$num" --repo "$repo" >&2 || unknown "gh pr ready failed"
+  jq -nc '{ready: true, why: "reviewed at this head, checks green"}'; exit 0
+fi
+printf '%s\n' "$verdict"
