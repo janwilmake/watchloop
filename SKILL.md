@@ -41,6 +41,7 @@ and every tick read it:
 | `LO_CI_PROOF`         | `CI_PROOF`          | name prefix of the check runs that prove the test workflow ran (default `Test (shard`; commit statuses never count). CI reads green only once every one of them has a result. A failed check or status that the base branch requires reads failing even before any proof check has finished |
 | `LO_FEEDBACK_SINCE`   | `FEEDBACK_SINCE`    | nothing older is read as feedback          |
 | `LO_FEEDBACK_LOGINS`  | `FEEDBACK_LOGINS`   | GitHub logins whose comments steer the loop; empty means the repo's owner, members and collaborators |
+| `LO_FEEDBACK_READS`   | `FEEDBACK_READS`    | most changed loop PRs whose comments one probe reads (default `20`; 0 or a non-number means 20, with a note on stderr); PRs still holding an unanswered comment are read besides |
 | `LO_GH_LOGIN`         | `SELF_LOGIN`        | the loop's own GitHub login (`name[bot]` for an app); empty = ask `gh api user`. Set it for a GitHub App token |
 | `LO_ADOPT_AUTHORS`    | `ADOPT_AUTHORS`     | GitHub logins whose PRs the loop looks after without owning them (2e); empty = off |
 | `LO_ADOPT_SINCE`      | `ADOPT_SINCE`       | ISO time; only PRs created after it are adopted (default empty: all) |

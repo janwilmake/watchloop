@@ -46,6 +46,7 @@ echo '{"login":"loopbot"}' > "$FIX/user.json"
 echo '[]' > "$FIX/comments.json"
 echo '[]' > "$FIX/linecomments.json"
 echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}' > "$FIX/reviews.json"
+echo '{"data":{"search":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}' > "$FIX/search.json"
 
 fails=0
 check() {
@@ -60,7 +61,7 @@ board_pr() {
   jq -nc --argjson n "$1" --argjson d "$2" --arg b "$3" --arg body "$4" \
     --arg a "${5:-loopbot}" --argjson x "${6:-false}" '{
       number: $n, isDraft: $d, mergeable: "MERGEABLE", body: $body,
-      headRefName: "feature/b\($n)", baseRefName: $b, createdAt: "2026-11-01T00:00:00Z",
+      headRefName: "feature/b\($n)", baseRefName: $b, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z",
       isCrossRepository: $x,
       author: (if ($a | startswith("app/")) then {login: $a[4:], __typename: "Bot"} else {login: $a, __typename: "User"} end),
       labels: {nodes: []}, commits: {nodes: [{commit: {statusCheckRollup: {state: "PENDING"}}}]}}' >> "$T/board"

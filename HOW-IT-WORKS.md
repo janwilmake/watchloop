@@ -66,6 +66,14 @@ machine. So the loop marks its own instead:
   is answered twice, and nothing is answered never.
 - Every comment gets an answer, including the ones that need no work. Silence is
   the one wrong reply.
+- It reads the comments of each of its own PRs, open or closed, not one page of
+  the repo's newest comments, so no amount of talk elsewhere hides yours. A PR
+  is read again only when it changed or still holds an unanswered comment, or
+  when `LO_GH_LOGIN`, `LO_OWNER`, `LO_FEEDBACK_LOGINS` or `LO_FEEDBACK_SINCE`
+  changed. Only reviews on its own PRs count, and one on anybody else's PR costs
+  no call. One read takes at most 10 pages of 100 comments: the first page,
+  which holds the loop's log, and the newest. Past that, the notes line names
+  the PR, and the pages between go unread; the newest comments never do.
 
 Set `LO_FEEDBACK_SINCE` to the day you install this. Comments older than it were
 written before marking began, so they carry no marker and would all read as
