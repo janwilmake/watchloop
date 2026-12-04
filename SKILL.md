@@ -34,20 +34,31 @@ and every tick read it:
 | `LO_PR_PAGE`          | `PR_PAGE`           | open PRs per board query (default `50`). GitHub ends a GraphQL query at ~10s; lower it when `GATE-ERROR` shows a 502/504 |
 | `LO_PR_CACHE_MAX`     | `PR_CACHE_MAX`      | seconds the last good board stays usable while the forge cannot be read (default `7200`) |
 | `LO_GATE_ERR_WAKE`    | `GATE_ERR_WAKE`     | failed board reads in a row before `FORGE-DOWN` (default `3`) |
+| `LO_WAIT_INTERVAL`    | `WAIT_INTERVAL`     | seconds between probes while `gate.sh --wait` sleeps (default `60`) |
+| `LO_WAIT_MAX`         | `WAIT_MAX`          | seconds `--wait` sleeps before it hands back to re-arm (default `2400`) |
+| `LO_LOAD_FACTOR`      | `LOAD_FACTOR`       | no new agent while the 1-minute load is above cores × this (default `0.7`) |
 | `LO_CI_PROOF`         | `CI_PROOF`          | name prefix of the check runs that prove the test workflow ran (default `Test (shard`; commit statuses never count). CI reads green only once every one of them has a result. A failed check or status that the base branch requires reads failing even before any proof check has finished |
 | `LO_FEEDBACK_SINCE`   | `FEEDBACK_SINCE`    | nothing older is read as feedback          |
 | `LO_FEEDBACK_LOGINS`  | `FEEDBACK_LOGINS`   | GitHub logins whose comments steer the loop; empty means the repo's owner, members and collaborators |
 | `LO_GH_LOGIN`         | `SELF_LOGIN`        | the loop's own GitHub login (`name[bot]` for an app); empty = ask `gh api user`. Set it for a GitHub App token |
+| `LO_ADOPT_AUTHORS`    | `ADOPT_AUTHORS`     | GitHub logins whose PRs the loop looks after without owning them (2e); empty = off |
+| `LO_ADOPT_SINCE`      | `ADOPT_SINCE`       | ISO time; only PRs created after it are adopted (default empty: all) |
 | `LO_SLACK`            | `SLACK_ON`          | `1` to watch Slack (default `0`). Needs a Claude Code MCP server named `slack` |
 | `LO_SLACK_TICKET_EMAILS` | `SLACK_TICKET_EMAILS` | Slack account emails that may order a ticket. Empty means nobody |
 | `LO_SLACK_DATA_EMAILS` | `SLACK_DATA_EMAILS` | Slack account emails that may ask for customer data, production included. Empty means nobody |
 | `LO_SLACK_MERGE_EMAILS` | `SLACK_MERGE_EMAILS` | Slack account emails that may order a merge into the base branch. Empty means nobody |
 | `LO_SLACK_AUTOWATCH_DAYS` | — | days a person's top-level channel message stays watched as a thread (default `3`; `0` = off) |
+| `LO_SLACK_FULL_EVERY` | — | seconds between full Slack reads, one call per channel and open thread (default `1800`); between them one search per probe |
+| `LO_SLACK_PEEK_EVERY` | — | seconds between Slack searches while the waiter sleeps (default `5`) |
+| `LO_SLACK_SERVER`     | `SLACK_SERVER`      | name of the Claude Code MCP server the Slack watch reads (default `slack`) |
+| `LO_SLACK_INTERVAL`   | `SLACK_INTERVAL`    | seconds between real Slack reads (default `300`) |
 | `LO_SLACK_ADMIN_EMAILS` | `SLACK_ADMIN_EMAILS` | Slack account emails that may change the loop itself from a DM. Empty means nobody |
 | `LO_SLACK_PROD_EMAILS` | `SLACK_PROD_EMAILS` | Slack account emails whose explicit order may cover a merge into the default branch or a production write. Empty means nobody. Set only from the Claude Code session |
 | `LO_INBOX_EMAIL`      | `INBOX_EMAIL`       | the Hyre mailbox to watch (default empty: the inbox watch is off). Needs a Claude Code MCP server named `hyre` and the Slack watch |
 | `LO_INBOX_USER_ID`    | `INBOX_USER_ID`     | that person's Hyre user id; adds their meetings and calls to the watch |
 | `LO_INBOX_SLACK_USER` | `INBOX_SLACK_USER`  | the Slack user id that gets the DM |
+| `LO_INBOX_SERVER`     | `INBOX_SERVER`      | name of the Claude Code MCP server the inbox watch reads (default: the one `LO_INBOX_EMAIL` needs) |
+| `LO_INBOX_INTERVAL`   | `INBOX_INTERVAL`    | seconds between real inbox reads (default `120`) |
 | `LO_SWEEP`            | `SWEEP_ON`          | `1` to sweep mail, messages and the calendar once an hour (default `0`) |
 | `LO_SWEEP_EVERY`      | `SWEEP_EVERY`       | seconds between sweeps (default `3600`) |
 | `LO_SCHEDULES` | `SCHEDULES_DIR` | the folder of scheduled jobs in the repo (default `.agents/schedules`), read from `origin/<LO_BASE>`; see 2r |
@@ -55,6 +66,8 @@ and every tick read it:
 | `LO_BUDGET_WEEK` | — | USD at list price that `lo-usage.sh` counts as 100% of the week (default `7000`) |
 | `LO_USAGE_WEEK_RESET` | — | when the plan's week resets, read off `/usage`, e.g. `mon 09:00`; empty = the last 7 days |
 | `LO_WEEKLY_CHANNEL` | — | Slack channel id for the weekly report; empty = no report. Needs `LO_USAGE_WEEK_RESET` and `LO_SLACK=1` |
+| `LO_SPAWN_PROMPT_ROOT` | — | `lo-spawn.sh` takes prompt files only from under this folder (default `/tmp/claude-<uid>`) |
+| `LO_SPAWN_STALE_MARKERS` | — | strings, space separated, that `lo-spawn.sh` refuses in a prompt besides its own (`@PR@`, `@TICKET@`, …) |
 | `LO_INTERCOM_CHANNEL` `LO_INTERCOM_DISCUSSION` | — | the Slack channel where a bot posts each new Intercom conversation, and the channel where the loop opens one research thread per conversation (2t); empty = off |
 | `LO_PERMISSIONS` | `PERMISSIONS_FILE` | the shared permissions file (default `<LO_REPO>/.agents/permissions.md`), read as merged on `origin/BASE_BRANCH` through `gate.sh --permissions`. When it exists, it replaces the five `LO_SLACK_*_EMAILS` lists; see "Permissions" below |
 
@@ -378,7 +391,9 @@ spawned** (`gh pr edit <PR#> --remove-label`). The label is the durable record
 that a reclaim is owed, so a PR that got no slot keeps it. Spawn the rework on
 this tick ahead of any draft, claiming the ticket as in step 3 first, ordered by
 priority. **Pass the user's PR comments into the spawn prompt** — they are not in
-the ticket, and a rerun without them earns the same label again.
+the ticket, and a rerun without them earns the same label again. As in 2a, the
+rework agent writes a `rework` entry when it is done: that entry is what sends
+the reworked PR back through review in 2c.
 
 #### 2s — Answer Slack
 
@@ -535,6 +550,9 @@ agent. Per PR, in this order:
    never merged by the loop, unless a production order (below) names that PR.
    It is not a draft. A ready PR that still carries `## Blocked on` is merged
    only when the order shows the person knows the block, or the notice is gone.
+   A **Needs human verification** title other than `Nothing` does not stop the
+   merge, because the body has no place to mark that check done; the reply
+   (step 5) names what it asks a person to verify.
    `mergeable` is `MERGEABLE`. Every
    PR that its merge-order line names ("Merge after #NNNN") is merged already,
    or is in the same order, and then goes first.
@@ -573,7 +591,8 @@ The standing order covers a small break only. Every line must hold:
 
 When a line fails, the loop still creates the ticket and the fix, leaves the PR
 ready for review, and asks for a merge order.
-5. **Reply in the thread**: merged or not, the merge commit, and the PR's
+5. **Reply in the thread**: merged or not, the merge commit, the body's
+   **Needs human verification** item when it is not `Nothing`, and the PR's
    Post-merge runbook in two lines: what an agent now runs on staging, and what
    stays for a person on production. Dispatch the staging half to an agent. The
    production half is never run by the loop.
@@ -948,7 +967,9 @@ loop's own drafts, promoted PRs and adopted PRs alike. REGATE covers only the
 loop's promoted ones. **The loop solves them all, unasked.** Per PR not already
 in an agent's hands, queue one merge-only fix: merge the PR's base branch into
 it, keep both intents, the base winning for behaviour that shipped, no rebase,
-no force-push, and one `fix` entry in the PR's log naming each conflict. On an
+no force-push, and one `merge` entry in the PR's log naming each conflict, as
+for needs-mergeable (never `fix`: 2c counts a `fix` entry as the review's fix
+pass). On an
 adopted PR the agent changes only what the conflict needs and keeps the
 person's commits; the rest of the adopted-PR rule holds (no promote, re-draft,
 merge, close or retitle). A promoted PR goes through 2b as well, so it is
@@ -964,8 +985,9 @@ stays above 0 for an hour is worth a look.
 
 #### 2c — Finish the drafts
 
-A draft becomes ready on five gates: a `review` entry in its log; a `fix` entry
-after it; a screenshot if a user can see the change;
+A draft becomes ready on five gates: a `review` entry in its log newer than any
+`rework` entry; a `fix` entry after that review; a screenshot if a user can see
+the change;
 `mergeable` that is not `CONFLICTING`; and CI green on the head commit (the
 latest run of every non-skipped check `SUCCESS` and no failed required commit
 status, with every `LO_CI_PROOF` check, default `Test (shard …)`, finished with
@@ -1001,12 +1023,15 @@ Classify each draft. **Check `## Blocked on` and the `needs human` label first**
   check that has had its two tries on this head gets no CI fix (2b).
 - **needs-split** — a reviewer read it and said it cannot be reviewed in one
   sitting, naming the seam. Nothing else puts a PR here — not a file or line count.
-- **needs-review** — the log has no `kind=review` entry. Read only the marker
+- **needs-review** — the log has no `kind=review` entry, or a `rework` entry
+  came after the latest one: reworked code is unreviewed. Read only the marker
   lines, at the start of a line, in the log written by the loop's own login:
   `grep -oE '^<!-- 🌙( lo:[^ ]+)? entry kind=[a-z-]+ at=[^ ]+'` on that comment's
   body. A PR from before the log existed counts a review-shaped `🌙` comment
   instead, only from the loop's own login.
-- **needs-fix** — a `review` entry exists, but no `fix` entry after it.
+- **needs-fix** — the latest `review` entry is newer than every `rework` entry,
+  and no `fix` entry came after it. A fix pass only ever answers a review of the
+  code as it is now; after a rework the PR is needs-review first.
 - **needs-screenshot** — it touches a route, a component or a non-`.server` UI
   file, and the body carries no screenshot. A screenshot is a raster image on
   GitHub's attachment host: a URL containing `user-attachments`, not ending in
@@ -1049,7 +1074,12 @@ An adopted PR is a person's PR, not the loop's:
 
 #### 2d — Start a new ticket
 
-Only when 2a, 2b and 2c are empty. `QUEUE_CACHE`:
+Only when every kind above it in the Step 2 order has nothing left to
+dispatch: 2a (with 2s, 2t and 2i), 2b (with 2b2 and `RESTACK`), 2r, 2c and 2e.
+An item that is listed but gets no agent does not hold 2d back: a PR whose
+branch a live agent holds, a draft whose only gap is a red check past its two
+tries (2b), an adopted PR held only by a check no code change clears (2e).
+`QUEUE_CACHE`:
 
 ```json
 { "builtAt": "2026-08-13T02:14:07Z",
@@ -1507,7 +1537,9 @@ else: no features, no bug fixes.
 
 **needs-review** — the main one.
 
-* Say the PR was opened by another agent and has never been reviewed.
+* Say the PR was opened by another agent and has never been reviewed, or was
+  reworked after its last review (name the `rework` entry): review the whole
+  diff again, not only what the rework changed.
 * **You may stop and call it unreviewable.** Read the whole diff first; if you
   cannot hold it in one sitting, write one `split` entry naming *why* and *where
   the seam is*, and stop. That entry is what puts the PR into needs-split. Size
