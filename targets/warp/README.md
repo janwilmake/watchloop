@@ -172,7 +172,7 @@ longer holds the PR, both say so and the agent stops.
   so it cannot deny `gh pr ready` to the others and not to the steward: it
   denies it to none, and the standing rules hold. Promote is `wl promote`'s.
 - **A split original is a person's.** No agent closes a PR: the split agent
-  leaves the original open, with a `split` entry naming the layers. The
+  leaves the original open, with a `split` entry `Layers: #<n>, …`. The
   router then answers `needs-human`, and the sweep never sends it to the
   split again.
 

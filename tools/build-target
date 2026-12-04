@@ -220,7 +220,7 @@ def standing_rules(steward=False):
     # runs (TARGETS.md), get another second rule. So does the steward, which
     # re-drafts the one PR its task names before a rework (2a).
     text = read("briefs/standing-rules.md")
-    m = re.search(r"The text it appends, word for word, for every kind but the two below:\n\n```text\n(.*?)```",
+    m = re.search(r"The text it appends, word for word, for every kind except those below,\s+which\s+each get their own second rule:\n\n```text\n(.*?)```",
                   text, re.S)
     if not m:
         raise BuildError("briefs/standing-rules.md: no appended text block")
@@ -316,10 +316,15 @@ class Target:
         ("sort the layers bottom-up by their `base` and review and promote them in that order.",
          "sort the layers bottom-up by their `base`: they are reviewed, and promoted by the runtime, in that order."),
         ("* **Close the original PR last**, after the stack is up and verified, with a `split` entry linking every layer.",
-         "* **Leave the original PR open**: no agent closes a PR here. Once the stack is up and verified, write a"
-         " `split` entry on it linking every layer, its summary naming each as `#<number>`; a person"
-         " closes it, and the loop does not send it to the split again."),
+         None),
     ]
+    # The split agent's last step: on a target no agent closes the original. The
+    # router reads the `Layers:` entry (classify-draft.sh) and holds the original
+    # for a person.
+    SPLIT_LEAVE_OPEN = ("* **Leave the original PR open**: no agent closes a PR here. Once the stack is up and"
+                        " verified, write a `split` entry on it whose summary starts `Layers: #<n>, #<n>`, every"
+                        " layer's PR number, bottom first; a person closes it, and the loop does not send it to"
+                        " the split again.")
     AGENT_READY_TERM = re.compile(r"- \*\*ready\*\* — `gh pr ready [^`]*`\. This is the only\s+place a PR is promoted")
     # 2a's re-draft, as the agents read it: the steward's, under its own rule.
     REDRAFT_2A = re.compile(r"re-draft \((`gh pr ready --undo [^`]*`)\), write a `human` entry for")
@@ -345,6 +350,7 @@ class Target:
         `redraft`: what 2a's re-draft reads as. A re-draft may be named only as the
         steward's."""
         for old, new in self.AGENT_REWRITES:
+            new = self.SPLIT_LEAVE_OPEN if new is None else new
             # `<PR#>` is filled in a prompt by then: any PR.
             text = re.sub(self.words(old).replace(re.escape("<PR#>"), "[^`]*"), lambda m: new, text)
         text = self.AGENT_READY_TERM.sub(
@@ -2758,6 +2764,12 @@ def gh_expr(s):
 
 
 class GhAw(Target):
+    # The agent cannot know its layers' numbers: the create-pull-request job opens
+    # them after it ends. The log-entry job writes the `Layers:` entry from them.
+    SPLIT_LEAVE_OPEN = ("* **Leave the original PR open**: no agent closes a PR here. Give every layer its"
+                        " `branch`; the job after you writes the `split` entry `Layers: #<n>, #<n>` on this PR"
+                        " from the PRs it opened. Write no `Layers:` entry yourself. A person closes this PR,"
+                        " and the loop does not send it to the split again.")
     """watchloop's build flow as GitHub Agentic Workflows: one plain router
     workflow, and one gh-aw workflow per agent stage."""
 
@@ -2963,10 +2975,12 @@ class GhAw(Target):
                 parts += body_note + log_note
                 if wf == "split":
                     parts += ["- **The layers**: one `create_pull_request` call per layer, bottom first, each",
-                              "  with `base` the layer below (`%s` for the bottom one), a draft with the" % base,
-                              "  marker and the ticket. `gh stack` is not here. You cannot verify the stack",
-                              "  or close this PR: write the `split` entry naming the layers' branches, and",
-                              "  leave this PR open; a person closes it."]
+                              "  with `branch` its own branch name, `base` the layer below (`%s` for the" % base,
+                              "  bottom one), a draft with the marker and the ticket. `gh stack` is not here.",
+                              "  You cannot verify the stack or close this PR. The job after you finds the",
+                              "  open PR of each `branch` and writes the `split` entry `Layers: #<n>, #<n>`",
+                              "  on this PR; when one is missing, it writes a note instead. Write no",
+                              "  `Layers:` entry yourself, and leave this PR open; a person closes it."]
                 if wf == "screenshot":
                     parts += ["- **Change no code**: you have no push tool here."]
                 parts += shot_note
@@ -3027,6 +3041,11 @@ class GhAw(Target):
                 else:
                     parts.append("- `%s`: %s" % (f, {"integer": "a number", "string": "text",
                                                      "boolean": "true or false"}[spec["type"]]))
+            if wf == "steer":
+                # Not in flow.yaml (Archon and Warp have no such field): the verdict
+                # job starts no rework without it.
+                parts.append("- `acks`: route `rework`: the ids of the comments the request answers,"
+                             " space-separated, from the list above; without them no rework starts")
             parts.append("")
         text = self.agent_copy(self.fill("\n".join(parts), values))
         text += "\n---\n\n" + self.fill(standing_rules(wf == "steer"), {"<BASE_BRANCH>": base})
@@ -4177,9 +4196,15 @@ after() {
 items() { jq -c --arg t "$2" '(.items // [])[] | select(.type == $t)' "$1" 2>/dev/null; }
 
 # rework_key <acks> <request>: the key of one rework's records: the comments it
-# answers (the gate's REQUEST alone only when ACKS is empty, which the verdict
-# job never sends). The same comments are the same rework, however worded.
-rework_key() { printf 'r%s' "$(ids_key "${1:-$2}")"; }
+# answers, sorted (so "1 2" and "2 1" are one key), and the words. A comment
+# edited after its rework started is unanswered again (the feedback rule); the
+# steward quotes its new words verbatim, so its request is a new key and a new
+# rework, never "already started".
+rework_key() {
+  local ids
+  ids=$(printf '%s' "$1" | tr ', ' '\n\n' | grep -E '^[0-9]+$' | sort -n | tr '\n' ' ')
+  printf 'r%s' "$(ids_key "$ids|$2")"
+}
 
 # acks_of <item> <ids>: the acks a rework verdict names that are unanswered
 # comments of trusted people (<ids>, padded), space-separated; "!" first when
@@ -4232,6 +4257,9 @@ entries_from() {
     if printf '%s' "$summary" | grep -Eq 'Stuck at|(Sent to|Started|Expired|Unsent) [a-z-]+ at '; then
       say "a summary that reads as the router's record or a stuck note: dropped"; continue
     fi
+    if [ "$wf" = split ] && [ "$kind" = split ] && printf '%s' "$summary" | grep -q '^Layers:'; then
+      say "a Layers entry is the job's to write, from the PRs it opened: dropped"; continue
+    fi
     if [ "$kind" = human ]; then
       if [ -z "$ack" ] || ! printf '%s' "$ack" | grep -Eq '^[0-9]+$'; then say "a human entry without a comment id: dropped"; continue; fi
       case "$ids" in *" $ack "*) ;; *) say "ack $ack is not an unanswered comment of a trusted person: dropped"; continue ;; esac
@@ -4251,6 +4279,29 @@ entries_from() {
     fi
   done < <(items "$file" log_entry)
   return "$bad"
+}
+
+# split_layers <file> <pr>: after the create-pull-request job, the `split` entry
+# "Layers: #<n>, #<n>" on the original PR, from the open PR of each layer's
+# branch, in the agent's order (bottom first). The router reads it and holds the
+# original for a person (classify-draft.sh). A layer without an open PR: a note,
+# and no Layers entry, so the PR comes back to the split.
+split_layers() {
+  local file=$1 pr=$2 b n nums="" missing=""
+  while read -r b; do
+    [ -n "$b" ] || continue
+    n=$(gh pr list --repo "$WL_REPO" --head "$b" --state open --json number --jq '.[0].number // empty' 2>/dev/null) || n=""
+    if printf '%s' "$n" | grep -Eq '^[0-9]+$' && [ "$n" != "$pr" ]; then nums="${nums:+$nums, }#$n"
+    else missing="${missing:+$missing, }$b"; fi
+  done < <(items "$file" create_pull_request | jq -r '.branch // "(no branch)" | gsub("[\\r\\n ]+"; "")')
+  if [ -z "$nums$missing" ]; then return 0; fi
+  if [ -n "$missing" ]; then
+    printf 'The split agent asked for layers, but no open PR was found for: %s\n' "$missing" \
+      | "$here/wl" log "$pr" note "Split incomplete: no open PR for $missing" - >&2 || die 1 "the log writer failed"
+    return 0
+  fi
+  printf 'The layers of this PR, bottom first: %s. A person closes this PR.\n' "$nums" \
+    | "$here/wl" log "$pr" split "Layers: $nums; a person closes this PR" - >&2 || die 1 "the log writer failed"
 }
 
 # not_started <pr> <ack> <why>: the note for one request whose rework did not start.
@@ -4275,7 +4326,8 @@ from_output() {
         HOLD_ALL=${h%%  *} HOLD=${h#*  } entries_from "$file" "$wf" "$pr" hold || die 1 "an entry could not be written"
       else
         entries_from "$file" "$wf" "$pr" all || die 1 "an entry could not be written"
-      fi ;;
+      fi
+      [ "$wf" != split ] || split_layers "$file" "$pr" ;;
     redraft)
       [ "$wf" = @STEER@ ] || die 2 "only the steward re-drafts"
       [ -n "$(items "$file" redraft | head -1)" ] || return 0
@@ -4318,9 +4370,10 @@ from_output() {
           elif [ "$(records "$pr" rework "$key" | tail -1 | cut -d' ' -f4)" = started ]; then
             # A choice: a request whose rework has started is answered. Its rework
             # took the person's words; whether it did what they asked is for the
-            # person to say in a new comment, which is a new request with a new id
-            # and key. Sending the same comments again would run the same rework
-            # twice, and an ack withheld would bring them back forever.
+            # person to say in a new comment, or by editing this one: new words, a
+            # new key (rework_key). Sending the same comments with the same words
+            # again would run the same rework twice, and an ack withheld would
+            # bring them back forever.
             res='{"action":"done","why":"its rework already started"}'
           elif [ "$(jq -r .state <<<"$v")" != OPEN ]; then
             res=$(jq -nc --arg s "$(jq -r .state <<<"$v")" '{action: "refused", why: "the PR is \($s), not open"}')

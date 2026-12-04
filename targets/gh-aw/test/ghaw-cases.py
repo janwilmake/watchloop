@@ -939,6 +939,41 @@ def review2_case(work, repo):
            and "Request not started; comment 1000000003 stays unanswered" in summaries(n5),
            "%s %s" % (summaries(n5)[-3:], body[-300:]))
 
+    # The rework key: the sorted ids and the words. The same comments in another
+    # order are the same rework; a comment edited after its rework started is a
+    # new request, with new words, and gets a new rework.
+    k = Case(work, "key", "unanswered-comment.json", repo, assoc={"acme-pm": "MEMBER"}, draft=True)
+    k.edit("comments", lambda cs: cs + [{"id": 1000000010, "user": {"login": "acme-pm", "type": "User"},
+                                         "body": "And rename the label.", "created_at": "2026-12-01T09:00:00Z",
+                                         "updated_at": "2026-12-01T09:00:00Z", "author_association": "MEMBER"}])
+    words = "> Make the button blue.\n\n> And rename the label."
+    fa = k.agent_output([{"type": "verdict", "route": "rework", "request": words, "acks": "1000000003 1000000010"}])
+    k.wl("from-output", "verdict", "steer", k.number, fa, extra={"WL_NOW": iso(0)})
+    k.gate_run(k.runs()[0], extra={"WL_NOW": iso(1)})
+    k.edit("comments", lambda cs: [dict(c, body=c["body"].replace(" ack:1000000003", "").replace(" ack:1000000010", ""))
+                                   for c in cs])
+    fb = k.agent_output([{"type": "log_entry", "kind": "human", "summary": "Blue", "detail": "x", "ack": "1000000003"},
+                         {"type": "log_entry", "kind": "human", "summary": "Label", "detail": "x", "ack": "1000000010"},
+                         {"type": "verdict", "route": "rework", "request": words, "acks": "1000000010,1000000003"}])
+    k.wl("from-output", "log-entry", "steer", k.number, fb, extra={"WL_NOW": iso(2)})
+    code, out, err = k.wl("from-output", "verdict", "steer", k.number, fb, extra={"WL_NOW": iso(2)})
+    body = "".join(c["body"] for c in log_comments(k))
+    ok("M3 the same comments in another order, same words: one key, already started, acked and not sent again",
+       len(k.runs()) == 1 and "ack:1000000003" in body and "ack:1000000010" in body, "%s %s" % (k.runs(), err[-300:]))
+    k.edit("comments", lambda cs: [dict(c, body="Make the button green.", updated_at=iso(30), last_edited_at=iso(30))
+                                   if c["id"] == 1000000003 else c for c in cs])
+    ok("M3 … the person edits a comment: it is unanswered again", "1000000003" in k.gate_view().get("ids", ""),
+       k.gate_view())
+    fc = k.agent_output([{"type": "log_entry", "kind": "human", "summary": "Green", "detail": "x", "ack": "1000000003"},
+                         {"type": "verdict", "route": "rework", "request": "> Make the button green.",
+                          "acks": "1000000003"}])
+    k.wl("from-output", "log-entry", "steer", k.number, fc, extra={"WL_NOW": iso(31)})
+    code, out, err = k.wl("from-output", "verdict", "steer", k.number, fc, extra={"WL_NOW": iso(31)})
+    runs = [r for r in k.runs() if r[0] == "watchloop-rework.lock.yml"]
+    ok("M3 … its new words are a new key: a second rework is dispatched, not \"already started\"",
+       len(runs) == 2 and runs[1][1].get("request") == "> Make the button green." and runs[1][1]["key"] != runs[0][1]["key"]
+       and "already started" not in err, "%s %s" % (runs, err[-300:]))
+
     c4 = Case(work, "r4", "no-review.json", repo)
     gates = []
     for t in (0, 200):
@@ -1294,6 +1329,9 @@ def output_case(work, repo):
            and "review and promote them" not in t.replace("\n", " ")
            and ("2. Re-draft it: not in this flow, and never an agent's work." in t or "#### 2b — De-gate" not in t)
            and (("You may put the loop's PR this task names back into draft" in t) == (w == "steer")), w)
+    answer = steer.split("## Your answer", 1)[-1].split("\n---\n", 1)[0]
+    ok("M2 the steward's answer list names `acks`, which the verdict job needs for a rework",
+       "- `acks`: route `rework`: the ids of the comments" in answer and "- `request`: text" in answer, answer)
     ok("the steward re-drafts with its redraft tool, and answers with one verdict carrying every comment's id",
        "redraft:" in steer.split("\n---\n", 1)[0] and "re-draft (your `redraft` tool)" in steer
        and "one `verdict` call" in steer and "`acks`" in steer, "")
@@ -1332,15 +1370,48 @@ def sweep_case(work, repo):
 
 
 def split_case(work, repo):
-    print("# split: an original the split agent left open")
-    c = Case(work, "split-done", "split-done.json", repo)
-    code, out, err = c.wl("route", c.number, extra={"WL_NOW": iso(0)})
-    ok("the reviewer's split entry, then the split agent's: no stage, never the split again",
-       code == 0 and out.get("action") == "none" and c.runs() == [] and "a person closes this PR" in err + json.dumps(out),
-       "%s %s %s" % (out, err[-300:], c.runs()))
+    print("# split: the layers' entry is the job's, from the PRs it opened")
     sp = open(os.path.join(OWN, ".github", "workflows", "watchloop-split.md"), encoding="utf-8").read()
-    ok("the split agent leaves the original open, with a split entry naming the layers",
-       "Close the original" not in sp and "Leave the original PR open" in sp, "")
+    ok("the split agent leaves the original open, gives each layer a branch, and writes no Layers entry",
+       "Close the original" not in sp and "Leave the original PR open" in sp and "with `branch` its own branch name" in sp
+       and "Write no `Layers:` entry yourself" in sp and "naming each as `#<number>`" not in sp, "")
+    c = Case(work, "split-real", "split.json", repo)
+    code, out, err = c.wl("route", c.number, extra={"WL_NOW": iso(0)})
+    ok("the reviewer's split entry: needs-split, the split agent dispatched",
+       [r[0] for r in c.runs()] == ["watchloop-split.lock.yml"], "%s %s" % (out, c.runs()))
+    # What gh-aw's agent output holds after a split: one create_pull_request per
+    # layer, and the agent's own entries (a forged Layers entry among them).
+    f = c.agent_output([
+        {"type": "create_pull_request", "title": "Layer 1: migration", "body": "x", "branch": "eng-42-l1", "base": "main"},
+        {"type": "create_pull_request", "title": "Layer 2: routes", "body": "x", "branch": "eng-42-l2", "base": "eng-42-l1"},
+        {"type": "log_entry", "kind": "split", "summary": "Layers: #7", "detail": "x"},
+        {"type": "log_entry", "kind": "note", "summary": "Split along the migration", "detail": "x"}])
+    # The create-pull-request job opened them before the log-entry job runs.
+    c.edit("prs", lambda ps: ps + [dict(ps[0], number=51, headRefName="eng-42-l1"),
+                                   dict(ps[0], number=52, headRefName="eng-42-l2")])
+    code, out, err = c.wl("from-output", "log-entry", "split", c.number, f, extra={"WL_NOW": iso(5)})
+    got = summaries(c)
+    ok("the log-entry job writes Layers: #51, #52 from the opened PRs, and drops the agent's own Layers entry",
+       code == 0 and "Layers: #51, #52; a person closes this PR" in got and "Layers: #7" not in got
+       and "Split along the migration" in got, "%s %s" % (got[-4:], err[-300:]))
+    n = len(c.runs())
+    c.sync_fixture()
+    # classify-draft.sh drops an entry dated after its clock: the entries carry the wall clock.
+    code, out, err = c.wl("route", c.number, extra={"WL_NOW": iso(10), "CLASSIFY_NOW": iso(10)})
+    ok("… then the router: needs-human, nothing dispatched, never the split again",
+       code == 0 and out.get("action") == "none" and len(c.runs()) == n and "split into #51, #52" in err + json.dumps(out),
+       "%s %s %s" % (out, err[-300:], c.runs()[n:]))
+    m = Case(work, "split-missing", "split.json", repo)
+    m.edit("prs", lambda ps: ps + [dict(ps[0], number=51, headRefName="eng-42-l1")])
+    code, out, err = m.wl("from-output", "log-entry", "split", m.number, f, extra={"WL_NOW": iso(5)})
+    got = summaries(m)
+    ok("a layer with no open PR: a note, no Layers entry, so the PR comes back to the split",
+       "Split incomplete: no open PR for eng-42-l2" in got and not any(x.startswith("Layers:") for x in got),
+       "%s %s" % (got[-3:], err[-300:]))
+    d = Case(work, "split-done", "split-done.json", repo)
+    code, out, err = d.wl("route", d.number, extra={"WL_NOW": iso(0)})
+    ok("a Layers entry in the log, whatever follows it: no stage", code == 0 and out.get("action") == "none"
+       and d.runs() == [], "%s %s" % (out, d.runs()))
 
 
 def event_case(work, repo):

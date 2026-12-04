@@ -1514,7 +1514,8 @@ neutral:
       refuses a prompt that still holds a template placeholder or never names its
       own PR or ticket. Never start a coding agent any other way.
 
-      The text it appends, word for word, for every kind but the two below:
+      The text it appends, word for word, for every kind except those below, which
+      each get their own second rule:
 
       ```text
   - units:

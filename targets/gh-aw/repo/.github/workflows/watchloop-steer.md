@@ -1060,6 +1060,7 @@ End with one call of your `verdict` tool, with these fields:
 
 - `route`: one of `rework`, `ticket`, `answered`, `none`
 - `request`: text
+- `acks`: route `rework`: the ids of the comments the request answers, space-separated, from the list above; without them no rework starts
 
 ---
 

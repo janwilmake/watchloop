@@ -682,8 +682,8 @@ def steward_case(work, fac):
            "re-draft (the steward's, under its own standing rule: `gh pr ready --undo <PR#>`)" in o
            and "invalid` label on the same PR" not in o and "re-draft even when none can" not in t.replace("\n", " ")
            and "gh pr ready" not in t and "review and promote them" not in t.replace("\n", " "), w)
-    ok("split: the agent leaves the original PR open", "Close the original" not in text
-       and "Leave the original PR open" in text, "")
+    ok("split: the agent leaves the original PR open, with a Layers entry the router reads", "Close the original" not in text
+       and "Leave the original PR open" in text and "whose summary starts `Layers: #<n>, #<n>`" in text, "")
     c = Case(work, "split-done", "split-done.json", fac)
     code, out, err = c.wl("classify", c.number)
     ok("a split original: needs-human, not needs-split", out.get("state") == "needs-human"

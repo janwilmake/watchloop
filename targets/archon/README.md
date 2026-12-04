@@ -312,7 +312,7 @@ What the flow asks for, and how the pack does it.
   steward routes rework straight to the rework node, re-drafts under its own
   second standing rule, which no other agent's prompt carries, and every other
   agent node denies `gh pr ready`; a split original whose split agent wrote
-  its entry is `needs-human`, and neither the pass nor the drafts poll sends
+  its `Layers: #<n>, …` entry is `needs-human`, and neither the pass nor the drafts poll sends
   it to the split again; a pack built with `--protect` denies that branch
   too.
 - `targets/shared/test/tracker-linear.test.py`, offline: `tracker-linear` against a stub of
