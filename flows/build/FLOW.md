@@ -175,8 +175,9 @@ The units rely on a runtime that provides these:
   promote, the runtime does it in a step with no model: the re-draft
   of 2a between the answer to a comment and its rework, and the
   promote of 2c. The comments routed to that rework are acked only
-  once the PR is a draft: a re-draft that does not happen leaves
-  them unanswered, with a `note`, for the next pass.
+  when the rework is about to run, by the runtime, never by the
+  agent: a rework that does not run leaves them unanswered, with a
+  `note`, for the next pass.
 - **The unanswered comments**, found as `one-log-comment` defines them.
 - **A merge channel**, if the runtime takes merge orders: one that
   tells the person apart from every account the loop and its agents

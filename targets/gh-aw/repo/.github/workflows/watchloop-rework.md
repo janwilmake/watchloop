@@ -31,6 +31,10 @@ on:
         description: 'the ids of the comments the request answers, space-separated, when the steward named them'
         required: false
         type: 'string'
+      understood:
+        description: 'the steward''s one line of what it understood of them'
+        required: false
+        type: 'string'
 run-name: 'watchloop rework #${{ inputs.pr }} ${{ inputs.key }} [${{ inputs.slot }}] ${{ inputs.nonce }}'
 permissions:
   contents: 'read'
@@ -98,6 +102,7 @@ jobs:
           SLOT: '${{ inputs.slot }}'
           REQUEST: '${{ inputs.request }}'
           ACKS: '${{ inputs.acks }}'
+          UNDERSTOOD: '${{ inputs.understood }}'
           LINEAR_API_KEY: '${{ secrets.LINEAR_API_KEY }}'
         run: 'bash .github/watchloop/wl gate rework "$PR" "$HEAD_SHA" >> "$GITHUB_OUTPUT"'
     outputs:
@@ -300,7 +305,7 @@ The implement prompt below is yours too, with these changes, which win over it:
   through your `github` tools (read-only). `gh` has no token here, and `git`
   cannot fetch or push: every write happens after you end, through the
   safe-output tools named below, and only those. Where the text says to run
-  `gh pr comment`, `gh pr edit`, `gh pr ready`, `gh api` with a write, `git push`
+  `gh pr comment`, `gh pr edit`, `gh api` with a write, `git push`
   or the log writer, call the tool this section names for it instead; those
   commands fail here.
 - **The PR's branch is checked out** in your workspace, with full history and

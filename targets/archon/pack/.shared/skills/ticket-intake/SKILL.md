@@ -115,7 +115,7 @@ The settings, words and step labels this file uses, as the build flow's
 - **the loop**, or **the orchestrator** — the process that picks the work and starts the agents.
 - **a tick** — one pass of the loop.
 - **a slot** — room for one more running agent. The runtime decides how many there are.
-- **promote** — take a PR out of draft (`gh pr ready`).
+- **promote** — take a PR out of draft. Never an agent's work: the runtime does it, on the router's `ready` (2c).
 - **the dispatcher** — the loop as it starts an agent. It picks the brief, fills in the brief's placeholders and hands the prompt to the spawner.
 - **the spawner** — the runtime's one route to a coding agent. It appends the standing rules to every prompt.
 - **the tracker** — where the tickets live. Linear.

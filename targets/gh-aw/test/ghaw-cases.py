@@ -335,6 +335,7 @@ class Case:
         if "request" in i:
             e["REQUEST"] = i["request"]
             e["ACKS"] = i.get("acks", "")
+            e["UNDERSTOOD"] = i.get("understood", "")
         e.update(extra or {})
         if wf == "implement":
             return self.gate(wf, i["ticket"], i["branch"], extra=e)
@@ -573,10 +574,16 @@ def gate_case(work, repo):
     code, o, err = m.gate("rework", m.number, head, extra={"REQUEST": "Make it blue."})
     ok("rework with a request but no record: no go", o.get("go") == "false", "%s %s" % (o, err))
     m.wl("from-output", "verdict", "steer", m.number,
-         m.agent_output([{"type": "verdict", "route": "rework", "request": "Make it blue."}]), extra={"WL_NOW": iso(2)})
+         m.agent_output([{"type": "verdict", "route": "rework", "request": "Make it blue.", "acks": "1000000003",
+                          "understood": "Make the button blue"}]), extra={"WL_NOW": iso(2)})
+    ok("dispatched: no ack yet, the comment waits for its rework to start",
+       not any("ack:1000000003" in c["body"] for c in log_comments(m)), "")
     code, o, err = m.gate_run(m.runs()[-1], extra={"WL_NOW": iso(3)})
     ok("rework at the steward's record: go, the request passed on", o.get("go") == "true" and o.get("request") == "Make it blue.",
        "%s %s" % (o, err))
+    lg = "".join(c["body"] for c in log_comments(m))
+    ok("… and its gate, once it records the start, acks the comment: the steward's line and the comment quoted",
+       "ack:1000000003 -->" in lg and "Make the button blue" in lg and "\n> " in lg, lg[-500:])
     code, o, err = m.gate_run(m.runs()[-1], extra={"WL_NOW": iso(3), "REQUEST": "Something else."})
     ok("rework with words the record was not written for: no go", o.get("go") == "false", "%s %s" % (o, err))
     for bad in ("ENG-0", "OPS-42", "ENG-42; true"):
@@ -714,29 +721,44 @@ def attack_case(work, repo):
     print("# attacks: the review's cases")
     s = Case(work, "a1", "unanswered-comment.json", repo, assoc={"acme-pm": "MEMBER"}, draft=False)
     ack = [{"type": "log_entry", "kind": "human", "summary": "On it", "detail": "x", "ack": "1000000003"}]
-    f1 = s.agent_output(ack + [{"type": "verdict", "route": "rework", "request": "Make the button blue."}])
+    f1 = s.agent_output(ack + [{"type": "verdict", "route": "rework", "request": "Make the button blue.",
+                                "acks": "1000000003", "understood": "Blue"}])
     s.wl("from-output", "log-entry", "steer", s.number, f1, extra={"WL_NOW": iso(0)})
-    ok("A1 the ack of a request routed to rework waits for its dispatch", "ack:1000000003" not in log_comments(s)[0]["body"]
-       if log_comments(s) else True, entries(s))
+    ok("A1 the steward's entry of a request routed to rework is not written", not log_comments(s)
+       or "ack:1000000003" not in log_comments(s)[0]["body"], entries(s))
     code, out, err = s.wl("from-output", "verdict", "steer", s.number, f1, extra={"WL_NOW": iso(0)})
-    ok("A1 … dispatched: then the ack is written", len(s.runs()) == 1 and "ack:1000000003" in log_comments(s)[0]["body"],
-       "%s %s" % (err[-300:], entries(s)))
-    f2 = s.agent_output([{"type": "verdict", "route": "rework", "request": "Also rename the label."}])
+    ok("A1 … dispatched: still no ack until its run starts", len(s.runs()) == 1
+       and not any("ack:1000000003" in c["body"] for c in log_comments(s)), "%s %s" % (err[-300:], entries(s)))
+    f2 = s.agent_output([{"type": "verdict", "route": "rework", "request": "Also rename the label.", "acks": "1000000003"}])
     code, out, err = s.wl("from-output", "verdict", "steer", s.number, f2, extra={"WL_NOW": iso(20)})
     ok("A1 a second request at the same head, within the lease: dispatched too", len(s.runs()) == 2
        and s.runs()[1][1].get("request") == "Also rename the label.", "%s %s" % (err[-300:], s.runs()))
+    code, o, err = s.gate_run(s.runs()[0], extra={"WL_NOW": iso(21)})
+    ok("A1 the first run starts: now its comment is acked", o.get("go") == "true"
+       and "ack:1000000003" in log_comments(s)[0]["body"], "%s %s" % (o, err[-300:]))
     b = Case(work, "a1-busy", "unanswered-comment.json", repo, assoc={"acme-pm": "MEMBER"}, draft=False)
-    same = b.agent_output(ack + [{"type": "verdict", "route": "rework", "request": "Make the button blue."}])
+    same = b.agent_output(ack + [{"type": "verdict", "route": "rework", "request": "Make the button blue.", "acks": "1000000003"}])
     b.wl("from-output", "verdict", "steer", b.number, same, extra={"WL_NOW": iso(0)})
-    b.edit("comments", lambda cs: [c for c in cs if "<!-- 🌙 lo:night log -->" not in c["body"]] +
-           [c for c in cs if "<!-- 🌙 lo:night log -->" in c["body"] and "ack:" not in c["body"]] +
-           [dict(c, body=c["body"].replace(" ack:1000000003", "")) for c in cs
-            if "<!-- 🌙 lo:night log -->" in c["body"] and "ack:" in c["body"]])
     old = len(entries(b))
     code, out, err = b.wl("from-output", "verdict", "steer", b.number, same, extra={"WL_NOW": iso(5)})
     ok("A1 the same request again within the lease: busy, no ack, a note says it stays unanswered",
-       len(b.runs()) == 1 and "ack:1000000003" not in log_comments(b)[0]["body"]
-       and summaries(b)[old:] == ["Request not started; it stays unanswered"], "%s %s" % (err[-300:], entries(b)[old:]))
+       len(b.runs()) == 1 and not any("ack:1000000003" in c["body"] for c in log_comments(b))
+       and summaries(b)[old:] == ["Request not started; comment 1000000003 stays unanswered"],
+       "%s %s" % (err[-300:], entries(b)[old:]))
+    # The paths where a dispatched rework never starts: no ack, so the comment
+    # comes back to the next steward.
+    x = Case(work, "a1-expired", "unanswered-comment.json", repo, assoc={"acme-pm": "MEMBER"}, draft=False)
+    x.wl("from-output", "verdict", "steer", x.number, same, extra={"WL_NOW": iso(0)})
+    code, o, err = x.gate_run(x.runs()[0], extra={"WL_NOW": iso(200)})
+    ok("A1 a rework run that waits past the lease: refused, marked expired, and the comment stays unanswered",
+       o.get("go") == "false" and any(y.startswith("Expired rework at") for y in summaries(x))
+       and "1000000003" in x.gate_view().get("ids", ""), "%s %s" % (o, summaries(x)[-3:]))
+    y = Case(work, "a1-closed", "unanswered-comment.json", repo, assoc={"acme-pm": "MEMBER"}, draft=False)
+    y.wl("from-output", "verdict", "steer", y.number, same, extra={"WL_NOW": iso(0)})
+    y.edit("pull", lambda p: dict(p, state="closed"))
+    code, o, err = y.gate_run(y.runs()[0], extra={"WL_NOW": iso(1)})
+    ok("A1 a rework run on a PR closed since: refused, and no ack",
+       o.get("go") == "false" and not any("ack:" in c["body"] for c in log_comments(y)), "%s %s" % (o, err[-300:]))
 
     c = Case(work, "a2", "no-review.json", repo)
     for t in (0, 100, 200):
@@ -825,23 +847,27 @@ def review2_case(work, repo):
        and v1.get("evidence") == v0.get("evidence"), (v0, v1))
 
     s2 = Case(work, "r2", "unanswered-comment.json", repo, assoc={"acme-pm": "MEMBER"}, draft=False)
-    kb = subprocess.run(["sh", "-c", "printf '%s' 'Rename the label.' | cksum | cut -d' ' -f1"],
-                        capture_output=True, text=True).stdout.strip()
-    s2.wl("log", s2.number, "note", "Sent to rework at r%s [1] abcd1234" % kb, "-")
     f = s2.agent_output([{"type": "log_entry", "kind": "human", "summary": "Will do", "detail": "x", "ack": "1000000003"},
-                         {"type": "verdict", "route": "rework", "request": "Make the button blue."},
-                         {"type": "verdict", "route": "rework", "request": "Rename the label."}])
+                         {"type": "verdict", "route": "rework", "request": "Make the button blue.", "acks": "1000000003"},
+                         {"type": "verdict", "route": "rework", "request": "Rename the label.", "acks": "1000000003"}])
     s2.wl("from-output", "log-entry", "steer", s2.number, f, extra={"WL_NOW": iso(0)})
     s2.wl("from-output", "verdict", "steer", s2.number, f, extra={"WL_NOW": iso(0)})
     runs = [r for r in s2.runs() if r[0] == "watchloop-rework.lock.yml"]
-    ok("R2 two rework verdicts without an id in one run: one rework, no ack, a note for the second only",
-       len(runs) == 1 and "ack:1000000003" not in log_comments(s2)[0]["body"]
-       and [x for x in summaries(s2) if x.startswith("Request not started")] == ["Request not started; it stays unanswered"],
+    ok("R2 two rework verdicts in one run: one rework, no ack yet, a note for the second only",
+       len(runs) == 1 and not any("ack:1000000003" in c["body"] for c in log_comments(s2))
+       and [x for x in summaries(s2) if x.startswith("Request not started")] == [
+           "Request not started; comment 1000000003 stays unanswered"],
        "%d runs, %s" % (len(runs), summaries(s2)[-3:]))
+    z = Case(work, "r2-noid", "unanswered-comment.json", repo, assoc={"acme-pm": "MEMBER"}, draft=False)
+    code, out, err = z.wl("from-output", "verdict", "steer", z.number, z.agent_output(
+        [{"type": "verdict", "route": "rework", "request": "Make the button blue."}]), extra={"WL_NOW": iso(0)})
+    ok("R2 … a rework verdict that names no unanswered comment: no rework, a note", not z.runs()
+       and "Request not started; it stays unanswered" in summaries(z), "%s %s" % (summaries(z)[-2:], err[-300:]))
     s2.gate_run(runs[0], extra={"WL_NOW": iso(5)})
-    f2 = s2.agent_output([{"type": "log_entry", "kind": "human", "summary": "Will do", "detail": "x", "ack": "1000000003"},
-                          {"type": "verdict", "route": "rework", "request": "Make the button blue."}])
-    s2.wl("from-output", "log-entry", "steer", s2.number, f2, extra={"WL_NOW": iso(60)})
+    # Its start was written but, here, not its ack (a failed write): the next
+    # steward's verdict job writes it, and sends nothing again.
+    s2.edit("comments", lambda cs: [dict(c, body=c["body"].replace(" ack:1000000003", "")) for c in cs])
+    f2 = s2.agent_output([{"type": "verdict", "route": "rework", "request": "Make the button blue.", "acks": "1000000003"}])
     code, out, err = s2.wl("from-output", "verdict", "steer", s2.number, f2, extra={"WL_NOW": iso(60)})
     again = [r for r in s2.runs() if r[0] == "watchloop-rework.lock.yml" and r[1].get("request") == "Make the button blue."]
     ok("R2 a request whose rework already started is not sent again; it is acked", len(again) == 1
@@ -863,13 +889,15 @@ def review2_case(work, repo):
     held_back = "ack:" not in log_comments(n3)[0]["body"]
     code, out, err = n3.wl("from-output", "verdict", "steer", n3.number, f, extra={"WL_NOW": iso(0)})
     body = log_comments(n3)[0]["body"]
-    ok("N3 one rework per PR per run: the first verdict started and acked, the second a note and no ack",
+    ok("N3 one rework per PR per run: the first verdict dispatched, the second a note; no ack yet",
        held_back and len(n3.runs()) == 1 and n3.runs()[0][1].get("acks") == "1000000003"
-       and "ack:1000000003" in body and "ack:1000000010" not in body
+       and "ack:1000000003" not in body and "ack:1000000010" not in body
        and [x for x in summaries(n3) if x.startswith("Request not started")] == [
            "Request not started; comment 1000000010 stays unanswered"], "%s %s %s" % (n3.runs(), summaries(n3)[-4:], err[-300:]))
     code, o, err = n3.gate_run(n3.runs()[0], extra={"WL_NOW": iso(1)})
-    ok("N3 … the rework's gate takes the record keyed by the comment and the words", o.get("go") == "true", "%s %s" % (o, err))
+    body = log_comments(n3)[0]["body"]
+    ok("N3 … the rework's gate takes the record keyed by the comment and the words, and acks that comment only",
+       o.get("go") == "true" and "ack:1000000003" in body and "ack:1000000010" not in body, "%s %s" % (o, err))
 
     n4 = Case(work, "n4", "unanswered-comment.json", repo, assoc={"acme-pm": "MEMBER"}, draft=False)
     n4.edit("comments", lambda cs: cs + [{"id": 1000000010, "user": {"login": "acme-pm", "type": "User"},
@@ -884,12 +912,39 @@ def review2_case(work, repo):
     held_back = "ack:" not in log_comments(n4)[0]["body"]
     code, out, err = n4.wl("from-output", "verdict", "steer", n4.number, f, extra={"WL_NOW": iso(0)})
     body = log_comments(n4)[0]["body"]
-    ok("N4 one rework verdict answers two comments: one rework with both ids, then both acked",
+    ok("N4 one rework verdict answers two comments: one rework with both ids, no ack yet",
        held_back and len(n4.runs()) == 1 and n4.runs()[0][1].get("acks") == "1000000003 1000000010"
-       and "ack:1000000003" in body and "ack:1000000010" in body
+       and "ack:" not in body
        and not [x for x in summaries(n4) if x.startswith("Request not started")], "%s %s %s" % (n4.runs(), summaries(n4)[-4:], err[-300:]))
     code, o, err = n4.gate_run(n4.runs()[0], extra={"WL_NOW": iso(1)})
-    ok("N4 … the rework's gate takes the record keyed by both comments and the words", o.get("go") == "true", "%s %s" % (o, err))
+    body = log_comments(n4)[0]["body"]
+    ok("N4 … the rework's gate takes the record keyed by both comments and the words, and acks both",
+       o.get("go") == "true" and "ack:1000000003" in body and "ack:1000000010" in body, "%s %s" % (o, err))
+
+    # A rework verdict that names an id that is no unanswered comment: the steward
+    # may have answered the wrong comment, so none of its human entries is written,
+    # whatever becomes of the rework.
+    for name, fails in (("n5", False), ("n5-undo-fails", True)):
+        n5 = Case(work, name, "unanswered-comment.json", repo, assoc={"acme-pm": "MEMBER"}, draft=False)
+        n5.edit("comments", lambda cs: cs + [{"id": 1000000010, "user": {"login": "acme-pm", "type": "User"},
+                                              "body": "And rename the label.", "created_at": "2026-12-01T09:00:00Z",
+                                              "updated_at": "2026-12-01T09:00:00Z", "author_association": "MEMBER"}])
+        if fails:
+            with open(os.path.join(n5.dir, "ready-fails"), "w") as fh:
+                fh.write("1")
+        f = n5.agent_output([
+            {"type": "log_entry", "kind": "human", "summary": "Blue it is", "detail": "x", "ack": "1000000003"},
+            {"type": "log_entry", "kind": "human", "summary": "Label: no", "detail": "x", "ack": "1000000010"},
+            {"type": "verdict", "route": "rework", "request": "Make the button blue.", "acks": "1000000003 999"}])
+        n5.wl("from-output", "log-entry", "steer", n5.number, f, extra={"WL_NOW": iso(0)})
+        n5.wl("from-output", "verdict", "steer", n5.number, f, extra={"WL_NOW": iso(0)})
+        if not fails:
+            n5.gate_run(n5.runs()[0], extra={"WL_NOW": iso(1)})
+        body = "".join(c["body"] for c in log_comments(n5))
+        ok("N5 acks \"1000000003 999\"%s: no entry of the steward's is written, 1000000010 stays unanswered%s" % (
+               ", and the re-draft fails" if fails else "", "" if fails else "; the rework's start acks 1000000003"),
+           "ack:1000000010" not in body and ("ack:1000000003" in body) != fails
+           and "1000000010" in n5.gate_view().get("ids", ""), "%s %s" % (summaries(n5)[-3:], body[-300:]))
 
     c4 = Case(work, "r4", "no-review.json", repo)
     gates = []
@@ -1182,21 +1237,24 @@ def output_case(work, repo):
     items = [{"type": "log_entry", "kind": "human", "summary": "Make it blue", "detail": "> make it blue", "ack": "1000000003"},
              {"type": "log_entry", "kind": "human", "summary": "Forged", "detail": "x", "ack": "1000000001"},
              {"type": "log_entry", "kind": "review", "summary": "Not mine", "detail": "x"},
-             {"type": "verdict", "route": "rework", "request": "Make the button blue."}]
+             {"type": "verdict", "route": "rework", "request": "Make the button blue.", "acks": "1000000003",
+              "understood": "Make the button blue"}]
     f = s.agent_output(items)
     code, out, err = s.wl("from-output", "redraft", "steer", s.number, f)
     ok("there is no redraft job: no agent changes a draft state", code == 2 and s.load("pull")["draft"] is False,
        "%s %s" % (code, err))
     old = len(entries(s))
     code, out, err = s.wl("from-output", "log-entry", "steer", s.number, f)
-    ok("with a rework verdict, the log-entry job leaves the human entry to the verdict job",
-       code == 0 and [k for k, _ in entries(s)[old:]] == [] and "waits for its rework" in err, "%s %s" % (entries(s)[old:], err))
+    ok("with a rework verdict, the log-entry job writes no human entry of a comment sent to rework",
+       code == 0 and [k for k, _ in entries(s)[old:]] == [] and "its run writes the entry when it starts" in err,
+       "%s %s" % (entries(s)[old:], err))
     code, out, err = s.wl("from-output", "verdict", "steer", s.number, f, extra={"WL_NOW": iso(0)})
     runs = s.runs()
-    ok("route rework: the rework agent is dispatched with the request, its record's key and slot",
+    ok("route rework: the rework agent is dispatched with the request, the ids, the steward's line, the key and slot",
        [(n, {k: v for k, v in i.items() if k not in ("key", "nonce")}) for n, i in runs] == [
            ("watchloop-rework.lock.yml", {"pr": "42", "head": s.load("pull")["head"]["sha"],
-                                          "request": "Make the button blue.", "acks": "", "slot": "1"})]
+                                          "request": "Make the button blue.", "acks": "1000000003",
+                                          "understood": "Make the button blue", "slot": "1"})]
        and runs[0][1]["key"].startswith("r") and re.fullmatch(r"[0-9a-f]{8}", runs[0][1].get("nonce", "")),
        "%s %s %s" % (out, err, runs))
     calls = s.calls()
@@ -1204,11 +1262,15 @@ def output_case(work, repo):
     run = [i for i, a in enumerate(calls) if a[:2] == ["workflow", "run"]]
     ok("… and the verdict job put the PR back in draft first, with no model",
        s.load("pull")["draft"] is True and undo and run and undo[0] < run[0], calls)
-    got = [k for k, _ in entries(s)[old:]]
-    ok("… then the human entry with a trusted ask is written, with its ack",
-       got[-1:] == ["human"] and "ack:1000000003" in log_comments(s)[0]["body"], "%s %s" % (entries(s)[old:], err))
+    ok("… and acked nothing: the comment waits for its rework to start",
+       not any("ack:" in c["body"] for c in log_comments(s)), entries(s)[old:])
+    code, o, err = s.gate_run(runs[0], extra={"WL_NOW": iso(1)})
+    body = log_comments(s)[0]["body"]
+    ok("… the rework's gate starts it, and only then is the comment acked, with the steward's line and the comment quoted",
+       o.get("go") == "true" and "ack:1000000003 -->" in body and "Make the button blue" in body
+       and "\n> " in body, "%s %s" % (o, body[-500:]))
     ok("an ack that is not a trusted ask, and another stage's kind, are dropped",
-       "ack:1000000001" not in log_comments(s)[0]["body"] and "Not mine" not in log_comments(s)[0]["body"], err)
+       "ack:1000000001" not in body and "Not mine" not in body, err)
     q = Case(work, "output-steer-plain", "unanswered-comment.json", repo, assoc={"acme-pm": "MEMBER"}, draft=False)
     old = len(entries(q))
     code, out, err = q.wl("from-output", "log-entry", "steer", q.number, q.agent_output([

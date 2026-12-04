@@ -146,7 +146,7 @@ dispatch, each quoted verbatim, and each id gets its own `human` entry with
 `--ack <that id>`. A person who answers five review threads gets one rework,
 not five. Then route on the PR state:
 
-1. **`OPEN`** — answer with route `rework`, every comment quoted verbatim in `request` and their ids in `acks`, and write no `human` entry for them: the loop's redraft step (no model) re-drafts the PR, never you, and only then writes each id's `human` entry and starts the one rework. When it cannot re-draft it, it writes a `note`, and the comments stay unanswered for the next pass. The rework agent adds its own `rework` entry when
+1. **`OPEN`** — answer with route `rework`, every comment quoted verbatim in `request`, their ids in `acks`, and in `understood` one line of what you understood them to ask; write no `human` entry for them. The loop's redraft step (no model) re-drafts the PR, never you, and only once the PR is a draft writes each id's `human` entry, with your summary and the comment quoted, and the one rework starts; when it cannot re-draft, it writes a `note` instead. When that does not happen, no ack is written: the comments stay unanswered for the next pass. The rework agent adds its own `rework` entry when
    it is done.
 2. **`MERGED` / `CLOSED`** — create a ticket in `READY_STATUS` per change asked
    for, with the comments that ask for it quoted and the PR linked: comments
@@ -195,12 +195,14 @@ rest. Never leave the project empty, and never create a project for one ticket.
   `none`.
 - The rework and the re-draft are not yours. When comments ask for a change
   to an open PR, write no `human` entry for them. Answer with route `rework`,
-  every person's words, verbatim and quoted one after another, in `request`,
-  and the ids of those comments, space-separated, in `acks`. The loop then
-  puts the PR back in draft, in a step with no model, writes the `human` entry
-  of each of those ids, and starts the rework agent. When it cannot re-draft
-  the PR, it writes a `note` instead, and the comments stay unanswered for the
-  next pass. Never change a PR's draft state yourself.
+  every person's words, verbatim and quoted one after another, in `request`;
+  the ids of those comments in `acks`, digits separated by spaces and nothing
+  else; and in `understood`, one line of what you understood them to ask.
+  The loop then puts the PR back in draft, in a step with no model, writes
+  the `human` entry of each of those ids, with your line and the comment
+  quoted, and starts the rework agent. When it cannot re-draft the PR, it
+  writes a `note` instead, and the comments stay unanswered for the next
+  pass. Never change a PR's draft state yourself.
 - The tracker is `$INPUTS.tracker` (the contract is in targets/archon/README.md):
   - `<tracker> search "<words>"` prints the open and recently closed tickets
     that match, one `<id> <status> <title>` per line. It is the duplicate
@@ -229,6 +231,7 @@ End with these fields; the runtime routes on them:
 - `route`: one of `rework`, `ticket`, `answered`, `none`
 - `request`: text
 - `acks`: text
+- `understood`: text
 
 ---
 Rules from the orchestrator (always apply, whatever the task above says):

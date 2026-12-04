@@ -674,7 +674,7 @@ def redraft_case(work, fac):
        and "Never change a PR's draft state yourself." in steer and "`wl redraft`" in steer
        and "write no `human` entry for them" in steer and "in `acks`" in steer, steer[:400])
     ok("the redraft stage is the foreman's one command, and only drafted = true reaches the rework",
-       "worker: 'foreman'" in redraft and 'bash "$WL" redraft <pr> <run> "<acks>"' in redraft
+       "worker: 'foreman'" in redraft and "bash \"$WL\" redraft <pr> <run> '<acks>' <<'WL_UNDERSTOOD'" in redraft
        and "- stage: 'rework'\n          when: 'The redraft stage reported drafted = true.'" in redraft, redraft)
     ok("no sentence points at the `invalid` paragraph the agents' copies leave out",
        "invalid` label on the same PR" not in text, "")
@@ -684,7 +684,10 @@ def redraft_case(work, fac):
         o = open(os.path.join(fac, "workers", w, "skills", "one-log-comment", "SKILL.md"), encoding="utf-8").read()
         ok("%s's skills: no agent is told to re-draft, and none points at a dropped paragraph" % w,
            "ready --undo" not in t + o and "invalid` label on the same PR" not in o
-           and "write no `human` entry for them: the foreman's `wl redraft` (no model)" in o, w)
+           and "write no `human` entry for them. The foreman's `wl redraft` (no model) re-drafts the PR, never you" in o
+           and "re-draft even when none can" not in t.replace("\n", " ") and "gh pr ready" not in t + o, w)
+    ok("split: the agent leaves the original PR open, as the runner's deny list makes it",
+       "Close the original" not in text and "Leave the original PR open" in text, "")
 
     def unanswered(c):
         return [i for i in c.gate_view().get("ids", "").split("-") if i]
@@ -698,7 +701,8 @@ def redraft_case(work, fac):
     ids = unanswered(c)
     ok("the case has a trusted person's unanswered comment", len(ids) >= 1, ids)
     n0, notes0 = len(c.calls()), log_body(c).count("kind=note")
-    code, out, err = c.wl("redraft", c.number, run, " ".join(ids) + " 123")
+    first = c.gate_view().get("bodies", {}).get(ids[0], "")
+    code, out, err = c.wl("redraft", c.number, run, " ".join(ids) + " 123", stdin="Make the button blue\n")
     calls, body = c.calls()[n0:], log_body(c)
     undo = next((i for i, a in enumerate(calls) if a[:2] == ["pr", "ready"] and "--undo" in a), None)
     write = next((i for i, a in enumerate(calls) if a[:1] == ["api"] and "-X" in a), None)
@@ -707,6 +711,8 @@ def redraft_case(work, fac):
        and undo is not None and write is not None and undo < write
        and all("ack:%s -->" % i in body for i in ids) and body.count("kind=note") == notes0,
        "%s %s %s %s" % (out, err, calls, body[-500:]))
+    ok("… each entry: what the steward understood, and the comment quoted",
+       first != "" and "Make the button blue" in body and "> " + first.split("\n")[0] in body, body[-500:])
     ok("… only for the unanswered comments: an id that is not one gets no ack", "ack:123" not in body
        and "123 is not an unanswered comment" in err and unanswered(c) == [], err[-300:])
     n = len(c.calls())
@@ -751,6 +757,27 @@ def redraft_case(work, fac):
     ok("wl redraft on a merged PR: no, a note and no ack", out.get("drafted") is False and "not open" in out.get("why", "")
        and not any(a[:2] == ["pr", "ready"] for a in m.calls()) and "kind=note" in log_body(m)
        and "ack:" not in log_body(m), "%s %s" % (out, err))
+
+
+def redraft_quoting_case(work, fac):
+    print("# redraft: the foreman's command, as its prompt writes it, runs nothing it is given")
+    q = Case(work, "redraft-quoting", "unanswered-comment.json", fac, assoc={"acme-pm": "MEMBER"}, draft=False)
+    ids = [i for i in q.gate_view().get("ids", "").split("-") if i]
+    script = os.path.join(fac, "skills", "watchloop", "scripts", "wl")
+    line = "$(touch z) `touch z2` Make it blue"
+    cmd = "WL='%s'\nbash \"$WL\" redraft %s %s '%s' <<'WL_UNDERSTOOD'\n%s\nWL_UNDERSTOOD\n" % (
+        script, q.number, "e" * 12, " ".join(ids), line)
+    p = subprocess.run(["bash", "-c", cmd], cwd=q.dir, env=q.env(), capture_output=True, text=True, timeout=120)
+    body = "".join(x["body"] for x in log_comments(q))
+    ok("the steward's line on stdin, in a quoted heredoc: written as it is, never run",
+       p.returncode == 0 and '"drafted":true' in p.stdout.replace(" ", "") and line in body
+       and not os.path.exists(os.path.join(q.dir, "z")) and not os.path.exists(os.path.join(q.dir, "z2")),
+       p.stdout + p.stderr[-300:])
+    w = Case(work, "redraft-acks-shell", "unanswered-comment.json", fac, assoc={"acme-pm": "MEMBER"}, draft=False)
+    code, out, err = w.wl("redraft", w.number, "e" * 12, "%s; touch w" % " ".join(ids))
+    ok("acks with anything but digits, spaces and commas: none taken, no re-draft, a note",
+       out.get("drafted") is False and "acks hold more than ids" in err and w.load("pull")["draft"] is False,
+       "%s %s" % (out, err[-300:]))
 
 
 def nothing_case(work, fac):
@@ -1207,6 +1234,7 @@ def main(argv):
     sweep_case(work, fresh)
     steer_case(work, fac)
     redraft_case(work, fac)
+    redraft_quoting_case(work, fac)
     nothing_case(work, fac)
     promote_case(work, fac)
     exhausted_case(work, fac)

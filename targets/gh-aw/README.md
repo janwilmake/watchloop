@@ -180,7 +180,9 @@ Every agent workflow has the same jobs:
   - No agent changes a PR's draft state. The re-draft of 2a is the steward's
     `verdict` job's, with no model: on route `rework`, it puts an open PR of
     the loop's back in draft just before it dispatches the rework, and a PR
-    that is not open, or a re-draft that fails, starts no rework.
+    that is not open, or a re-draft that fails, starts no rework. No agent
+    closes a PR either: the split agent leaves the original open, with a
+    `split` entry naming the layers, for a person to close.
   - No workflow can merge, close or approve: there is no such safe output and
     no write token in the agent job.
   - A custom job runs only when the built-in writes succeeded, so a log entry
@@ -204,22 +206,33 @@ Every agent workflow has the same jobs:
   a ticket may change them. `DESIGN.md` stays protected, since gh-aw counts it
   as security configuration. A ticket that needs a workflow, an agent-guide
   or a design-file change is a person's.
-- **One rework per PR per run, and the steward never acks a request it
-  drops.** A `human` entry is the ack that marks a comment answered. As the
-  core says, a PR gets one rework per pass: the steward's one `verdict` for
-  a rework carries every request's words in `request` and the ids of their
-  comments in `acks`.
-  - Its `log_entry` job holds back the `human` entries of those comments
-    (all of them, when a rework verdict names none) and writes the rest.
+- **One rework per PR per run, and a comment sent to rework is acked only
+  when that rework starts.** A `human` entry is the ack that marks a comment
+  answered. As the core says, a PR gets one rework per pass: the steward's
+  one `verdict` for a rework carries every request's words in `request`, the
+  ids of their comments in `acks`, and in `understood` one line of what it
+  took them to ask. The steward writes no `human` entry for those comments.
+  - Its `log_entry` job drops any `human` entry the steward wrote for them
+    anyway, and writes the rest. When a rework verdict names an id that is
+    not an unanswered comment of a trusted person, or names none, it writes
+    no `human` entry of that run at all: the steward may have answered the
+    wrong comment, so every comment of the run comes back to the next one.
   - The `verdict` job re-drafts the PR and dispatches the rework, one record
-    (the key is a checksum of the comment ids and the words). It then writes
-    the acks of the comments that rework answers. When the rework does not
-    start (busy, stuck, not open, no words), or for a second rework verdict
-    in the same run, it writes a note "Request not started; comment <id>
-    stays unanswered" for each comment and no ack, so those comments come
-    back to the next steward.
-  - A request whose rework record has already started is answered, not sent
-    again: its acks are written and no second rework runs.
+    (the key is a checksum of the comment ids and the words), passing the
+    valid ids and the line. It writes no ack. A rework verdict with no valid
+    id is not sent. When the rework is not sent (busy, stuck, not open, no
+    words, no id), or for a second rework verdict in the same run, it writes
+    a note "Request not started; comment <id> stays unanswered" for each
+    comment.
+  - The rework run's gate, once `admit` has recorded its start, writes each
+    comment's `human` entry with `--ack`: the summary is the steward's line,
+    the detail quotes the comment as `pr-gate.sh` read it. A run that is
+    refused (it waited past the lease, the PR was closed or moved on, the
+    record does not match) writes no ack, so those comments come back to the
+    next steward.
+  - A request whose rework record has already started but whose comments are
+    still unanswered (the gate's write failed) is answered, not sent again:
+    the `verdict` job writes its acks and no second rework runs.
 - **The log writer writes only its own comment.**
   - `src/lo-log.sh` is a port of the reference's `lo-log.sh`, which carries
     the trust fix (#37); its header names the checksum it was ported from,
@@ -489,8 +502,8 @@ Warp's.
 | CI on the agents' pushes | the App's pushes start CI; with `identity=actions` only with `GH_AW_CI_TRIGGER_TOKEN` | 1:1, not run |
 | files an agent may change | `.github/`, `.claude/` and the other dot folders, `CLAUDE.md`, `AGENTS.md`, `CODEOWNERS`, `SECURITY.md` are never pushed: the stage fails and holds | degraded |
 | the steward files a ticket | the `ticket` job; duplicates checked by exact title only, the agent cannot search | degraded |
-| the steward starts the rework | its `verdict` job re-drafts the PR, dispatches `watchloop-rework` with the request, then acks | 1:1 |
-| split | stacked `create-pull-request`, at most 4 layers; the agent cannot close the PR it split | degraded |
+| the steward starts the rework | its `verdict` job re-drafts the PR and dispatches `watchloop-rework` with the request; the rework's gate acks the comments when it starts | 1:1 |
+| split | stacked `create-pull-request`, at most 4 layers; the agent leaves the original PR open, with a `split` entry, for a person to close | degraded |
 | merge the base | a merge commit pushed unsigned (`signed-commits: false`) | 1:1, not run |
 | screenshots (a browser, an upload) | none: `Not visual:` or stuck | degraded |
 | `REVIEW_COMMAND` | none unless `review_command` is set | degraded |
@@ -558,7 +571,7 @@ here has run on GitHub:
   from a release binary (checksum checked) outside the repository. The test
   runs it when `actionlint` is on PATH or `WL_ACTIONLINT` names it, and prints
   a WARN otherwise, as in `tools/check-core` here.
-- **`test/ghaw-cases.py`** (in `tools/check-core`), offline, 294 cases
+- **`test/ghaw-cases.py`** (in `tools/check-core`), offline, 316 cases
   (one more with actionlint). It runs `wl` and the pinned scripts against a
   fake `gh` and a fake tracker on recorded PRs, with no network and no token.
   Its work directory is `<base>/watchloop-ghaw-cases-<hash of the
@@ -580,17 +593,21 @@ here has run on GitHub:
     (un-claimed under the budget, held at it), the per-ticket budget and the
     breaker;
   - the review's attack cases: two rework requests at one head, in two runs
-    (both dispatched, acks only after), the same request within the lease (no ack,
-    a note), a budget-stuck PR released by a trusted comment, a kind with a
+    (both dispatched, the ack only when the first starts), the same request
+    within the lease (no ack, a note), a rework that waits past the lease or
+    finds the PR closed (no ack), a budget-stuck PR released by a trusted comment, a kind with a
     space and an empty ack (dropped, the rest written), a hand dispatch, a
     forged log by another login;
   - the re-verification's cases: a forged stuck line, record or expiry
     inside a summary (dropped; a plain note is written and the hold stands,
-    since a note is no progress); two rework verdicts without an id
-    in one run (the first started, the second a note), then the started one
-    again (acked, not sent twice); two verdicts with ids in one run (the
-    first acked, the second a note and no ack); one verdict that answers two
-    comments (one rework with both ids, both acked); two late starts
+    since a note is no progress); two rework verdicts in one run (the first
+    dispatched, the second a note), then the started one again with its ack
+    lost (acked, not sent twice); a rework verdict with no id (not sent, a
+    note); two verdicts with ids in one run (the first acked at its start,
+    the second a note and no ack); one verdict that answers two comments (one
+    rework with both ids, both acked at its start); acks naming a wrong id
+    beside a valid one (no entry of the steward's written, the other comment
+    left unanswered, with and without a failed re-draft); two late starts
     (expired, not counted, no stuck); a run without a PR whose ticket someone
     moved (not "back in Todo");
   - `wl log` refuses the stuck record's words;
