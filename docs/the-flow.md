@@ -129,7 +129,7 @@ review.
 **Why.** An author re-reads its diff with the intent it meant, not the
 intent it wrote. One pass, because self-review does not converge.
 
-**Cost.** At least two agent runs per PR, and blockers may be left; the
+**Cost.** At least two agent sessions per PR, and blockers may be left; the
 `fix` entry counts them.
 
 **Where.** `flows/build/briefs/review.md`; TARGETS.md, "a stage per role,
@@ -214,7 +214,9 @@ for it in the log. Each gets one `human` entry that quotes it, even when it
 needs no work. An open PR is re-drafted and reworked when the comment asks
 for a change; on a merged or closed one, such a comment becomes a ticket.
 In the reference, the tick writes the `human` entry and re-drafts even when
-no agent slot is free: neither needs an agent, and the rework follows.
+no agent slot is free: neither needs an agent. The rework starts only if a
+slot is free on that tick, and nothing records that it is still owed: the
+entry answers the comment (only an `invalid` label keeps such a record).
 On the targets, when the rework cannot start, the comment stays
 unanswered and the next pass takes it up again; who writes the entry, and
 when, differs by target (TARGETS.md, "a request routed to rework").
@@ -237,7 +239,9 @@ agent.
 a runtime must also classify on a schedule. A client who comments steers
 nothing. Setting `LO_FEEDBACK_LOGINS` replaces the default group, so list
 everyone who should count; without it, the gate and `pr-gate.sh` count the
-comments the group left out.
+comments the group left out. On gh-aw a comment goes through the router, so
+a PR it holds as `needs-human` (a finished split, an edited log) answers no
+comment until a person acts (TARGETS.md, "trigger: a comment").
 
 **Where.** 2a in `one-log-comment/SKILL.md`; `JQ_FEEDBACK`, byte for byte
 the same in `classify-draft.sh` and `pr-gate.sh`.
