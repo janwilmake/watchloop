@@ -99,7 +99,8 @@ GATE_ERR_WAKE="${LO_GATE_ERR_WAKE:-3}"    # failed board reads in a row before F
 # before it is ever treated as feedback.
 FEEDBACK_SINCE="${LO_FEEDBACK_SINCE:-2026-08-18T17:00:00Z}"
 # Whose comments count as feedback. Comma-separated GitHub logins, case
-# insensitive. Empty means every non-bot login counts.
+# insensitive. Empty means the repo's owner, members and collaborators (GitHub's
+# author association), so a stranger on a public repo cannot steer the loop.
 FEEDBACK_LOGINS="${LO_FEEDBACK_LOGINS:-}"
 # The checks whose result proves that the test workflow ran: the name prefix of
 # the test jobs. CI reads green only once every one of them has a result.
@@ -670,7 +671,7 @@ PR_CACHE_MAX="${LO_PR_CACHE_MAX:-7200}"
 BOARD_CACHE=~/.claude/watchloop/gate-board-cache.json
 # "<failed probes in a row> <epoch of the first> <epoch of the last FORGE-DOWN>"
 FORGE_STATE=~/.claude/watchloop/gate-forge-state
-BOARD_Q='query($owner:String!,$name:String!,$first:Int!,$after:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:$first,after:$after,orderBy:{field:CREATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number isDraft mergeable body headRefName baseRefName createdAt author{login __typename} labels(first:100){nodes{name}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}'
+BOARD_Q='query($owner:String!,$name:String!,$first:Int!,$after:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:$first,after:$after,orderBy:{field:CREATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number isDraft mergeable body headRefName baseRefName createdAt isCrossRepository author{login __typename} labels(first:100){nodes{name}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}'
 CTX_Q='query($owner:String!,$name:String!,$num:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$num){number commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{... on CheckRun{name conclusion databaseId isRequired(pullRequestNumber:$num) checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state isRequired(pullRequestNumber:$num)}}}}}}}}}}'
 
 # gh_retry <gh args...>: one gh call, up to three attempts; the reply is in
@@ -711,7 +712,7 @@ fetch_board() {
     fi
     page=$(printf '%s' "$GH_OUT" | jq -c '.data.repository.pullRequests')
     # gh names a bot author "app/<login>"; keep that, the adopt list compares it.
-    rows="$rows$(printf '%s' "$page" | jq -c '.nodes[] | {number, isDraft, mergeable, body, headRefName, baseRefName, createdAt,
+    rows="$rows$(printf '%s' "$page" | jq -c '.nodes[] | {number, isDraft, mergeable, body, headRefName, baseRefName, createdAt, isCrossRepository,
         author: (if .author == null then null
                  else {login: ((if .author.__typename == "Bot" then "app/" else "" end) + .author.login)} end),
         labels: [ .labels.nodes[]? | {name} ],
@@ -722,14 +723,16 @@ fetch_board() {
     cur=(-f after="$(printf '%s' "$page" | jq -r '.pageInfo.endCursor')")
   done
   # The PRs whose `ci` something reads: the loop's own (REGATE, the drafts
-  # fingerprint) and the adopt candidates, both only off the base `main` while
+  # fingerprint; the marker, its login, a branch of this repo, as `mine` in
+  # `verdicts`) and the adopt candidates, both only off the base `main` while
   # the trunk is another branch, as in `verdicts` below. A PR with no rollup has
   # no checks at all, which needs no second call: its verdict is "not-run" with
   # an empty list.
-  for n in $(printf '%s' "$rows" | jq -r --arg m "$PR_MARKER" --arg who "$ADOPT_AUTHORS" --arg b "$BASE" '
+  for n in $(printf '%s' "$rows" | jq -r --arg m "$PR_MARKER" --arg who "$ADOPT_AUTHORS" --arg b "$BASE" --arg me "$SELF_LOGIN" "$JQ_NORM"'
       ($who | ascii_downcase | split(",") | map(gsub("^ +| +$";"")) | map(select(length>0))) as $w
       | select(($b == "main" or .baseRefName != "main") and .rollupState != null)
-      | select(((.body // "") | contains($m))
+      | select(((.body // "") | contains($m)) and $me != ""
+                 and ((.author.login // "") | norm) == $me and .isCrossRepository != true
                or (((.author.login // "") | ascii_downcase) as $a | $w | index($a) != null))
       | .number'); do
     after=null; next=true
@@ -754,12 +757,13 @@ fetch_board() {
       after=$(printf '%s' "$page" | jq -r '.pageInfo.endCursor // "null"')
     done
   done
-  BOARD=$(printf '%s' "$rows" | jq -s -c --arg m "$PR_MARKER" --arg who "$ADOPT_AUTHORS" --arg b "$BASE" \
-      --slurpfile ctx <(printf '%s' "$ctxs") '
+  BOARD=$(printf '%s' "$rows" | jq -s -c --arg m "$PR_MARKER" --arg who "$ADOPT_AUTHORS" --arg b "$BASE" --arg me "$SELF_LOGIN" \
+      --slurpfile ctx <(printf '%s' "$ctxs") "$JQ_NORM"'
       ($who | ascii_downcase | split(",") | map(gsub("^ +| +$";"")) | map(select(length>0))) as $w
       | (reduce $ctx[] as $c ({}; .[$c.n | tostring] += $c.ctx)) as $runs
       | map(. + (if ($b == "main" or .baseRefName != "main")
-                    and (((.body // "") | contains($m))
+                    and (((.body // "") | contains($m)) and $me != ""
+                           and ((.author.login // "") | norm) == $me and .isCrossRepository != true
                          or (((.author.login // "") | ascii_downcase) as $a | $w | index($a) != null))
                  then {ciDetail: true, statusCheckRollup: ($runs[.number | tostring] // [])}
                  else {ciDetail: false, statusCheckRollup: null} end))')
@@ -792,6 +796,59 @@ forge_up() {
 }
 
 NOREASON=""
+
+# The loop's own GitHub login, lower case, spelt as GitHub's REST API spells it
+# (`name[bot]` for an app; gh writes that `app/name`). Every agent posts through
+# the same `gh`, so the loop's PRs and its log carry it; a PR or a comment from
+# any other login is never the loop's, whatever marker it carries.
+# LO_GH_LOGIN sets it outright: a GitHub App token cannot ask `gh api user`.
+# Otherwise every process asks GitHub once. An answer counts only when gh exits
+# 0 with a login-shaped value: on an HTTP error gh prints the error body on
+# stdout. Only such a login is kept in LOGIN_CACHE. When GitHub fails, the last
+# good cached login stands in, and the next probe asks again.
+LOGIN_CACHE=~/.claude/watchloop/gh-login
+LOGIN_RE='^[a-z0-9][a-z0-9_-]*(\[bot\])?$'
+SELF_LOGIN=""
+SELF_LOGIN_FROM=""   # setting | github | cache | empty when unknown
+SELF_LOGIN_GH=""     # what `gh api user` says when it differs from LO_GH_LOGIN
+login_norm() {
+  local l
+  l=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  case $l in app/*) l="${l#app/}[bot]" ;; esac
+  printf '%s' "$l"
+}
+self_login() {
+  case $SELF_LOGIN_FROM in setting|github) return 0 ;; esac
+  local l
+  if [ -n "${LO_GH_LOGIN:-}" ]; then
+    l=$(login_norm "$LO_GH_LOGIN")
+    if [[ $l =~ $LOGIN_RE ]]; then SELF_LOGIN=$l; else SELF_LOGIN=""; fi
+    SELF_LOGIN_FROM=setting
+    # When gh can say who it posts as too and that is someone else, the
+    # setting is most likely wrong: the loop would own none of its PRs.
+    SELF_LOGIN_GH=""
+    if [ -n "$SELF_LOGIN" ] && l=$(gh api user --jq .login 2>/dev/null) && l=$(login_norm "$l") \
+       && [[ $l =~ $LOGIN_RE ]] && [ "$l" != "$SELF_LOGIN" ]; then SELF_LOGIN_GH=$l; fi
+    return 0
+  fi
+  if l=$(gh api user --jq .login 2>/dev/null) && l=$(login_norm "$l") && [[ $l =~ $LOGIN_RE ]]; then
+    SELF_LOGIN=$l; SELF_LOGIN_FROM=github
+    [ "$PEEK" = 1 ] || printf '%s\n' "$l" > "$LOGIN_CACHE"
+    return 0
+  fi
+  l=$(login_norm "$(head -1 "$LOGIN_CACHE" 2>/dev/null)")
+  if [[ $l =~ $LOGIN_RE ]]; then SELF_LOGIN=$l; SELF_LOGIN_FROM=cache
+  else SELF_LOGIN=""; SELF_LOGIN_FROM=""; fi
+}
+# jq: a login as `self_login` spells it.
+JQ_NORM='def norm: ascii_downcase | if startswith("app/") then .[4:] + "[bot]" else . end;'
+# The one place an ack lives: the hidden marker line lo-log.sh writes above an
+# entry, at the start of a line. An `ack:<id>` anywhere else is quoted text.
+# A log edited in the browser comes back with CRLF line ends: allow the \r.
+# Only this instance's own tag answers (PR_MARKER, LO_OWNER taken literally):
+# two loops that share a login must not answer each other's comments.
+ACK_TAG=$(printf '%s' "$PR_MARKER" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+ACK_RE='(?m)^<!-- '"$ACK_TAG"' entry kind=[a-z-]+ at=[^ >]+ sha=[0-9a-f]* ack:([0-9]+)(?: '"$ACK_TAG"' adopt-review)? -->\r?$'
 
 # probe: measure the world once. Prints the context block and returns 0 when
 # there is work; prints nothing and returns 1 when there is not, leaving the
@@ -951,6 +1008,16 @@ probe() {
   # `.mine` below is what keeps this to the loop's own PRs, and `main` is
   # excluded so a release PR is never mistaken for work.
   STALE_M=""; NOBOARD=""
+  self_login
+  if [ -z "$SELF_LOGIN" ] && [ "$SELF_LOGIN_FROM" = setting ]; then
+    notes="$notes${notes:+; }LO_GH_LOGIN is not a GitHub login: no PR counts as the loop's"
+  elif [ -z "$SELF_LOGIN" ]; then
+    notes="$notes${notes:+; }gh login unknown (gh api user failed, none cached; LO_GH_LOGIN sets it): no PR counts as the loop's"
+  elif [ "$SELF_LOGIN_FROM" = cache ]; then
+    notes="$notes${notes:+; }gh api user failed: using the last good login, $SELF_LOGIN"
+  elif [ -n "$SELF_LOGIN_GH" ]; then
+    notes="$notes${notes:+; }LO_GH_LOGIN is $SELF_LOGIN but gh posts as $SELF_LOGIN_GH: PRs and logs by $SELF_LOGIN_GH are not the loop's"
+  fi
   if fetch_board; then
     prs="$BOARD"
     if [ "$PEEK" != 1 ]; then
@@ -986,11 +1053,15 @@ probe() {
 
   # `ci` is null on a PR whose verdict nothing reads (ciDetail false, see
   # fetch_board): no line and no decision below looks at it.
-  verdicts=$(printf '%s' "$prs" | jq -c --arg m "$PR_MARKER" --arg b "$BASE" --arg proof "$CI_PROOF" '[ .[] | {
+  verdicts=$(printf '%s' "$prs" | jq -c --arg m "$PR_MARKER" --arg b "$BASE" --arg proof "$CI_PROOF" --arg me "$SELF_LOGIN" "$JQ_NORM"'[ .[] | {
       pr: .number, draft: .isDraft, merge: .mergeable, head: .headRefName,
       base: .baseRefName, author: ((.author.login // "") | ascii_downcase),
       created: (.createdAt // ""),
-      mine: ((.body // "") | contains($m)),
+      # The marker counts only on a PR that the login of this loop opened from
+      # a branch of this repo: anybody can paste it into a PR body or a fork.
+      mine: (((.body // "") | contains($m)) and $me != ""
+             and ((.author.login // "") | norm) == $me
+             and (.isCrossRepository != true)),
       invalid: ([.labels[]?.name] | index("invalid") != null),
       waiting: (((.body // "") | test("(?m)^## Blocked on")) or ([.labels[]?.name] | index("needs human") != null)),
       # Only a real verdict counts. Three things look like one and are not:
@@ -1144,24 +1215,40 @@ probe() {
   #
   # FEEDBACK_LOGINS narrows it further: only those logins steer the loop. Set it
   # when the repo has people who comment but must not dispatch work. Leave it
-  # empty and every non-bot login counts.
+  # empty and the repo's owner, members and collaborators count.
   since="$FEEDBACK_SINCE"
   win=$(days_ago 14)
   # ISO-8601 sorts lexically, so the later of the two is just the bigger string.
   [ "$win" \> "$since" ] && since="$win"
   cmts=$(gh api "repos/$slug/issues/comments?since=$since&sort=created&direction=desc&per_page=100" \
-    --jq '[ .[] | select((.user.type // "") != "Bot")
-            | { id, body, who: .user.login, pr: (.issue_url | sub(".*/"; "")) } ]' 2>/dev/null)
+    --jq '[ .[] | { id, body: (.body // ""), who: (.user.login // ""), bot: ((.user.type // "") == "Bot"),
+                    assoc: (.author_association // ""), pr: (.issue_url | sub(".*/"; "")) } ]' 2>/dev/null)
   [ -z "$cmts" ] && cmts='[]'
-  acked=$(printf '%s' "$cmts" | jq -c '[ .[] | select(.body | test("🌙"))
-            | .body | [ scan("ack:([0-9]+)") ] ] | flatten | map(tonumber)')
-  pending=$(printf '%s' "$cmts" | jq -c --argjson acked "$acked" --arg allow "$FEEDBACK_LOGINS" '
+  # Only the loop's own comments answer (its login, which may be an app), and
+  # only through the marker line of a log entry: anybody can type 🌙 and
+  # ack:<id>, and the log quotes what people wrote.
+  acked=$(printf '%s' "$cmts" | jq -c --arg me "$SELF_LOGIN" --arg re "$ACK_RE" '[ .[]
+            | select($me != "" and (.who | ascii_downcase) == $me)
+            | .body | [ scan($re) | .[0] ] ] | flatten | map(tonumber)')
+  # Feedback is a comment by a person: not a bot, and not the loop itself (its
+  # login AND a 🌙; a 🌙 from anybody else is a person talking). With
+  # FEEDBACK_LOGINS empty, only the repo owner, its members and collaborators
+  # count (GitHub author_association): on a public repo a stranger must not
+  # steer the loop.
+  pending=$(printf '%s' "$cmts" | jq -c --argjson acked "$acked" --arg allow "$FEEDBACK_LOGINS" --arg me "$SELF_LOGIN" '
             ($allow | ascii_downcase | split(",") | map(sub("^ +";"") | sub(" +$";""))
               | map(select(length > 0))) as $who
             | [ .[]
-            | select((.body | test("🌙")) | not)
+            | select(.bot | not)
+            | select(((.who | ascii_downcase) == $me and (.body | test("🌙"))) | not)
             | select(($who | length) == 0 or ((.who | ascii_downcase) as $w | $who | index($w) != null))
-            | .id as $i | select($acked | index($i) | not) ]')
+            | .id as $i | select($acked | index($i) | not)
+            | . + {untrusted: (($who | length) == 0
+                and (.assoc as $a | ["OWNER", "MEMBER", "COLLABORATOR"] | any(.[]; . == $a) | not))} ]')
+  # A comment the association test leaves out is counted for the notes line
+  # (below) and costs no further call.
+  untrusted=$(printf '%s' "$pending" | jq -c '[ .[] | select(.untrusted) | {pr} ]')
+  pending=$(printf '%s' "$pending" | jq -c '[ .[] | select(.untrusted | not) | del(.untrusted) ]')
 
   # SUBMITTED REVIEWS are a second human surface the comments endpoint never
   # returns: a review submitted from the Files-changed tab is not an issue
@@ -1177,22 +1264,33 @@ probe() {
   rowner=${slug%%/*}; rname=${slug##*/}
   rpending=$(gh api graphql \
     -f owner="$rowner" -f name="$rname" \
-    -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:[OPEN,MERGED],first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number reviews(last:10){nodes{databaseId submittedAt bodyText author{login __typename}}}}}}}' \
+    -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:[OPEN,MERGED],first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number reviews(last:10){nodes{databaseId submittedAt bodyText authorAssociation author{login __typename}}}}}}}' \
     --jq '.data.repository.pullRequests.nodes' 2>/dev/null)
   [ -z "$rpending" ] && rpending='[]'
   rpending=$(printf '%s' "$rpending" | jq -c --argjson acked "$acked" \
-      --arg allow "$FEEDBACK_LOGINS" --arg since "$since" '
+      --arg allow "$FEEDBACK_LOGINS" --arg since "$since" --arg me "$SELF_LOGIN" '
       ($allow | ascii_downcase | split(",") | map(sub("^ +";"") | sub(" +$";""))
         | map(select(length > 0))) as $who
       | [ .[] | .number as $n | .reviews.nodes[]?
       | select((.bodyText // "") != "")
       | select(.author != null and .author.__typename != "Bot")
       | select(.submittedAt >= $since)
-      | select((.bodyText | test("🌙")) | not)
+      | select(((.author.login | ascii_downcase) == $me and (.bodyText | test("🌙"))) | not)
       | select(($who | length) == 0 or ((.author.login | ascii_downcase) as $w | $who | index($w) != null))
       | .databaseId as $i | select($acked | index($i) | not)
-      | { id: $i, who: .author.login, pr: ($n|tostring), kind: "review" } ]' 2>/dev/null)
+      | { id: $i, who: .author.login, pr: ($n|tostring), kind: "review",
+          untrusted: (($who | length) == 0
+            and ((.authorAssociation // "") as $a | ["OWNER", "MEMBER", "COLLABORATOR"] | any(.[]; . == $a) | not)) } ]' 2>/dev/null)
   [ -z "$rpending" ] && rpending='[]'
+  untrusted=$(jq -c -s '.[0] + [ .[1][] | select(.untrusted) | {pr} ]' <(printf '%s' "$untrusted") <(printf '%s' "$rpending"))
+  rpending=$(printf '%s' "$rpending" | jq -c '[ .[] | select(.untrusted | not) | del(.untrusted) ]')
+  # A teammate whose membership the token cannot see reads as CONTRIBUTOR or
+  # NONE, and their words would vanish without a trace. Count what was left
+  # out on the loop's open PRs (the board knows them, so this costs no call).
+  n_untrusted=$(jq -s '.[1] as $v
+      | [ .[0][] | (.pr | tonumber) as $x | select($v | any(.[]; .mine and .pr == $x)) ] | length' \
+      <(printf '%s' "$untrusted") <(printf '%s' "$verdicts") 2>/dev/null)
+  [ "${n_untrusted:-0}" -gt 0 ] && notes="$notes${notes:+; }ignored $n_untrusted comment(s) on the loop's PRs from logins that are not the repo's owner, members or collaborators; set LO_FEEDBACK_LOGINS to count them"
   # Through files, not --argjson: pending carries comment bodies, and 100 of
   # them pass the kernel's 128 KB limit on one argument ("Argument list too long").
   pending=$(jq -c -s '.[0] + .[1]' <(printf '%s' "$pending") <(printf '%s' "$rpending"))
@@ -1208,8 +1306,12 @@ probe() {
     ackdrop=""
     for pair in $(printf '%s' "$pending" | jq -r '.[] | "\(.id):\(.pr)"'); do
       vid=${pair%%:*}; vpr=${pair##*:}
-      if gh api "repos/$slug/issues/$vpr/comments?per_page=100" \
-           --jq '.[].body' 2>/dev/null | grep -q "ack:$vid"; then
+      # The same rule as `acked`, and the id must match whole: ack:100 does
+      # not answer comment 10.
+      if gh api "repos/$slug/issues/$vpr/comments?per_page=100" 2>/dev/null \
+           | jq -e --arg me "$SELF_LOGIN" --arg id "$vid" --arg re "$ACK_RE" 'any(.[];
+               $me != "" and ((.user.login // "") | ascii_downcase) == $me
+               and ([ (.body // "") | scan($re) | .[0] ] | any(.[]; . == $id)))' >/dev/null 2>&1; then
         ackdrop="$ackdrop $vid"
       fi
     done
@@ -1230,8 +1332,9 @@ probe() {
     # test still keeps a human's own PR out.
     minepr='[]'
     for vpr in $(printf '%s' "$pending" | jq -r '[.[].pr] | unique | .[]'); do
-      row=$(gh pr view "$vpr" --repo "$slug" --json number,body,state 2>/dev/null \
-        | jq -c --arg m "$PR_MARKER" 'select((.body // "") | contains($m))
+      row=$(gh pr view "$vpr" --repo "$slug" --json number,body,state,author,isCrossRepository 2>/dev/null \
+        | jq -c --arg m "$PR_MARKER" --arg me "$SELF_LOGIN" "$JQ_NORM"'select((.body // "") | contains($m))
+            | select($me != "" and ((.author.login // "") | norm) == $me and .isCrossRepository != true)
             | { pr: (.number|tostring), state }')
       [ -n "$row" ] && minepr=$(printf '%s' "$minepr" | jq -c --argjson r "$row" '. + [$r]')
     done
@@ -1260,7 +1363,11 @@ probe() {
   # The loop's own review carries `adopt-review` in its marker line, so it
   # counts once and the PR is never reviewed twice.
   adopt='[]'
-  if [ -n "$ADOPT_AUTHORS" ]; then
+  # Without the loop's login nothing tells its own review from a person's, so
+  # adopted PRs wait, as the loop's own PRs do.
+  if [ -n "$ADOPT_AUTHORS" ] && [ -z "$SELF_LOGIN" ]; then
+    notes="$notes${notes:+; }adopted PRs skipped: the loop's login is unknown"
+  elif [ -n "$ADOPT_AUTHORS" ]; then
     cands=$(printf '%s' "$verdicts" | jq -c --arg who "$ADOPT_AUTHORS" --arg since "$ADOPT_SINCE" \
         --argjson held "$held" --argjson inhand "$inhand" '
         ($who | ascii_downcase | split(",") | map(gsub("^ +| +$";"")) | map(select(length>0))) as $w
@@ -1272,14 +1379,30 @@ probe() {
       n=$(printf '%s' "$row" | jq -r .pr)
       au=$(printf '%s' "$row" | jq -r .author)
       detail=$(gh pr view "$n" --repo "$slug" --json reviews,comments 2>/dev/null) || continue
-      reviewed=$(printf '%s' "$detail" | jq -r --arg au "$au" --arg m "$PR_MARKER" '
+      # A person reviewed it when somebody the repo trusts did: its owner, a
+      # member or a collaborator (authorAssociation), or a login in
+      # FEEDBACK_LOGINS. A stranger who writes "lgtm" does not stop the review.
+      reviewed=$(printf '%s' "$detail" | jq -r --arg au "$au" --arg m "$PR_MARKER" --arg me "$SELF_LOGIN" \
+          --arg allow "$FEEDBACK_LOGINS" "$JQ_NORM"'
+        ($allow | ascii_downcase | split(",") | map(gsub("^ +| +$";"")) | map(select(length>0))) as $w
+        | def trusted: ((.authorAssociation // "") as $a | ["OWNER", "MEMBER", "COLLABORATOR"] | any(.[]; . == $a))
+                       or (((.author.login // "") | norm) as $l | $w | any(.[]; . == $l));
         ([ .reviews[]? | select((.author.login // "" | ascii_downcase) != $au)
-             | select((.author.login // "") | test("\\[bot\\]$") | not) ]
+             | select((.author.login // "") | test("\\[bot\\]$") | not) | select(trusted) ]
          + [ .comments[]? | select((.author.login // "" | ascii_downcase) != $au)
              | select((.author.login // "") | test("\\[bot\\]$|^(github-actions|linear|blacksmith-sh|traces-github-app)"; "i") | not)
-             | select((.body // "") | contains($m) | not) ]) | length > 0')
-      loopreviewed=$(printf '%s' "$detail" | jq -r --arg m "$PR_MARKER adopt-review" \
-        '[ .comments[]? | select((.body // "") | contains($m)) ] | length > 0')
+             | select((((.author.login // "") | norm) as $l | $l == $me or $l + "[bot]" == $me)
+                 and ((.body // "") | contains($m)) | not)
+             | select(trusted) ]) | length > 0')
+      # The loop reviewed it when its own login wrote an adopt-review entry: the
+      # marker line, at the start of a line, in a comment by that login. Read
+      # from the REST comments, whose login says `name[bot]` for an app (gh's
+      # drops the suffix, so a person named `name` would pass for it).
+      rest=$(gh api "repos/$slug/issues/$n/comments?per_page=100" --paginate 2>/dev/null) || continue
+      loopreviewed=$(printf '%s' "$rest" | jq -sr --arg m "$PR_MARKER" --arg me "$SELF_LOGIN" '
+        [ (add // [])[] | select($me != "" and ((.user.login // "") | ascii_downcase) == $me)
+          | (.body // "") | split("\n")[] | select(startswith("<!-- " + $m + " entry kind=adopt-review ")) ]
+        | length > 0')
       needs=$(printf '%s' "$row" | jq -c --arg r "$reviewed" --arg l "$loopreviewed" '
         [ (if .merge == "CONFLICTING" then "mergeable" else empty end),
           (if .ci == "failing" then "ci" else empty end),
