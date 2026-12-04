@@ -306,23 +306,44 @@ when GitHub fails); a copy by anybody else is not the log.
   holds its AI written text — read the log back, then delete the original
   comment. Bot comments (CI, Linear, deploy previews) get no entry.
 * **A `## Blocked on` notice lives in the PR body**, never in the log.
-* An unmarked comment on a loop PR is a person talking to it. Old PRs keep the
-  separate comments they already have; new actions go to the log.
+* An unmarked comment on a loop PR is a person talking to it (a 🌙 inside a
+  quote, a line starting with `>`, is no mark). Old PRs keep the separate
+  comments they already have; new actions go to the log.
 
 Linear renders no raw HTML, so a Linear ticket description keeps its own `+++`
 sections; this log is GitHub only.
 
-Take entries oldest first. Read the body with
+Take PRs oldest entry first, and read **every** entry of one PR before acting
+on any of them. Read the body with
 `gh api repos/<owner>/<repo>/issues/comments/<id> --jq .body`, or
-`…/pulls/<pr>/reviews/<id> --jq .body` for an entry with `kind: "review"`, then
-route on the PR state:
+`…/pulls/<pr>/reviews/<id> --jq .body` for an entry with `kind: "review"`, plus
+its line comments with
+`…/pulls/<pr>/reviews/<id>/comments?per_page=100 --jq '.[] | {path, line: (.line // .original_line), in_reply_to_id, diff_hunk, body}'`.
+A review's body can be empty: the request is then a "Request changes" or the
+line comments alone. A line comment whose `line` is null is outdated: the code
+it points at has changed, so read it against its `diff_hunk`. One with an
+`in_reply_to_id` answers that comment in its thread: read that one too
+(`…/pulls/comments/<in_reply_to_id>`) to know what "yes, do that" agrees to.
 
-1. **`OPEN`** — re-draft (`gh pr ready --undo <PR#>`), write the `human` entry
-   with what you understood, and dispatch the rework with the comment quoted
-   verbatim. The rework agent adds its own `rework` entry when it is done.
-2. **`MERGED` / `CLOSED`** — create a ticket in `READY_STATUS` with the comment
-   quoted and the PR linked; the `human` entry names the ticket id.
+**One rework per PR per tick.** All of a PR's unanswered entries go into one
+dispatch, each quoted verbatim, and each id gets its own `human` entry with
+`--ack <that id>`. A person who answers five review threads gets one rework,
+not five. An `invalid` label on the same PR (below) joins that one rework: its
+reclaim and the feedback are one dispatch. Then route on the PR state:
+
+1. **`OPEN`** — re-draft (`gh pr ready --undo <PR#>`), write a `human` entry for
+   each id with what you understood, and dispatch the one rework with every
+   comment quoted verbatim. The rework agent adds its own `rework` entry when
+   it is done.
+2. **`MERGED` / `CLOSED`** — create a ticket in `READY_STATUS` per change asked
+   for, with the comments that ask for it quoted and the PR linked: entries
+   that ask for one change share its ticket, and entries that ask for separate
+   changes get one each. Each id's `human` entry names its ticket id.
 3. **Neither** — the `human` entry holds the answer; invent no work.
+
+An entry with `own: true` is the loop's own reply in a review thread, made by
+an agent that broke the rule against PR comments. Ack it, and do nothing else:
+`lo-log.sh <PR#> note "own review-thread reply" - --ack <id>`.
 
 "Stop", "leave it", "this is fine" — a `human` entry that says so, and nothing else. Never argue with a
 person on a PR.

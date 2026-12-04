@@ -1214,8 +1214,14 @@ probe() {
   # not an instruction to a machine.
   #
   # FEEDBACK_LOGINS narrows it further: only those logins steer the loop. Set it
-  # when the repo has people who comment but must not dispatch work. Leave it
-  # empty and the repo's owner, members and collaborators count.
+  # when the repo has people who comment but must not dispatch work, or a
+  # machine account that posts reviews as a user (a linter run with a personal
+  # token posts again after every push). Leave it empty and the repo's owner,
+  # members and collaborators count.
+  #
+  # The 🌙 test skips quoted lines (those that start with `>`): the loop posts
+  # through its person's login, so when that person quote-replies the log they
+  # copy its marker, and are still a person talking.
   since="$FEEDBACK_SINCE"
   win=$(days_ago 14)
   # ISO-8601 sorts lexically, so the later of the two is just the bigger string.
@@ -1240,7 +1246,8 @@ probe() {
               | map(select(length > 0))) as $who
             | [ .[]
             | select(.bot | not)
-            | select(((.who | ascii_downcase) == $me and (.body | test("🌙"))) | not)
+            | select(((.who | ascii_downcase) == $me
+                and (.body | gsub("(?m)^[ \\t]*>.*$"; "") | test("🌙"))) | not)
             | select(($who | length) == 0 or ((.who | ascii_downcase) as $w | $who | index($w) != null))
             | .id as $i | select($acked | index($i) | not)
             | . + {untrusted: (($who | length) == 0
@@ -1255,30 +1262,51 @@ probe() {
   # comment, so a reviewer can write twenty of them and the loop sees nothing.
   # Seen on a real run (2026-08-31): 29 reviews in one morning, zero surfaced.
   # There is no repo-wide reviews endpoint, so one GraphQL query sweeps the 100
-  # most recently updated open+merged PRs and their last 10 reviews each.
+  # most recently updated open+merged PRs and their last 100 reviews each.
   # A review by the loop cannot exist — agents post plain comments by rule — so
-  # the 🌙 test is only a guard. Acks reuse the same ack:<id> comment mechanism
+  # the 🌙 test is only a guard. It reads the body, and for a review by the
+  # loop's login with an empty body, its line comments: a reply to a review
+  # thread is such a review. Those few are read one by one below, once they
+  # are known to be unanswered, since asking for every review's line comments
+  # here costs many times the query.
+  # Acks reuse the same ack:<id> comment mechanism
   # (review ids and comment ids are both numeric and never collide in practice).
   # FEEDBACK entries from here carry kind:"review": the tick reads the body via
-  # `gh api repos/<slug>/pulls/<pr>/reviews/<id>`, not the comments endpoint.
+  # `gh api repos/<slug>/pulls/<pr>/reviews/<id>`, not the comments endpoint,
+  # and its line comments via `…/reviews/<id>/comments`. A review counts when
+  # it has a body, requests changes, or carries line comments: a line comment
+  # on the diff is always part of a review, often one with an empty body.
+  # Every reply in a review thread is a review of its own, so a busy PR holds
+  # many: read the last 100 of each PR (one page). Rate-limit cost is one
+  # point per probe at 10 or at 100 (GitHub counts one request per PR's
+  # reviews connection, whatever its size); with fewer, the earliest replies
+  # of a long thread fell off the page and were never seen.
   rowner=${slug%%/*}; rname=${slug##*/}
   rpending=$(gh api graphql \
     -f owner="$rowner" -f name="$rname" \
-    -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:[OPEN,MERGED],first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number reviews(last:10){nodes{databaseId submittedAt bodyText authorAssociation author{login __typename}}}}}}}' \
+    -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:[OPEN,MERGED],first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number reviews(last:100){nodes{databaseId submittedAt body state comments{totalCount} authorAssociation author{login __typename}}}}}}}' \
     --jq '.data.repository.pullRequests.nodes' 2>/dev/null)
-  [ -z "$rpending" ] && rpending='[]'
+  # A failed sweep (an error, a timeout) must not drop review feedback without
+  # a word: the notes say so, and the reviews are read on the next probe.
+  if ! printf '%s' "$rpending" | jq -e 'type == "array"' >/dev/null 2>&1; then
+    rpending='[]'
+    notes="$notes${notes:+; }feedback: the review sweep failed; reviews wait for the next probe"
+  fi
   rpending=$(printf '%s' "$rpending" | jq -c --argjson acked "$acked" \
       --arg allow "$FEEDBACK_LOGINS" --arg since "$since" --arg me "$SELF_LOGIN" '
       ($allow | ascii_downcase | split(",") | map(sub("^ +";"") | sub(" +$";""))
         | map(select(length > 0))) as $who
       | [ .[] | .number as $n | .reviews.nodes[]?
-      | select((.bodyText // "") != "")
+      | select((.body // "") != "" or .state == "CHANGES_REQUESTED" or (.comments.totalCount // 0) > 0)
       | select(.author != null and .author.__typename != "Bot")
       | select(.submittedAt >= $since)
-      | select(((.author.login | ascii_downcase) == $me and (.bodyText | test("🌙"))) | not)
+      | select(((.author.login | ascii_downcase) == $me
+          and ((.body // "") | gsub("(?m)^[ \\t]*>.*$"; "") | test("🌙"))) | not)
       | select(($who | length) == 0 or ((.author.login | ascii_downcase) as $w | $who | index($w) != null))
       | .databaseId as $i | select($acked | index($i) | not)
       | { id: $i, who: .author.login, pr: ($n|tostring), kind: "review",
+          lines: ((.author.login | ascii_downcase) == $me and (.body // "") == ""
+                  and (.comments.totalCount // 0) > 0),
           untrusted: (($who | length) == 0
             and ((.authorAssociation // "") as $a | ["OWNER", "MEMBER", "COLLABORATOR"] | any(.[]; . == $a) | not)) } ]' 2>/dev/null)
   [ -z "$rpending" ] && rpending='[]'
@@ -1322,6 +1350,23 @@ probe() {
     fi
   fi
 
+  # A review by the loop's login with an empty body is a reply in a review
+  # thread. When every line comment carries the 🌙 outside a quote, it is the
+  # loop's own: it stays on FEEDBACK marked `own`, and the tick acks it with a
+  # `note` entry. Only unanswered ones get here, so each costs one REST call
+  # on one tick, not one per probe for the whole feedback window.
+  own=""
+  for pair in $(printf '%s' "$pending" | jq -r '.[] | select(.lines == true) | "\(.id):\(.pr)"'); do
+    rid=${pair%%:*}; rpr=${pair##*:}
+    if gh api "repos/$slug/pulls/$rpr/reviews/$rid/comments?per_page=100" 2>/dev/null \
+         | jq -e 'length > 0 and all(.[]; (.body // "") | gsub("(?m)^[ \\t]*>.*$"; "") | test("🌙"))' >/dev/null 2>&1; then
+      own="$own $rid"
+    fi
+  done
+  pending=$(printf '%s' "$pending" | jq -c --arg own "$own" \
+    '($own | split(" ") | map(select(length > 0))) as $o
+     | [ .[] | (if (.id | tostring) as $i | $o | index($i) then . + {own: true} else . end) | del(.lines) ]')
+
   feedback='[]'
   if [ "$(printf '%s' "$pending" | jq 'length')" -gt 0 ]; then
     # Only now is it worth asking which PRs are the loop's. Ask per PR, not via
@@ -1340,7 +1385,8 @@ probe() {
     done
     feedback=$(printf '%s' "$pending" | jq -c --argjson mine "$minepr" '[ .[]
       | .pr as $p | ($mine[] | select(.pr == $p)) as $m
-      | { pr: ($p|tonumber), id, who, kind: (.kind // "comment"), state: $m.state } ]')
+      | { pr: ($p|tonumber), id, who, kind: (.kind // "comment"), state: $m.state }
+        + (if .own then {own: true} else {} end) ]')
   fi
   n_feedback=$(printf '%s' "$feedback" | jq 'length')
 

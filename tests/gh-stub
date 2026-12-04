@@ -31,7 +31,13 @@ case "${args[0]} ${args[1]}" in
         [ -s "$f" ] || { f="$FIX/.ctx-empty.json"
           printf '{"data":{"repository":{"pullRequest":{"number":%s,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}]}}}}}' "$num" > "$f"; }
         answer "$f" ;;
-      *"reviews(last:"*) answer "$FIX/reviews.json" ;;
+      *"reviews(last:"*)
+        # GitHub returns only the last N reviews of each PR.
+        [ -s "$FIX/reviews.json" ] || answer "$FIX/reviews.json"
+        n=$(printf '%s' "$query" | sed -n 's/.*reviews(last:\([0-9]*\)).*/\1/p')
+        jq -c --argjson n "$n" '.data.repository.pullRequests.nodes[].reviews.nodes |= .[(0 - $n):]' \
+          "$FIX/reviews.json" > "$FIX/.reviews-page.json"
+        answer "$FIX/.reviews-page.json" ;;
       *) echo "gh-stub: unknown query" >&2; exit 1 ;;
     esac ;;
   "api user")
@@ -53,6 +59,7 @@ case "${args[0]} ${args[1]}" in
       repos/*/*/issues/comments) answer "$FIX/comments.json" ;;
       repos/*/*/issues/*/comments) n=${path%/comments}; answer "$FIX/comments-${n##*/}.json" ;;
       repos/*/*/pulls/comments) answer "$FIX/linecomments.json" ;;
+      repos/*/*/pulls/*/reviews/*/comments) n=${path%/comments}; answer "$FIX/review-${n##*/}-comments.json" ;;
       *) echo "gh-stub: unknown path $path" >&2; exit 1 ;;
     esac ;;
   *) echo "gh-stub: unknown call $*" >&2; exit 1 ;;
