@@ -660,19 +660,27 @@ entries_from() {
   return "$bad"
 }
 
-# split_layers <file> <pr>: after the create-pull-request job, the `split` entry
-# "Layers: #<n>, #<n>" on the original PR, from the open PR of each layer's
-# branch, in the agent's order (bottom first). The router reads it and holds the
+# split_layers <file> <pr>: the layers job, which runs whenever the agent asked
+# for a PR, whatever the log_entry and create-pull-request jobs did. It writes the
+# `split` entry "Layers: #<n>, #<n>" on the original PR, from the open PR of each
+# layer's branch (this repository's, not a fork's), in the agent's order (bottom
+# first). A branch name outside [A-Za-z0-9._/-] is not looked up. The router reads it and holds the
 # original for a person (classify-draft.sh). A layer without an open PR: a note,
 # and no Layers entry, so the PR comes back to the split.
 split_layers() {
   local file=$1 pr=$2 b n nums="" missing=""
   while read -r b; do
-    [ -n "$b" ] || continue
-    n=$(gh pr list --repo "$WL_REPO" --head "$b" --state open --json number --jq '.[0].number // empty' 2>/dev/null) || n=""
+    n=""
+    if [ -z "$b" ]; then b="(no branch)"
+    elif ! printf '%s' "$b" | grep -Eq '^[A-Za-z0-9._/-]+$'; then b="(invalid branch)"
+    else
+      # Only a PR from this repository: a fork's PR can carry the same branch name.
+      n=$(gh pr list --repo "$WL_REPO" --head "$b" --state open --json number,isCrossRepository \
+        --jq '[.[] | select(.isCrossRepository == false)][0].number // empty' 2>/dev/null) || n=""
+    fi
     if printf '%s' "$n" | grep -Eq '^[0-9]+$' && [ "$n" != "$pr" ]; then nums="${nums:+$nums, }#$n"
     else missing="${missing:+$missing, }$b"; fi
-  done < <(items "$file" create_pull_request | jq -r '.branch // "(no branch)" | gsub("[\\r\\n ]+"; "")')
+  done < <(items "$file" create_pull_request | jq -r '.branch // "" | tostring | gsub("[\\r\\n]+"; " ")')
   if [ -z "$nums$missing" ]; then return 0; fi
   if [ -n "$missing" ]; then
     printf 'The split agent asked for layers, but no open PR was found for: %s\n' "$missing" \
@@ -706,7 +714,10 @@ from_output() {
       else
         entries_from "$file" "$wf" "$pr" all || die 1 "an entry could not be written"
       fi
-      [ "$wf" != split ] || split_layers "$file" "$pr" ;;
+      ;;
+    layers)
+      [ "$wf" = split ] || die 2 "only the split writes layers"
+      split_layers "$file" "$pr" ;;
     redraft)
       [ "$wf" = steer ] || die 2 "only the steward re-drafts"
       [ -n "$(items "$file" redraft | head -1)" ] || return 0

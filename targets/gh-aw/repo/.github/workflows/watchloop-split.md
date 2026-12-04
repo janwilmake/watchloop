@@ -104,7 +104,7 @@ jobs:
   safe_outputs:
     needs: ['gate']
   after:
-    needs: ['gate', 'agent', 'safe_outputs', 'log_entry']
+    needs: ['gate', 'agent', 'safe_outputs', 'log_entry', 'layers']
     detection-gate: 'status-only'
     if: 'always()'
     runs-on: 'ubuntu-latest'
@@ -147,6 +147,47 @@ jobs:
           WRITES: '${{ needs.safe_outputs.result }}'
           DETECTION: '${{ needs.detection.result }}'
         run: 'bash .github/watchloop/wl after split "$PR" "$EVIDENCE" "$GO" "$REDO" "$AGENT" "$GATE" "$TICKET"'
+  layers:
+    needs: ['agent', 'safe_outputs', 'log_entry']
+    if: '!cancelled() && contains(needs.agent.outputs.output_types, ''create_pull_request'')'
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 10
+    permissions:
+      contents: 'read'
+    steps:
+      - name: 'watchloop''s pinned scripts (this workflow''s own commit, not the PR)'
+        uses: 'actions/checkout@v7'
+        with:
+          sparse-checkout: '.github/watchloop'
+          persist-credentials: false
+      - id: 'wltoken'
+        name: 'the loop''s GitHub App token'
+        uses: 'actions/create-github-app-token@v3'
+        with:
+          client-id: '${{ vars.WATCHLOOP_APP_CLIENT_ID }}'
+          private-key: '${{ secrets.WATCHLOOP_APP_PRIVATE_KEY }}'
+          owner: '${{ github.repository_owner }}'
+          repositories: '${{ github.event.repository.name }}'
+          permission-contents: 'read'
+          permission-pull-requests: 'write'
+          permission-issues: 'write'
+          permission-checks: 'read'
+          permission-statuses: 'read'
+      - name: 'the agent''s output'
+        uses: 'actions/download-artifact@v8'
+        continue-on-error: true
+        with:
+          pattern: '{agent,agent-output-fallback}'
+          merge-multiple: true
+          path: '${{ runner.temp }}/gh-aw/safe-jobs/'
+      - name: 'the split entry: Layers, from the PRs it opened'
+        env:
+          GH_TOKEN: '${{ steps.wltoken.outputs.token }}'
+          WL_REF: '${{ github.event.repository.default_branch }}'
+          WL_RUN: '${{ github.run_id }}'
+          PR: '${{ inputs.pr }}'
+          GH_AW_AGENT_OUTPUT: '${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json'
+        run: 'bash .github/watchloop/wl from-output layers split "$PR" "$GH_AW_AGENT_OUTPUT"'
 safe-outputs:
   report-failure-as-issue: false
   report-incomplete:

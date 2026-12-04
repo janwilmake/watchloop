@@ -45,7 +45,7 @@ variable.
 | `claim` (`ticket.claim`) | `wl sweep` in the router: `tracker-linear list`, then `claim`, then a dispatch of `watchloop-implement` |
 | `switch` on an agent's verdict | the router reads the PR again after every stage. The agent's `verdict` tool is a safe-output job that only acts on the steward's `route: rework` (on a draft, it dispatches `watchloop-rework`); for the other stages it writes the verdict to the run's summary |
 | `to: classify` | the `after` job of every agent workflow dispatches the router for that PR. It runs on success, on failure and on cancellation |
-| trigger `pr-comment` | `issue_comment` (created, edited) on a PR → router → `wl route`. A trusted person's unanswered comment dispatches `watchloop-steer` |
+| trigger `pr-comment` | `issue_comment` (created, edited) on a PR → router → `wl route`. A trusted person's unanswered comment dispatches `watchloop-steer`, unless the router holds the PR as `needs-human` (a finished split, an edited log): `needs-human` comes before `needs-answer`, and the router ends there, so the comment is not answered until a person clears the hold |
 | trigger `checks-completed` | `workflow_run` (completed) of the workflows named in `ci_workflows` → router → a router run per PR of that CI run |
 | trigger `sweep` | `schedule`, every 30 minutes → a router run per open PR of the loop, then ready tickets |
 | trigger `ticket-ready` | the same cron. Linear has no event that reaches Actions without a webhook relay |
@@ -70,6 +70,7 @@ Every agent workflow has the same jobs:
 - **`agent`** has a read-only token.
 - **`detection`** is gh-aw's threat detection, which blocks (below).
 - **`safe_outputs`** and the custom jobs run one after the other, only after a clean detection.
+- **`layers`**, in the split only, runs after them whenever the agent asked for a PR and the run was not cancelled, also when the create-pull-request or `log_entry` job failed or was skipped.
 - **`after`** is `detection-gate: status-only` with `if: always()`.
 
 ## What protects the loop
@@ -183,14 +184,18 @@ Every agent workflow has the same jobs:
     token, not the agent's. No agent promotes; the router's `ready` does. A
     failed re-draft does not stop the jobs after it: the `verdict` job finds
     the PR not a draft and starts no rework. No agent closes a PR either: the
-    split agent leaves the original open; the `log_entry` job writes the
+    split agent leaves the original open; the `layers` job writes the
     `split` entry `Layers: #<n>, …` from the PRs the create-pull-request job
-    opened; the router then answers `needs-human`, a person closes it, and it
-    is never sent to the split again.
+    opened, found by branch name (that gh-aw keeps the agent's `branch` is
+    unverified until a real run); the router then answers `needs-human`, a
+    person closes it, and it is never sent to the split again. Until then a
+    comment on it is not answered (trigger: a comment, below).
   - No workflow can merge, close or approve: there is no such safe output and
     no write token in the agent job.
   - A custom job runs only when the built-in writes succeeded, so a log entry
-    never says `fix` for a push that did not land.
+    never says `fix` for a push that did not land. The split's `layers` job is
+    the exception: it runs after a failed create-pull-request job too, and
+    writes a note for each layer it does not find open.
   - A custom job checks what the agent asked for, and drops a bad item with a
     note in the run's log while it writes the rest:
     - the log kinds are the stage's, one word each;
@@ -496,7 +501,7 @@ Warp's.
 | a stage that leaves no evidence stops | `after`: the stuck note at once; across runs the budget in the log | 1:1 |
 | a failed stage goes back to the router | `after` always runs | 1:1 |
 | threat detection on the agent's writes | blocks every write; the stage is stuck at once | 1:1 (more than the reference has) |
-| trigger: a comment | `issue_comment`; a review only by the sweep | degraded |
+| trigger: a comment | `issue_comment`; a review only by the sweep. A comment on a PR the router holds as `needs-human` (a finished split, an edited log) is not answered until a person clears the hold: the comment goes through the router, which ends on `needs-human`. Archon and Warp gate a comment before they classify, so they answer it | degraded |
 | trigger: CI done | `workflow_run` of `ci_workflows`, queued, never dropped | 1:1 for Actions CI |
 | trigger: a ready ticket | the 30-minute cron | degraded |
 | the sweep | the 30-minute cron | 1:1 |
@@ -507,7 +512,7 @@ Warp's.
 | files an agent may change | `.github/`, `.claude/` and the other dot folders, `CLAUDE.md`, `AGENTS.md`, `CODEOWNERS`, `SECURITY.md` are never pushed: the stage fails and holds | degraded |
 | the steward files a ticket | the `ticket` job; duplicates checked by exact title only, the agent cannot search | degraded |
 | the steward starts the rework | its `verdict` job dispatches `watchloop-rework` with the request and the ids, then writes the held acks | 1:1 |
-| split | stacked `create-pull-request`, at most 4 layers, each with its `branch`; the agent leaves the original PR open. The agent cannot know the layers' numbers, so the `log_entry` job finds the open PR of each branch and writes the `split` entry `Layers: #<n>, …` (a missing one: a note instead), and drops a `Layers:` entry the agent wrote. The router then answers `needs-human`, and a person closes it | degraded |
+| split | stacked `create-pull-request`, at most 4 layers, each with its `branch`; the agent leaves the original PR open. The agent cannot know the layers' numbers, so the `layers` job finds this repository's open PR of each branch and writes the `split` entry `Layers: #<n>, …` (a missing one, or a branch name outside `[A-Za-z0-9._/-]`: a note instead), and the `log_entry` job drops a `Layers:` entry the agent wrote. The `layers` job runs whenever the agent asked for a PR, whatever the `log_entry` and create-pull-request jobs did. That gh-aw opens each layer on the agent's `branch` (`preserve-branch-name: true`) is unverified: no real run yet. The router then answers `needs-human`, and a person closes it; a comment on the original is not answered meanwhile (trigger: a comment) | degraded |
 | merge the base | a merge commit pushed unsigned (`signed-commits: false`) | 1:1, not run |
 | screenshots (a browser, an upload) | none: `Not visual:` or stuck | degraded |
 | `REVIEW_COMMAND` | none unless `review_command` is set | degraded |
@@ -575,7 +580,7 @@ here has run on GitHub:
   from a release binary (checksum checked) outside the repository. The test
   runs it when `actionlint` is on PATH or `WL_ACTIONLINT` names it, and prints
   a WARN otherwise, as in `tools/check-core` here.
-- **`test/ghaw-cases.py`** (in `tools/check-core`), offline, 323 cases
+- **`test/ghaw-cases.py`** (in `tools/check-core`), offline, 330 cases
   (one more with actionlint). It runs `wl` and the pinned scripts against a
   fake `gh` and a fake tracker on recorded PRs, with no network and no token.
   Its work directory is `<base>/watchloop-ghaw-cases-<hash of the
@@ -642,10 +647,16 @@ here has run on GitHub:
     re-drafts and only it has the second standing rule, and a ticket without
     a key;
   - split, as gh-aw's agent output holds it (one `create_pull_request` per
-    layer with its branch): the `log_entry` job writes `Layers: #51, #52`
-    from the opened PRs and drops the agent's own `Layers:` entry, and the
-    router then dispatches nothing; a layer with no open PR gives a note and
-    no `Layers:` entry; a `Layers:` entry holds the PR whatever follows;
+    layer with its branch): the `log_entry` job drops the agent's own
+    `Layers:` entry, the `layers` job writes `Layers: #51, #52` from the
+    opened PRs and not a fork's PR on the same branch name, and the router
+    then dispatches nothing; with only `create_pull_request` items (no
+    `log_entry` job) the `layers` job still writes it; after a failed
+    create-pull-request job, and for a layer with no open PR, a note and no
+    `Layers:` entry; a branch name outside `[A-Za-z0-9._/-]` reaches the note
+    as `(invalid branch)`; the lock runs the `layers` job on
+    `create_pull_request` output whatever `log_entry` and `safe_outputs` did;
+    a `Layers:` entry holds the PR whatever follows;
   - the rework key: the same comments in another order are one rework; a
     comment edited after its rework started is a new rework; the steward's
     answer list names `acks`;
