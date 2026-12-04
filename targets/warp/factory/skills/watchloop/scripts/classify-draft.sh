@@ -9,14 +9,12 @@
 # that always runs, or ":required". Run a pinned copy of this script, never the
 # one in the PR under test (checks/README.md says why, and how to wire it up).
 #
-# It follows the reference as fixed on the branch fix/feedback-window, the top
-# of the fixed stack (fix/gate-base-ci, fix/gate-ci-reading,
-# fix/trust-log-and-acks, fix/feedback-coverage, fix/skill-log-entries,
-# fix/spawn-guard, fix/feedback-window): the log, acks and the PRs of the loop
-# count only from the loop's own login, a `rework` entry sends the PR back to
-# review, a red check gets at most two CI-fix tries per head, and red counts
-# only for what the base branch requires. Where it still differs, the
-# difference is marked DEVIATION below.
+# It follows the reference on main, where the fix stack (#35 to #42) landed:
+# the log, acks and the PRs of the loop count only from the loop's own login,
+# a `rework` entry sends the PR back to review, a red check gets at most two
+# CI-fix tries per head, and red counts only for what the base branch
+# requires. Where it still differs, the difference is marked DEVIATION
+# below.
 #
 # Prints one line of flat JSON on stdout, whatever the exit code:
 #   {"state":"…","held":true|false,"head":"<sha>","asks":"…","ids":"…","reasons":"…"}
@@ -74,7 +72,7 @@
 #             named by those rules.
 #   red       (needs-mergeable) a required run COMPLETED as FAILURE, TIMED_OUT
 #             or STARTUP_FAILURE, or a required status FAILURE or ERROR, at
-#             once, while other runs still go (as the fixed gate.sh).
+#             once, while other runs still go (as the reference gate.sh).
 #   green     (promote) SKILL.md 2c: every judged run COMPLETED with SUCCESS,
 #             NEUTRAL or SKIPPED, every commit status SUCCESS, the rollup not
 #             PENDING or EXPECTED, nor FAILURE or ERROR unless a judged run or
@@ -92,16 +90,16 @@
 #   failure nothing requires, ACTION_REQUIRED (a person approves the run),
 #   CANCELLED or STALE (a person re-runs it), and a proof check that only
 #   SKIPPED (a path filter: name a check that always runs).
-#   DEVIATION: the fixed gate.sh also reads a failure nothing requires as
+#   DEVIATION: the reference gate.sh also reads a failure nothing requires as
 #   failing once a proof check finished. Here it waits for a person, so no
 #   agent is sent after a red that the base branch does not ask to fix.
-#   DEVIATION: the fixed gate.sh keeps the latest run per (name, workflow
+#   DEVIATION: the reference gate.sh keeps the latest run per (name, workflow
 #   name, event); this keeps the newest suite per (app, workflow id, event), so
 #   a job that the newest workflow run did not run is not judged by an older
 #   run. A failing rollup that the judged runs do not explain waits.
 #
 # The log: the comments of a LO_LOG_AUTHORS login that contain lo-log.sh's
-# header `<!-- 🌙 lo:<owner> log -->` (the fixed lo-log.sh writes only into its
+# header `<!-- 🌙 lo:<owner> log -->` (the reference lo-log.sh writes only into its
 # own login's comment), entries ordered by their at= time. An entry counts
 # only in the exact shape lo-log.sh writes: right after the header paragraph
 # or after the previous entry's `</details>` and a blank line,
@@ -111,7 +109,7 @@
 #   * its at= is after the comment's updatedAt or after now (by over 5
 #     minutes): a marker the loop wrote is never newer than its comment;
 #   * its marker line appears in a comment or review that an entry answers
-#     (ack): it was quoted from there. (The fixed lo-log.sh escapes `<!--` in
+#     (ack): it was quoted from there. (The reference lo-log.sh escapes `<!--` in
 #     what it quotes, and inside fenced code `<!-- 🌙`, so its own logs never
 #     hold a quoted marker; this guards logs that an older writer made.)
 #
@@ -128,9 +126,9 @@
 #   * A log comment that someone outside LO_LOG_AUTHORS edited is needs-human
 #     (above); the reference does not look at who edited its log.
 #
-# Feedback (needs-answer), as the fixed gate.sh (fix/feedback-coverage
-# 75cd038, fix/trust-log-and-acks 7d515ab), through the feedback rule that
-# checks/pr-gate.sh shares byte for byte (JQ_FEEDBACK below): a review that
+# Feedback (needs-answer), as the reference gate.sh counts it, through the
+# feedback rule that checks/pr-gate.sh shares byte for byte (JQ_FEEDBACK
+# below): a review that
 # requests changes, has only line comments or only an image counts, an empty
 # approval does not; a comment or review of the loop's login whose 🌙 is only
 # in quoted lines counts, and a 🌙 from anyone else never makes a comment the
@@ -138,7 +136,7 @@
 # its updatedAt, a review by its submittedAt.
 # DEVIATION: an acked comment edited after its ack counts again, and a 🌙 only
 # in fenced code or another HTML comment does not make a comment the loop's
-# own. The fixed gate.sh does neither.
+# own. The reference gate.sh does neither.
 #
 # Out of scope: re-drafting promoted PRs (2b REGATE), adopted PRs (2e), the
 # `invalid` label (2a reclaim), a stack layer behind its base (RESTACK), and a
@@ -159,7 +157,7 @@
 #   LO_OWNER           the loop's tag, as in lo-log.sh: marker "🌙 lo:<owner>".
 #                      Default: none, the bare "🌙" marker.
 #   LO_REQUIRED_CHECK  the proof that CI ran (above). Default: LO_CI_PROOF (the
-#                      fixed gate.sh's name for it), else "Test (shard".
+#                      reference gate.sh's name for it), else "Test (shard".
 #   LO_LOG_AUTHORS     comma-separated logins that write the log and open the
 #                      loop's PRs; "name[bot]" or "app/name" means the GitHub
 #                      App bot, a plain name a user. Default: LO_GH_LOGIN (the
@@ -169,7 +167,7 @@
 #                      set it there.
 #   LO_FEEDBACK_LOGINS comma-separated logins whose comments need an answer.
 #                      Default: the repo's owner, members and collaborators
-#                      (author association, as the fixed gate.sh).
+#                      (author association, as the reference gate.sh).
 #   LO_FEEDBACK_SINCE  comments and reviews before this time need no answer.
 #                      Default 2026-08-18T17:00:00Z (gate.sh). Older than 14
 #                      days needs none either (gate.sh).
@@ -387,7 +385,7 @@ PR=$OUT
 # Who the loop is, for the pager below and the verdict alike: the logins of
 # LO_LOG_AUTHORS, and the key of a comment's author to look up in them.
 JQ_WHO='
-  # "app/name" is the App bot "name[bot]", as the fixed gate.sh spells it.
+  # "app/name" is the App bot "name[bot]", as the reference gate.sh spells it.
   def logins: ascii_downcase | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))
     | map(if startswith("app/") then .[4:] + "[bot]" else . end);
   # "name" is a user, "name[bot]" the App bot: GraphQL gives both the bare name.
@@ -397,8 +395,8 @@ JQ_WHO='
 '
 
 # --- the feedback rule: byte for byte the same in checks/classify-draft.sh and checks/pr-gate.sh ---
-# What needs an answer, as the reference gate.sh fixed on fix/feedback-coverage
-# (75cd038) and fix/trust-log-and-acks (7d515ab). Each script turns what it
+# What needs an answer, as the reference gate.sh on main reads it (the fix
+# stack, #35 to #42, landed there). Each script turns what it
 # read (GraphQL in classify-draft.sh, REST in pr-gate.sh) into items
 #   {kind: "comment"|"review", id, login, key, bot, assoc, body, at, edited,
 #    state, lines, line_bodies}
@@ -623,7 +621,7 @@ cap jq -c --argjson rules "$RULES" \
       end;
 
   # The log: every comment of a trusted author that contains the header, as
-  # the fixed lo-log.sh picks the comment it writes into.
+  # the reference lo-log.sh picks the comment it writes into.
   def logcomments: [ .comments[] | select(trusted) | select(.body | contains("<!-- \($m) log -->")) ];
   # What the log quotes: the comments and reviews its entries answer (ack),
   # where a quoted marker would come from. Only those: a stranger who copies a

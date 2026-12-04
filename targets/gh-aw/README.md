@@ -215,10 +215,11 @@ Every agent workflow has the same jobs:
   - A request whose rework record has already started is answered, not sent
     again: its ack is written and no second rework runs.
 - **The log writer writes only its own comment.**
-  - `src/lo-log.sh` is the reference's `lo-log.sh` with the trust fix of
-    `fix/trust-log-and-acks` (commit 5e52ec1), which is not on main yet. It
-    writes only into the log comment of `LO_GH_LOGIN`, the loop's login, and
-    escapes `<!--` in what an entry quotes.
+  - `src/lo-log.sh` is a port of the reference's `lo-log.sh`, which carries
+    the trust fix (#37); its header names the checksum it was ported from,
+    and the build refuses once the reference's copy changes. It writes only
+    into the log comment of `LO_GH_LOGIN`, the loop's login, and escapes
+    `<!--` in what an entry quotes.
   - It reads the comment back after each write. When the entry is not there
     (another writer's write of an older copy won), it writes it again, up to
     3 times, and then fails.

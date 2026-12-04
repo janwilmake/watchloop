@@ -60,7 +60,7 @@ Read these before you start, and follow them:
 ---
 Rules from the orchestrator (always apply, whatever the task above says):
 - Never write to production: no production database writes, no production service variables, no production webhooks. Read production only read-only. Production steps go in the PR's post-merge runbook for a person.
-- Never merge a PR, never push to $INPUTS.base_branch or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open or touch a draft: only the orchestrator promotes.
+- Never merge a PR, never push to $INPUTS.base_branch or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open a draft, and never change the draft state of a PR you did not open: only the orchestrator promotes.
 - Never touch .env files or print a secret.
 - Never leave a background process behind.
 - Nobody is awake: where the agent guide wants confirmation, do not do it; write it in the PR body instead.

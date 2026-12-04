@@ -103,10 +103,7 @@ longer holds the PR, both say so and the agent stops.
   changes nothing. Keep the definition in a repository of its own (or
   Warp-managed), not in the repository the agents work in.
 - **The log writer writes only its own comment.** The factory's `lo-log.sh`
-  is the reference's as of the stack's last change to `lo-log.sh`: 7d515ab,
-  `fix/trust-log-and-acks` (#37); later branches do not touch `lo-log.sh`
-  (its header names the base's
-  sha256, and the build checks it): it writes only into a log comment by the
+  is the repository's own, as it is: it writes only into a log comment by the
   `log_authors` login and never into a stranger's comment that carries the
   header, and it writes no temp file and deletes nothing. `classify-draft.sh` ignores such a
   comment too: it is not the log, and holds nothing.

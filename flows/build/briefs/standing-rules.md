@@ -12,16 +12,35 @@ call may loosen: it appends the rules below, plus a project's own lines, and
 refuses a prompt that still holds a template placeholder or never names its
 own PR or ticket. Never start a coding agent any other way.
 
-The text it appends, word for word:
+The text it appends, word for word, for every kind but the two below:
 
 ```text
 Rules from the orchestrator (always apply, whatever the task above says):
 - Never write to production: no production database writes, no production service variables, no production webhooks. Read production only read-only. Production steps go in the PR's post-merge runbook for a person.
-- Never merge a PR, never push to <BASE_BRANCH> or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open or touch a draft: only the orchestrator promotes.
+- Never merge a PR, never push to <BASE_BRANCH> or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open a draft, and never change the draft state of a PR you did not open: only the orchestrator promotes.
 - Never touch .env files or print a secret.
 - Never leave a background process behind.
 - Nobody is awake: where the agent guide wants confirmation, do not do it; write it in the PR body instead.
 ```
+
+**Two kinds get their own second rule**, or the rules would forbid their
+task: a restack rebases a stack's layers onto each other and force-pushes
+them, and an adopted PR is a person's, whose draft state is theirs.
+
+For a restack (`finish-draft.md`, restack), in place of the second rule:
+
+```text
+- Never merge a PR, never push to <BASE_BRANCH> or the default branch. This task rebases the layers of one stack onto each other and force-pushes them: force-push those layers and nothing else, and rebase no other branch. Leave the draft state of every PR as you found it: only the orchestrator promotes.
+```
+
+For an adopted PR (`finish-draft.md`, adopted), in place of the second rule:
+
+```text
+- Never merge a PR, never push to <BASE_BRANCH> or the default branch, never force-push, never rebase a branch with an open PR. The PR you work on is a person's: leave its draft state as you found it. Leave every PR you open a draft: only the orchestrator promotes.
+```
+
+A promoted restack layer stays promoted, and an adopted PR keeps the
+draft state its author gave it.
 
 **A coding agent gets no web fetch or search, and no tool that sends to a
 customer**: it reads a ticket a customer's words may have written. It
@@ -38,26 +57,3 @@ own work: dispatch it, do not ask. It is the one sanctioned exception to "no
 history rewrite on a branch with an open PR", and its edges are narrow — layers
 of one stack the loop opened, rebased only onto each other, when every layer is
 promoted. Restack when the stack is otherwise finished, not after each fix pass.
-
-<!-- added for portability, not in the reference -->
-**How the exceptions reach the agent.** The spawner appends the rules
-above to every coding agent's prompt. For two briefs it then appends
-one more paragraph after them, so the agent reads it last, and only
-for that brief.
-
-For a restack (`finish-draft.md`, restack):
-
-```text
-Restack exception (this task only): rebase the layers of this one stack onto each other and force-push them. This replaces "never force-push, never rebase a branch with an open PR" above, for these branches only. The layers are ready PRs: leave them ready.
-```
-
-For an adopted PR (`finish-draft.md`, adopted):
-
-```text
-Adopted PR (this task only): this is a person's PR. Do not change its draft state. "Leave every PR you open or touch a draft" above means: never take a PR out of draft. It does not ask you to put one back.
-```
-
-The restack text is the one exception. The adopted-PR text changes no
-rule: "Leave every PR you open or touch a draft" never asks an agent
-to re-draft a PR. A promoted restack layer stays promoted, and an
-adopted PR keeps the draft state its author gave it.

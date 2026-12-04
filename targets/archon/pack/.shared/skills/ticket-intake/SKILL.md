@@ -9,6 +9,12 @@ settings, words and step labels it uses are under Terms at the end.
 
 #### 2d — Start a new ticket
 
+Only when every kind above it in the Step 2 order has nothing left to
+dispatch: 2a, 2b (with 2b2 and a restack), 2c and 2e.
+An item that is listed but gets no agent does not hold 2d back: a PR whose
+branch a live agent holds, a draft whose only gap is a red check past its two
+tries (2b), an adopted PR held only by a check no code change clears (2e).
+
 **Reading the ready tickets**
 
 ```
@@ -110,11 +116,17 @@ The settings, words and step labels this file uses, as the build flow's
 - **a tick** — one pass of the loop.
 - **a slot** — room for one more running agent. The runtime decides how many there are.
 - **promote** — take a PR out of draft (`gh pr ready`).
+- **the dispatcher** — the loop as it starts an agent. It picks the brief, fills in the brief's placeholders and hands the prompt to the spawner.
 - **the spawner** — the runtime's one route to a coding agent. It appends the standing rules to every prompt.
 - **the tracker** — where the tickets live. Linear.
 
 **Step labels**
 
+- **Step 2** — pick the next pieces of work, in order (`FLOW.md`)
 - **2a** — act on what a person said (`one-log-comment`)
+- **2b** — de-gate: re-draft a promoted PR that broke (`draft-means-something`)
+- **2b2** — solve every conflict. It has no rank of its own: a promoted PR that conflicts is a de-gate (2b), a draft is needs-mergeable (2c), an adopted PR needs `mergeable` (2e) (`draft-means-something`)
+- **2c** — finish the drafts (`draft-means-something`)
 - **2d** — start a new ticket (`ticket-intake`)
+- **2e** — look after adopted PRs (`draft-means-something`)
 - **Step 3** — claim a ticket before its agent starts (`ticket-intake`)

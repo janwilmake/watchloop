@@ -148,7 +148,7 @@ class Scan(Base):
 
 
 CUSTOMER_COMMIT = "ad8a0501e3ec71523e7c69a2bec447da1af43f4a"
-CUSTOMER_BRANCH = "scrub-example-names"
+CUSTOMER_BRANCH = "main"
 # The real upstream read, kept before Pin patches it out.
 REAL_UPSTREAM_TREE = check.upstream_tree
 REAL_UPSTREAM_REACHABLE = check.upstream_reachable

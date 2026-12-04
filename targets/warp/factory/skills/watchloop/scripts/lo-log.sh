@@ -1,18 +1,4 @@
 #!/usr/bin/env bash
-# Ported copy, for the Warp factory: lo-log.sh as of the stack's last change
-# to lo-log.sh: 7d515ab, fix/trust-log-and-acks (#37) ("Trust only the loop's
-# own login for its log, its acks and its PRs"); later branches of the stack
-# (#35 -> #42 -> #36 -> #37 -> #38 -> #39 -> #40 -> #41) do not touch
-# lo-log.sh. Its base is
-# the repository's lo-log.sh (sha256 addb5110cabf3e6099d2c929c26bb8faa07d19deb2620ec7e103920e82809947)
-# plus two fixes of that stack: fix/no-deletes (66e0fb9) writes no temp file and
-# deletes nothing, passing the data through variables and stdin (it still
-# re-reads the comment right before the write); and fix/trust-log-and-acks
-# writes only into a log comment of the loop's own login (LO_GH_LOGIN) and
-# defuses markers in what it quotes. Only this header and the usage line numbers below
-# differ from 7d515ab's file. tools/build-target refuses to build when the
-# repository's lo-log.sh no longer has that checksum: port the change here, or,
-# once the stack has landed, delete this copy and ship the repository's again.
 # lo-log.sh — append one entry to the loop's single log comment on a PR.
 #
 # Every PR the loop touches carries ONE comment from the loop, a timeline of
@@ -41,7 +27,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 owner="${LO_OWNER:-}"
 tag="🌙${owner:+ lo:$owner}"
 
-[ $# -ge 4 ] || { sed -n '18,34p' "$0" >&2; exit 2; }
+[ $# -ge 4 ] || { sed -n '4,20p' "$0" >&2; exit 2; }
 pr=$1 kind=$2 summary=$3 detail_src=$4; shift 4
 ack="" dry=0
 while [ $# -gt 0 ]; do

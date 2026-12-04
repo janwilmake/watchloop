@@ -31,6 +31,9 @@ it is the only thing to fix.
   named.
 * Re-run the `AGENT_GUIDE` checks, push, then write a `merge` (or `ci`) entry:
   what conflicted, how it was resolved, what CI said.
+* When the red check is one no code change can clear (a deployment status in
+  ERROR, a manual approval, a CLA), change nothing and push nothing: write a
+  `ci` entry that starts `no code fix:` and names the check and who can clear it.
 
 A conflicted PR shows **no CI at all** rather than red CI — fix the conflict
 first and let CI run afterwards.
@@ -51,7 +54,7 @@ Read these before you start, and follow them:
 ---
 Rules from the orchestrator (always apply, whatever the task above says):
 - Never write to production: no production database writes, no production service variables, no production webhooks. Read production only read-only. Production steps go in the PR's post-merge runbook for a person.
-- Never merge a PR, never push to $INPUTS.base_branch or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open or touch a draft: only the orchestrator promotes.
+- Never merge a PR, never push to $INPUTS.base_branch or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open a draft, and never change the draft state of a PR you did not open: only the orchestrator promotes.
 - Never touch .env files or print a secret.
 - Never leave a background process behind.
 - Nobody is awake: where the agent guide wants confirmation, do not do it; write it in the PR body instead.

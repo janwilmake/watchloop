@@ -107,10 +107,10 @@ Each runtime maps its own configuration onto these settings:
 | `ALLOW_BACKLOG`     | `1` to fall to `Backlog` when `Todo` is empty (default `0`) |
 | `OWNER`             | tag identifying this instance on the forge; required when two orchestrators share one repo |
 | `FEEDBACK_SINCE`    | nothing older is read as feedback          |
-| `FEEDBACK_LOGINS`   | GitHub logins whose comments steer the loop; empty means every non-bot login |
-| `ADOPT_AUTHORS`     | GitHub logins whose PRs the loop looks after without owning them (2e) |
-| `ADOPT_SINCE`       | only their PRs created after this count (2e) |
-| `REQUIRED_CHECK`    | name prefix of a CI check that must be on the head commit, to prove the workflow ran (2c) |
+| `FEEDBACK_LOGINS`   | GitHub logins whose comments steer the loop; empty means the repo's owner, members and collaborators |
+| `ADOPT_AUTHORS`     | GitHub logins whose PRs the loop looks after without owning them (2e); empty = off |
+| `ADOPT_SINCE`       | ISO time; only PRs created after it are adopted (default empty: all) |
+| `REQUIRED_CHECK`    | name prefix of the check runs that prove the test workflow ran (2c; commit statuses never count). CI reads green only once every one of them has a result. A failed check or status that the base branch requires reads failing even before any proof check has finished |
 | `MERGE_LIST`        | the people who may order a merge, as the merge channel knows them (in the reference, by the email the chat has verified). Empty means the loop never merges |
 
 Fixed values: `TRACKER` Linear, through its MCP server · `FORGE` GitHub (`gh`) · `AGENT_GUIDE` your repo's
@@ -159,9 +159,10 @@ The units rely on a runtime that provides these:
 - **The log writer**, with the contract in `one-log-comment`. Every write
   to a PR goes through it.
 - **The spawner**, the only route to a coding agent. It appends the
-  standing rules to every prompt, adds the restack or adopted-PR text
-  after them for those two briefs (`briefs/standing-rules.md`), and
-  refuses a prompt that still holds one of the dispatcher's placeholders.
+  standing rules to every prompt, with the second rule a restack or
+  an adopted PR gets in place of the usual one
+  (`briefs/standing-rules.md`), and refuses a prompt that still holds
+  one of the dispatcher's placeholders.
 - **A fresh context for the reviewer.** The review agent shares nothing
   with the agent that wrote the code: not its session, not its notes.
 - **Fresh PR state before any promote, re-draft or merge.** Read the

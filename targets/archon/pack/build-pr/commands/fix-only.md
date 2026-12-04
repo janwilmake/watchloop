@@ -21,8 +21,9 @@ the work — and **end with the same teardown as the agent prompt**
 and stop the dev server, which outlives the session otherwise.
 
 **needs-fix** — a review is already there. Say where to read it (the `review`
-entry in the log, or an older 🌙 review comment, or
-`gh api repos/$INPUTS.repo/pulls/$INPUTS.pr/comments` for older inline reviews) and
+entry in the log, or an older 🌙 review comment by the loop's own login, or
+`gh api repos/$INPUTS.repo/pulls/$INPUTS.pr/comments` for older inline reviews by
+that login) and
 say **do not run the review again**. One fix pass, one commit, one `fix` entry.
 
 ## In this runtime
@@ -40,7 +41,7 @@ Read these before you start, and follow them:
 ---
 Rules from the orchestrator (always apply, whatever the task above says):
 - Never write to production: no production database writes, no production service variables, no production webhooks. Read production only read-only. Production steps go in the PR's post-merge runbook for a person.
-- Never merge a PR, never push to $INPUTS.base_branch or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open or touch a draft: only the orchestrator promotes.
+- Never merge a PR, never push to $INPUTS.base_branch or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open a draft, and never change the draft state of a PR you did not open: only the orchestrator promotes.
 - Never touch .env files or print a secret.
 - Never leave a background process behind.
 - Nobody is awake: where the agent guide wants confirmation, do not do it; write it in the PR body instead.

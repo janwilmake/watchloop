@@ -126,7 +126,7 @@ t "conflicting comes before needs-split"            conflicting-split.json 0 nee
 t "UNKNOWN mergeability waits, never needs-mergeable" mergeable-unknown.json 0 waiting false "mergeable UNKNOWN"
 t "UNKNOWN does not hold up a review"               mergeable-unknown-no-review.json 0 needs-review false "mergeable UNKNOWN"
 
-# --- CI red: a required check or status failed (as the fixed gate.sh): needs-mergeable ---
+# --- CI red: a required check or status failed (as the reference gate.sh): needs-mergeable ---
 t "CI red on a test shard"                          ci-red.json 0 needs-mergeable false "Test (shard 2/2) FAILURE"
 t "a failure nothing requires waits for a person"   ci-red-lint.json 0 waiting false "Lint FAILURE (not required: a person decides)"
 t "TIMED_OUT is red"                                ci-timed-out.json 0 needs-mergeable false "TIMED_OUT"

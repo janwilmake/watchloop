@@ -161,7 +161,7 @@ def ported_from_root(path, name):
     with open(path, encoding="utf-8") as f:
         if "(sha256 %s)" % base not in f.read():
             raise BuildError("lo-log.sh changed since %s was ported from it (sha256 %s): port the change "
-                             "into that copy, or ship lo-log.sh again once the fix stack has landed" % (name, base))
+                             "into that copy, and name the new checksum in its header" % (name, base))
 
 
 def read(rel):
@@ -216,8 +216,11 @@ def preamble(brief_rel):
 
 
 def standing_rules():
+    # The block every kind gets; a restack and an adopted PR, which no target
+    # runs (TARGETS.md), get another second rule.
     text = read("briefs/standing-rules.md")
-    m = re.search(r"The text it appends, word for word:\n\n```text\n(.*?)```", text, re.S)
+    m = re.search(r"The text it appends, word for word, for every kind but the two below:\n\n```text\n(.*?)```",
+                  text, re.S)
     if not m:
         raise BuildError("briefs/standing-rules.md: no appended text block")
     return m.group(1).strip() + "\n"
@@ -1428,11 +1431,8 @@ WARP_DAY_BUDGET = 5
 WARP_SETUP_HOSTS = ["archive.ubuntu.com", "security.ubuntu.com"]
 WARP_FOREMAN_HOSTS = ["api.github.com", "github.com"] + WARP_SETUP_HOSTS
 WARP_CLAIM_HOSTS = ["api.linear.app"] + WARP_SETUP_HOSTS
-# The log writer the factory ships: lo-log.sh as of the stack's last change to
-# lo-log.sh, 7d515ab, fix/trust-log-and-acks (#37); later branches do not touch
-# lo-log.sh. Ported while the stack has not landed. The build refuses when the
-# repository's lo-log.sh changes under it.
-WARP_LO_LOG = os.path.join(ROOT, "targets", "warp", "lo-log.sh")
+# The log writer the factory ships: the repository's own lo-log.sh, as it is.
+WARP_LO_LOG = os.path.join(ROOT, "lo-log.sh")
 # The tracker command for Linear, which every target ships or points at.
 TRACKER_LINEAR = os.path.join(ROOT, "targets", "shared", "tracker-linear")
 # The files copied into the skill as they are: pinned, because the factory
@@ -1576,7 +1576,6 @@ class Warp(Target):
                              "GitHub as; without it the factory would refuse every step")
         if self.set["credential_strategy"] not in ("CREATOR", "EXECUTOR"):
             raise BuildError("--set credential_strategy: CREATOR or EXECUTOR, not %r" % self.set["credential_strategy"])
-        ported_from_root(WARP_LO_LOG, "targets/warp/lo-log.sh")
         if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", self.set["repo"]):
             raise BuildError("--set repo: owner/name, not %r" % self.set["repo"])
         base = self.set["base_branch"]
@@ -2596,7 +2595,8 @@ GHAW_LO_LOG = os.path.join(ROOT, "targets", "gh-aw", "src", "lo-log.sh")
 GHAW_SCRIPTS = [
     ("classify-draft.sh", os.path.join(ROOT, "checks", "classify-draft.sh")),
     ("pr-gate.sh", GATE_SRC),
-    # The reference's lo-log.sh with the trust fix (src/lo-log.sh says which).
+    # Its own port of the reference's lo-log.sh for Actions (src/lo-log.sh says
+    # what differs).
     ("lo-log.sh", GHAW_LO_LOG),
     ("tracker-linear", TRACKER_LINEAR),
 ]

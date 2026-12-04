@@ -45,10 +45,10 @@ else: no features, no bug fixes.
 * Name every branch bottom to top with its PR number and `behind` count.
 * **Rebase the layers onto each other only, not onto the trunk.**
 * Force-pushing the layers is expected and is the point — say so, or an agent
-  that read the standing rules will refuse.
+  that read the other prompts will refuse.
   <!-- added for portability, not in the reference --> The spawner
-  appends the restack exception after the standing rules
-  (`standing-rules.md`).
+  gives a restack its own second standing rule, which allows this
+  force-push and no other (`standing-rules.md`).
 * **Verify with numbers**: `behind_by` 0 for every layer, every PR still open and
   still out of draft.
 * **Resolving a conflict**: it is a lower layer's fix-pass commit against what a
@@ -72,6 +72,9 @@ it is the only thing to fix.
   named.
 * Re-run the `AGENT_GUIDE` checks, push, then write a `merge` (or `ci`) entry:
   what conflicted, how it was resolved, what CI said.
+* When the red check is one no code change can clear (a deployment status in
+  ERROR, a manual approval, a CLA), change nothing and push nothing: write a
+  `ci` entry that starts `no code fix:` and names the check and who can clear it.
 
 A conflicted PR shows **no CI at all** rather than red CI — fix the conflict
 first and let CI run afterwards.
