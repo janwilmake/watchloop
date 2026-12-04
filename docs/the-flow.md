@@ -240,8 +240,9 @@ a runtime must also classify on a schedule. A client who comments steers
 nothing. Setting `LO_FEEDBACK_LOGINS` replaces the default group, so list
 everyone who should count; without it, the gate and `pr-gate.sh` count the
 comments the group left out. On gh-aw a comment goes through the router, so
-a PR it holds as `needs-human` (a finished split, an edited log) answers no
-comment until a person acts (TARGETS.md, "trigger: a comment").
+the loop answers no comment on a PR the router holds as `needs-human` (a
+finished split, an edited log, a log whose edit history was not read whole)
+until a person acts (TARGETS.md, "trigger: a comment").
 
 **Where.** 2a in `one-log-comment/SKILL.md`; `JQ_FEEDBACK`, byte for byte
 the same in `classify-draft.sh` and `pr-gate.sh`.
