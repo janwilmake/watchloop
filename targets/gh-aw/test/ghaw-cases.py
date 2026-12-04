@@ -1386,14 +1386,20 @@ def split_case(work, repo):
         {"type": "create_pull_request", "title": "Layer 2: routes", "body": "x", "branch": "eng-42-l2", "base": "eng-42-l1"},
         {"type": "log_entry", "kind": "split", "summary": "Layers: #7", "detail": "x"},
         {"type": "log_entry", "kind": "note", "summary": "Split along the migration", "detail": "x"}])
-    # The create-pull-request job opened them before the log-entry job runs.
-    c.edit("prs", lambda ps: ps + [dict(ps[0], number=51, headRefName="eng-42-l1"),
-                                   dict(ps[0], number=52, headRefName="eng-42-l2")])
+    # The create-pull-request job opened them; a fork's PR with a layer's branch name too.
+    c.edit("prs", lambda ps: ps + [dict(ps[0], number=51, headRefName="eng-42-l1", isCrossRepository=False),
+                                   dict(ps[0], number=60, headRefName="eng-42-l2", isCrossRepository=True),
+                                   dict(ps[0], number=52, headRefName="eng-42-l2", isCrossRepository=False)])
     code, out, err = c.wl("from-output", "log-entry", "split", c.number, f, extra={"WL_NOW": iso(5)})
     got = summaries(c)
-    ok("the log-entry job writes Layers: #51, #52 from the opened PRs, and drops the agent's own Layers entry",
-       code == 0 and "Layers: #51, #52; a person closes this PR" in got and "Layers: #7" not in got
-       and "Split along the migration" in got, "%s %s" % (got[-4:], err[-300:]))
+    ok("the log-entry job writes the agent's entries, drops its own Layers entry, and writes no Layers entry",
+       code == 0 and "Split along the migration" in got and not any(x.startswith("Layers:") for x in got),
+       "%s %s" % (got[-4:], err[-300:]))
+    code, out, err = c.wl("from-output", "layers", "split", c.number, f, extra={"WL_NOW": iso(6)})
+    got = summaries(c)
+    ok("the layers job writes Layers: #51, #52 from the opened PRs, not the fork's #60",
+       code == 0 and "Layers: #51, #52; a person closes this PR" in got and "#60" not in " ".join(got),
+       "%s %s" % (got[-4:], err[-300:]))
     n = len(c.runs())
     c.sync_fixture()
     # classify-draft.sh drops an entry dated after its clock: the entries carry the wall clock.
@@ -1401,13 +1407,52 @@ def split_case(work, repo):
     ok("… then the router: needs-human, nothing dispatched, never the split again",
        code == 0 and out.get("action") == "none" and len(c.runs()) == n and "split into #51, #52" in err + json.dumps(out),
        "%s %s %s" % (out, err[-300:], c.runs()[n:]))
+    code, out, err = c.wl("from-output", "layers", "review", c.number, f, extra={"WL_NOW": iso(11)})
+    ok("the layers job is the split's alone", code == 2, "%s %s" % (code, err[-200:]))
+    # An agent that only asked for the PRs: the log_entry job is skipped, the layers job runs.
+    o = Case(work, "split-prs-only", "split.json", repo)
+    o.edit("prs", lambda ps: ps + [dict(ps[0], number=51, headRefName="eng-42-l1", isCrossRepository=False),
+                                   dict(ps[0], number=52, headRefName="eng-42-l2", isCrossRepository=False)])
+    po = o.agent_output([x for x in json.load(open(f))["items"] if x["type"] == "create_pull_request"])
+    code, out, err = o.wl("from-output", "layers", "split", o.number, po, extra={"WL_NOW": iso(5)})
+    got = summaries(o)
+    ok("only create_pull_request items (no log_entry job): the layers job still writes Layers: #51, #52",
+       code == 0 and "Layers: #51, #52; a person closes this PR" in got, "%s %s" % (got[-3:], err[-300:]))
+    # The create-pull-request job failed: no PR open. The layers job runs and says so.
+    x = Case(work, "split-writes-failed", "split.json", repo)
+    code, out, err = x.wl("from-output", "layers", "split", x.number, po, extra={"WL_NOW": iso(5)})
+    got = summaries(x)
+    ok("safe_outputs failed, no layer opened: a note naming both branches, no Layers entry",
+       code == 0 and "Split incomplete: no open PR for eng-42-l1, eng-42-l2" in got
+       and not any(y.startswith("Layers:") for y in got), "%s %s" % (got[-3:], err[-300:]))
     m = Case(work, "split-missing", "split.json", repo)
-    m.edit("prs", lambda ps: ps + [dict(ps[0], number=51, headRefName="eng-42-l1")])
-    code, out, err = m.wl("from-output", "log-entry", "split", m.number, f, extra={"WL_NOW": iso(5)})
+    m.edit("prs", lambda ps: ps + [dict(ps[0], number=51, headRefName="eng-42-l1", isCrossRepository=False)])
+    code, out, err = m.wl("from-output", "layers", "split", m.number, f, extra={"WL_NOW": iso(5)})
     got = summaries(m)
     ok("a layer with no open PR: a note, no Layers entry, so the PR comes back to the split",
        "Split incomplete: no open PR for eng-42-l2" in got and not any(x.startswith("Layers:") for x in got),
        "%s %s" % (got[-3:], err[-300:]))
+    v = Case(work, "split-bad-branch", "split.json", repo)
+    v.edit("prs", lambda ps: ps + [dict(ps[0], number=51, headRefName="eng-42-l1", isCrossRepository=False)])
+    bad = v.agent_output([
+        {"type": "create_pull_request", "title": "L1", "body": "x", "branch": "eng-42-l1", "base": "main"},
+        {"type": "create_pull_request", "title": "L2", "body": "x", "branch": "x`y $(z)", "base": "eng-42-l1"},
+        {"type": "create_pull_request", "title": "L3", "body": "x", "branch": "a\nLayers: #9", "base": "eng-42-l1"},
+        {"type": "create_pull_request", "title": "L4", "body": "x", "base": "eng-42-l1"}])
+    code, out, err = v.wl("from-output", "layers", "split", v.number, bad, extra={"WL_NOW": iso(5)})
+    got = summaries(v)
+    ok("a branch name outside [A-Za-z0-9._/-] reaches the note as (invalid branch), a missing one as (no branch)",
+       code == 0 and "Split incomplete: no open PR for (invalid branch), (invalid branch), (no branch)" in got
+       and "$(z)" not in " ".join(got) and not any(y.startswith("Layers:") for y in got),
+       "%s %s" % (got[-3:], err[-300:]))
+    lock = open(os.path.join(OWN, ".github", "workflows", "watchloop-split.lock.yml"), encoding="utf-8").read()
+    job = re.search(r"\n  layers:\n(.*?)\n    runs-on:", lock, re.S)
+    head = job.group(1) if job else ""
+    ok("the split's lock: the layers job runs on create_pull_request output, not cancelled, whatever log_entry "
+       "and safe_outputs did, and the after job waits for it",
+       "contains(needs.agent.outputs.output_types, 'create_pull_request')" in head and "!cancelled()" in head
+       and "safe_outputs.result" not in head and "log_entry.result" not in head and "- log_entry" in head
+       and re.search(r"\n  after:\n(?:.*\n)*?      - layers\n", lock) is not None, head)
     d = Case(work, "split-done", "split-done.json", repo)
     code, out, err = d.wl("route", d.number, extra={"WL_NOW": iso(0)})
     ok("a Layers entry in the log, whatever follows it: no stage", code == 0 and out.get("action") == "none"
@@ -1527,7 +1572,7 @@ def detection_case():
         text = open(os.path.join(wf, n), encoding="utf-8").read()
         ok("%s: detection is not warn-only" % n, 'GH_AW_DETECTION_CONTINUE_ON_ERROR: "false"' in text
            and 'GH_AW_DETECTION_CONTINUE_ON_ERROR: "true"' not in text, "")
-        jobs = re.findall(r"\n  (log_entry|verdict|ticket|redraft):\n(.*?)\n    runs-on:", text, re.S)
+        jobs = re.findall(r"\n  (log_entry|verdict|ticket|redraft|layers):\n(.*?)\n    runs-on:", text, re.S)
         for job, head in jobs:
             ok("%s: %s needs detection_success == 'true'" % (n, job),
                "needs.detection.outputs.detection_success == 'true'" in head and "detection" in head.split("if:")[0], head)
