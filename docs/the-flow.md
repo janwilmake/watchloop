@@ -34,10 +34,13 @@ flow one source.
 ## 1. A person decides every merge
 
 **What.** No stage merges, closes or approves a PR. The reference merges
-only when a person on its merge list (`LO_SLACK_MERGE_EMAILS`) names the PR
-in Slack. Its one standing order: fixing a small break of the base branch
-build. In the core, "merge it" in a PR comment only gets an answer that
-points to the merge channel.
+only when a person on its merge list (`LO_SLACK_MERGE_EMAILS`, or the people
+the permissions file allows) names the PR in Slack. A merge into the default
+branch needs a production order: an explicit one, naming the PR, from a
+person in `LO_SLACK_PROD_EMAILS`. One standing order is the exception: the
+loop merges the fix of a small break of the base branch build without a
+per-PR order (`SKILL.md` 2s). In the core, "merge it" in a PR comment only
+gets an answer that points to the merge channel.
 
 **Why.** Author and reviewer are one model, so "no blockers left" is
 evidence of care, not proof. The agents post as the person's GitHub login,
@@ -53,9 +56,10 @@ they never merge.
 
 **What.** A merge is `gh pr merge --merge`: no squash, rebase, `--admin` or
 `--delete-branch`. A conflict is solved by merging the base in, never by a
-rebase or force-push. The loop never merges into the default branch, and the
-router skips release PRs (from the trunk, `LO_BASE`, or into the default
-branch when that is not the trunk).
+rebase or force-push. The core never merges into the default branch. The
+reference does so only on an explicit production order from a person in
+`LO_SLACK_PROD_EMAILS`. The router skips release PRs (from the trunk,
+`LO_BASE`, or into the default branch when that is not the trunk).
 
 **Why.** A rebase rewrites what an open PR, its log entries (each names a
 sha) and the layers above it point at.
@@ -72,10 +76,10 @@ five draft gates: a `review` entry in the log newer than any `rework`
 entry, a `fix` entry after that review, a screenshot when a user can see
 the change, no conflict, and green CI on the head, including a named check
 that proves CI ran. The router adds a few more, such as no unanswered
-comment and no unpromoted layer below. Agents
-never promote; the loop does, only while the head is still the commit the
-router judged. In the reference, a promoted PR that breaks goes back to
-draft; the targets leave it promoted.
+comment and no unpromoted layer below. Agents never change the draft
+state: the loop promotes, only while the head is still the commit the
+router judged, and re-drafts before a rework. In the reference, a promoted
+PR that breaks goes back to draft; the targets leave it promoted.
 
 **Why.** A draft means "the loop is still on it", a ready PR "a person must
 look".
@@ -186,9 +190,11 @@ work. Trust by login stops a stranger on a public repo from steering an
 agent.
 
 **Cost.** The window closes with no event, so a runtime must also classify
-on a schedule. Anyone outside the owner, members and collaborators, such
-as a client who comments, steers nothing until `LO_FEEDBACK_LOGINS` names
-them; the gate's notes line counts the comments it left out.
+on a schedule. Anyone outside the repo's owners, members and collaborators,
+such as a client who comments, steers nothing. Setting `LO_FEEDBACK_LOGINS`
+replaces that group, so list everyone who should count. Without it, the
+gate's notes line counts the comments the group left out, and in the
+targets `pr-gate.sh` says the same in the run's log.
 
 **Where.** `JQ_FEEDBACK`, byte for byte the same in `classify-draft.sh` and
 `pr-gate.sh`; `checks/test/feedback-cross.py`.
@@ -252,11 +258,14 @@ comment (Warp), a concurrency group (gh-aw).
 
 **What.** Every coding agent starts through one spawner, which appends the
 standing rules: never write to production, merge, push to the base branch,
-force-push or touch `.env`, and leave no background process. Coding agents
-get no web fetch, web search or customer send. Two tasks get their own
-second rule in place of the usual one: a restack may force-push its stack's
-layers, and the agent on a person's adopted PR leaves its draft state as it
-found it.
+force-push, change the draft state of a PR the agent did not open, or touch
+`.env`, and leave no background process. Coding agents get no web fetch, web
+search or customer send. Two tasks get their own second rule in place of
+the usual one: a restack may force-push its stack's layers, and the agent
+on a person's adopted PR leaves its draft state as it found it. The targets
+append the rules to every stage, the steward's too, so the re-draft before
+a rework is a step with no model, as in the reference's tick, and no prompt
+asks an agent for it.
 
 **Why.** No single prompt should widen what an agent may do. A ticket may
 carry a customer's words.
@@ -287,12 +296,13 @@ three files' sha256, so any change there stops the extraction.
 
 ## 15. One source, extracted rather than rewritten
 
-**What.** Each flow has one source: its `SKILL.md`, plus the spawner and the
-customer README for a few passages. `tools/extract-core` cuts the core out
-by anchor text and marks text the reference lacks. Every source line must be
-core or runtime, so a new rule forces a choice. `flows/build/flow.yaml` is
-the build flow as data; `tools/build-target` makes each target from it, and
-`tools/check-core` fails when anything generated is stale.
+**What.** Each flow has one source: its `SKILL.md`, plus the spawner, the log
+writer and the customer README for a few passages. `tools/extract-core` cuts
+the core out by anchor text and marks text the reference lacks. Every
+source line must be core or runtime, so a new rule forces a choice.
+`flows/build/flow.yaml` is the build flow as data; `tools/build-target`
+makes each target from it, and `tools/check-core` fails when anything
+generated is stale.
 
 **Why.** Two copies of a rule drift.
 
@@ -331,7 +341,7 @@ What ran:
 - **gh-aw has never run on GitHub.** `gh aw compile` and actionlint pass.
 - **CI** (`.github/workflows/ci.yml`) runs the offline suites and the
   customer-watch tests. Its first runs, on PR #43, passed. It runs no
-  target.
+  target on its runtime.
 
 These offline tests show that the code agrees with itself and with recorded
 replies, not that the runtimes behave as their docs say.
