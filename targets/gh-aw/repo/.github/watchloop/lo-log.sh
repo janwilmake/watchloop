@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # Ported copy, for targets/gh-aw: the repository's lo-log.sh
-# (sha256 addb5110cabf3e6099d2c929c26bb8faa07d19deb2620ec7e103920e82809947)
-# with the trust fix as of the stack's last change to lo-log.sh: 7d515ab,
-# fix/trust-log-and-acks (#37); later branches do not touch lo-log.sh. It
-# writes only into the log comment of the loop's own login, never into a
-# comment someone else posted with the log header, and it escapes `<!--` in
-# what an entry quotes so a quoted marker cannot read as one. tools/build-target
-# refuses to build when the repository's lo-log.sh no longer has that checksum:
-# port the change here, or, once the stack has landed, ship the repository's.
+# (sha256 1b167c8f4c395da2e280f5d4e57b72cf05577b7b462b73405bb9992b1aa3abd7),
+# which carries the trust fix (#37). It writes only into the log comment of
+# the loop's own login, never into a comment someone else posted with the log
+# header, and it escapes `<!--` in what an entry quotes so a quoted marker
+# cannot read as one. tools/build-target refuses to build when the
+# repository's lo-log.sh no longer has that checksum: port the change here.
 # Changes for Actions, where several jobs write one comment:
 #   - the login comes from LO_GH_LOGIN only (no `gh api user`, no cache
 #     under ~/.claude);

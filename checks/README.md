@@ -13,12 +13,9 @@ LO_BASE=dev LO_OWNER=night LO_REQUIRED_CHECK="Test (shard" LO_LOG_AUTHORS=acme-d
 
 It applies the draft gates of `SKILL.md` 2c to one PR, plus the one part of 2a
 that has to come first: a person's comment that nobody answered. **`ready`
-means "the local loop would promote this".** It agrees with the reference as
-fixed on the branch `fix/feedback-window`, the top of the fixed stack
-(`fix/gate-base-ci`, `fix/gate-ci-reading`, `fix/trust-log-and-acks`,
-`fix/feedback-coverage`, `fix/skill-log-entries`, `fix/spawn-guard`,
-`fix/feedback-window`). The script's header holds the exact rules and marks
-each place it still differs (DEVIATION). This page covers how to call it.
+means "the local loop would promote this".** It agrees with the reference on
+`main`, where the fix stack (#35 to #42) landed. The script's header holds
+the exact rules and marks each place it still differs (DEVIATION). This page covers how to call it.
 
 It writes no file: every reply stays in memory. Two runs on one PR at the same
 moment share nothing, and there is nothing to clean up.
@@ -97,8 +94,7 @@ not built yet.
   The verdict is a snapshot. Some changes come with no event: `mergeable`
   leaving UNKNOWN, the 14-day feedback window closing, and anything written
   with an Actions `GITHUB_TOKEN` (see the gh-aw notes below).
-- **The log writer follows the fixed `lo-log.sh`** (branch
-  `fix/feedback-window`):
+- **The log writer follows the reference `lo-log.sh`** on `main`:
   - It writes only into a header comment whose author is its own login, and
     creates its own when there is none, even when someone else posted a
     comment with the header first. It never edits another login's comment. The
@@ -338,8 +334,8 @@ An empty value means the default, never "off".
 | `LO_BASE` | the repo's default branch | The loop's trunk. A PR from it is a release PR. While the trunk is not the default branch, a PR into the default branch is also a release PR. Both are skipped. When the trunk *is* the default branch, a hotfix into it is classified like any draft (gate.sh drops anything into the literal `main`). |
 | `LO_REQUIRED_CHECK` | `LO_CI_PROOF`, else `Test (shard` | Proof that CI ran: a successful check run whose name starts with this. Runs with this prefix also count as required (red sends an agent). `:required` means each context the base branch's rules require. |
 | `LO_OWNER` | none (bare `🌙`) | The loop's tag, as in `lo-log.sh`. It must match the body marker and the log markers. |
-| `LO_LOG_AUTHORS` | `LO_GH_LOGIN`, else the token's login (`gh api user`) | Comma-separated logins that open the loop's PRs and write their log; only their comments, acks and PRs count. `name[bot]` or `app/name` (the fixed gate.sh's spelling) is the App bot, and a plain `name` is a user. Case is ignored. |
-| `LO_FEEDBACK_LOGINS` | the repo's owner, members and collaborators (author association, as the fixed gate.sh) | Comma-separated logins whose comments and reviews need an answer. A comment with 🌙 counts too, unless a `LO_LOG_AUTHORS` login wrote it. |
+| `LO_LOG_AUTHORS` | `LO_GH_LOGIN`, else the token's login (`gh api user`) | Comma-separated logins that open the loop's PRs and write their log; only their comments, acks and PRs count. `name[bot]` or `app/name` (the reference gate.sh's spelling) is the App bot, and a plain `name` is a user. Case is ignored. |
+| `LO_FEEDBACK_LOGINS` | the repo's owner, members and collaborators (author association, as the reference gate.sh) | Comma-separated logins whose comments and reviews need an answer. A comment with 🌙 counts too, unless a `LO_LOG_AUTHORS` login wrote it. |
 | `LO_FEEDBACK_SINCE` | `2026-08-18T17:00:00Z` | Comments and reviews older than this, or older than 14 days, need no answer. |
 | `LO_UI_PATHS` | routes, components, pages, views, templates, layouts, ui and styles folders, plus markup and style files and images under `public/` or `static/` | A jq regex. A changed path that matches is user-visible. Set it for your stack. |
 | `LO_UI_EXCLUDE` | `.server` files and folders, tests, specs, stories, `__tests__`, `__mocks__`, `.d.ts`, and API routes | A jq regex. A matching path is never user-visible. `^$` excludes nothing. |
@@ -365,7 +361,7 @@ branch's rules name it.
 
 | | rule | decides |
 | --- | --- | --- |
-| red | A required run COMPLETED as FAILURE, TIMED_OUT or STARTUP_FAILURE, or a required status FAILURE or ERROR. It counts at once, while other runs still go, as in the fixed gate.sh. After two `ci` entries at the same head, or one that starts `no code fix:`, it is `needs-human` (`SKILL.md` 2b). | `needs-mergeable` |
+| red | A required run COMPLETED as FAILURE, TIMED_OUT or STARTUP_FAILURE, or a required status FAILURE or ERROR. It counts at once, while other runs still go, as in the reference gate.sh. After two `ci` entries at the same head, or one that starts `no code fix:`, it is `needs-human` (`SKILL.md` 2b). | `needs-mergeable` |
 | green | `SKILL.md` 2c: all of these hold. | `ready` |
 | | • Every judged run is COMPLETED with SUCCESS, NEUTRAL or SKIPPED. | |
 | | • Every commit status is SUCCESS. | |
@@ -378,11 +374,11 @@ branch's rules name it.
 | | • CANCELLED or STALE (a person re-runs it); | |
 | | • a proof check that only SKIPPED (a path filter: name a check that always runs). | |
 
-**DEVIATION:** the fixed gate.sh also reads a failure nothing requires as
+**DEVIATION:** the reference gate.sh also reads a failure nothing requires as
 failing, once a proof check finished. The check waits for a person there
 instead.
 
-**DEVIATION:** the fixed gate.sh keeps the latest run per (name, workflow
+**DEVIATION:** the reference gate.sh keeps the latest run per (name, workflow
 name, event). The check keeps the newest suite per (app, workflow id, event),
 so a job that the newest workflow run skipped is not judged by an older run of
 it. As a safety net, a failing rollup that no judged run explains waits.
@@ -410,12 +406,12 @@ The reference `SKILL.md` does not teach these yet. A runtime's prompts must:
   could not be read whole holds the PR as well, and one that cannot be read at
   all is `unknown`. The reference does not look at who edited its log.
 
-**Feedback**, as the fixed gate.sh counts it: a review that requests changes,
+**Feedback**, as the reference gate.sh counts it: a review that requests changes,
 has only inline comments or only an image, and a comment or review of the
 loop's login whose 🌙 is only in quoted lines. **DEVIATION:** the check also
 counts an acked comment edited after its ack, does not take a 🌙 that is only
 in fenced code or another HTML comment as the loop's own, and does not count a
-minimized comment. The fixed gate.sh does none of these.
+minimized comment. The reference gate.sh does none of these.
 
 ### Tests
 

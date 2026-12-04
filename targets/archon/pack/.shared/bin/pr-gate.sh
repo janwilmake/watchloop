@@ -152,8 +152,8 @@ stuck_file() {
 key() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 
 # --- the feedback rule: byte for byte the same in checks/classify-draft.sh and checks/pr-gate.sh ---
-# What needs an answer, as the reference gate.sh fixed on fix/feedback-coverage
-# (75cd038) and fix/trust-log-and-acks (7d515ab). Each script turns what it
+# What needs an answer, as the reference gate.sh on main reads it (the fix
+# stack, #35 to #42, landed there). Each script turns what it
 # read (GraphQL in classify-draft.sh, REST in pr-gate.sh) into items
 #   {kind: "comment"|"review", id, login, key, bot, assoc, body, at, edited,
 #    state, lines, line_bodies}

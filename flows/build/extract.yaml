@@ -111,9 +111,17 @@ units:
       - from: 'One agent writes the code and stops. A second agent, in a fresh context,'
         to: 'stays one until it earns its way out. The loop merges a PR only when a person on'
       - from: '| `.env`                | called              | is'
+        to: '| `LO_PREFIX`           | `TICKET_PREFIX`     |'
+      - from: '| `LO_TIER1` `LO_TIER2` |'
         to: '| `LO_OWNER`            | `OWNER`             | tag identifying this instance on the forge'
+        join: tight
       - from: '| `LO_FEEDBACK_SINCE`   | `FEEDBACK_SINCE`'
         to: '| `LO_FEEDBACK_LOGINS`  | `FEEDBACK_LOGINS`'
+        join: tight
+      - from: '| `LO_ADOPT_AUTHORS`    |'
+        to: '| `LO_ADOPT_SINCE`      |'
+        join: tight
+      - line: '| `LO_CI_PROOF`         |'
         join: tight
       - from: 'Fixed: `TRACKER` Linear MCP · `FORGE` GitHub (`gh`)'
         to: 'never write · `QUEUE_CACHE` / `WORK_CACHE`'
@@ -145,9 +153,10 @@ units:
           - **The log writer**, with the contract in `one-log-comment`. Every write
             to a PR goes through it.
           - **The spawner**, the only route to a coding agent. It appends the
-            standing rules to every prompt, adds the restack or adopted-PR text
-            after them for those two briefs (`briefs/standing-rules.md`), and
-            refuses a prompt that still holds one of the dispatcher's placeholders.
+            standing rules to every prompt, with the second rule a restack or
+            an adopted PR gets in place of the usual one
+            (`briefs/standing-rules.md`), and refuses a prompt that still holds
+            one of the dispatcher's placeholders.
           - **A fresh context for the reviewer.** The review agent shares nothing
             with the agent that wrote the code: not its session, not its notes.
           - **Fresh PR state before any promote, re-draft or merge.** Read the
@@ -218,7 +227,7 @@ units:
         line: 'sha=$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid | cut -c1-7)'
         join: tight
       - source: lo-log.sh
-        from: 'marker = f"<!-- {tag} entry kind={kind} at={now.strftime(''%Y-%m-%dT%H:%M:%SZ'')} sha={sha}"'
+        from: 'marker = f"<!-- {tag} entry kind={kind} at={at} sha={sha}"'
         to: 'entry = f"{marker}\n<details>\n\n<summary>{line}</summary>\n\n{detail}\n\n</details>\n"'
         join: tight
       - source: lo-log.sh
@@ -239,26 +248,34 @@ units:
           its gate; this restates the gate's rule, and every runtime must find
           the same set:
 
-          - **Where:** on a PR whose body carries the marker. Talk between
-            people on their own PRs is not an instruction to the loop.
+          - **Where:** on one of the loop's own PRs: its body carries the
+            marker, the loop's own login opened it, and its branch is in this
+            repository, not a fork. Talk between people on their own PRs is not
+            an instruction to the loop, and neither is a marker pasted into
+            somebody else's PR.
           - **What:** a PR comment, on an open, merged or closed PR; or a
-            submitted review with a body, on an open or merged PR.
+            submitted review on an open or merged PR that has a body, requests
+            changes, or carries line comments. An approval with an empty body
+            is not feedback.
           - **When:** created in the last 14 days, and not before
             `FEEDBACK_SINCE`.
           - **Who:** a person. A bot's comment does not count, and neither does
-            the loop's own: every comment the loop writes carries `🌙`, so a
-            comment with `🌙` in its body is never a person's. The loop may post
-            through the same login as a person, so the marker tells them apart,
-            not the author. When `FEEDBACK_LOGINS` is set, only those logins
-            count.
-          - **Answered:** when a `🌙` comment on the same PR carries
-            `ack:<its id>`, as the `human` entry's marker does. Look for the ack
-            in that PR's own comments, not in a page of the repo's newest
+            the loop's own: a comment by the loop's own login that carries `🌙`
+            outside a quote (a line that starts with `>`). The loop may post
+            through the same login as a person, so the marker tells them apart;
+            a `🌙` by another login, or one inside a quote, is still a person
+            talking. When `FEEDBACK_LOGINS` is set, only those logins count;
+            when it is empty, only the repository's owner, members and
+            collaborators (GitHub's author association) count. Say how many
+            comments on the loop's open PRs were left out for that, so a
+            teammate whose membership the token cannot see is noticed.
+          - **Answered:** when the loop's log on the same PR holds an entry
+            whose marker line carries `ack:<its id>`: a line that starts with
+            `<!-- 🌙 lo:<OWNER> entry`, this instance's own tag, in a comment by
+            the loop's own login, with the whole id (`ack:100` does not answer
+            comment 10). An `ack:` anywhere else is quoted text. Look for the
+            ack in that PR's own comments, not in a page of the repo's newest
             comments, where a busy day pushes it out of sight.
-
-          **Known issue in the reference.** Its gate never reads review
-          comments on a line of the diff, and it skips a review whose body is
-          empty. So a review made only of line comments goes unanswered.
       # Added for portability, not in the reference: the reference takes merge
       # orders on another channel only, so its 2a never weighs one.
       - text: |
@@ -269,7 +286,7 @@ units:
           that says merges are ordered on the merge channel
           (`draft-means-something`, "Merge on a person's order"), and nothing
           else: do not re-draft the PR, do not start a rework, do not merge.
-      - from: 'Take entries oldest first. Read the body with'
+      - from: 'Take PRs oldest entry first, and read **every** entry of one PR before acting'
         to: 'it already opened under `Already ticketed:`. Link those and create nothing. Then'
       - line: 'search anyway:'
         match: whole
@@ -282,7 +299,7 @@ units:
       - from: '**Every ticket has a project.** `lo-usage.sh` books an agent''s cost on the'
         to: 'rest. Never leave the project empty, and never create a project for one ticket.'
       - from: '**The `invalid` label**, per PR it names'
-        to: 'the ticket, and a rerun without them earns the same label again.'
+        to: 'the reworked PR back through review in 2c.'
 
   - path: skills/draft-means-something/SKILL.md
     name: draft-means-something
@@ -298,26 +315,12 @@ units:
       PR would fight the first.
     chunks:
       - from: '#### 2b — De-gate'
-        to: 'file and whose work it fights.'
+        to: 'else pushed gets two. An agent that pushes nothing ends the head''s tries.'
       - from: '#### 2b2 — Solve every conflict'
         to: 'merge, close or retitle). A promoted PR goes through 2b as well, so it is'
       - line: 're-drafted first.'
         match: whole
         join: tight
-      # Added for portability, not in the reference. The rule
-      # above is the reference's and stays; the note says what it lets through.
-      - text: |
-          <!-- added for portability, not in the reference -->
-          **Known issues in the reference.** This file keeps the reference's
-          rules as they are. Two of them let a PR through too early:
-
-          - The conflict fix above writes a `fix` entry, and 2c's second gate
-            is "a `fix` entry after" the `review` entry. So a reviewed draft
-            that conflicts before its fix pass can pass that gate on the
-            conflict fix alone, with the review's blockers still open.
-          - A `rework` or `merge` entry after the last `fix` does not reset
-            2c's gates. So a reworked PR is promoted again on its old review
-            and fix, and the reworked code is never reviewed.
       - from: '#### 2c — Finish the drafts'
         to: '**promoted**. That item is already in the body''s **Needs human verification**'
       - line: 'title, so the promotion writes nothing.'
@@ -338,19 +341,38 @@ units:
           SKILL.md leaves these readings to its gate. This restates the gate's
           rules, so every runtime sees the same work.
 
-          - **CI on the head commit.** A check counts only once it has a
-            result. A check still queued or running (an empty conclusion), a
-            `CANCELLED` run and a `SKIPPED` or `NEUTRAL` one give no result. A
-            push cancels the runs in flight and starts new ones under the same
-            names, so `CANCELLED` is "no result yet", never "failed". CI has
-            not run when `REQUIRED_CHECK` has no result yet, whatever the other
-            checks say. Otherwise it is failing when a check with a result is
-            not `SUCCESS`, and green when none is.
+          - **CI on the head commit.** Only the latest run of each check
+            counts, a check being its name, its workflow and its event: a
+            re-run leaves the older run beside the new one. A run counts only
+            once it has a result. A run still queued or running (an empty
+            conclusion), a `CANCELLED` run and a `SKIPPED` or `NEUTRAL` one give
+            no result. A push cancels the runs in flight and starts new ones
+            under the same names, so `CANCELLED` is "no result yet", never
+            "failed". Then, the first that applies:
+            1. **Failing** when a check the base branch requires has a result
+               other than `SUCCESS`, or a commit status it requires is
+               `FAILURE` or `ERROR`, whether or not any test has run.
+            2. **Not run** when no `REQUIRED_CHECK` check has a result yet.
+            3. **Failing** when any other check with a result is not
+               `SUCCESS`.
+            4. **Not run** while a `REQUIRED_CHECK` check is still queued or
+               running, or its latest run was cancelled: one finished shard of
+               several proves nothing.
+            5. **Green** otherwise.
+
+            A failure nobody requires never reads failing before a
+            `REQUIRED_CHECK` check has a result, so no agent is sent after a
+            red that no code change can fix. When the latest run of a
+            `REQUIRED_CHECK` check was cancelled and none still runs, nothing
+            will re-run it: the draft waits at not run, and the runtime tells
+            the user that CI stalled on it.
           - **Where this reading applies.** It decides "failing" wherever a
             unit says CI is failing or red: the re-draft of 2b, needs-mergeable
-            in 2c, and an adopted PR's `ci` need in 2e. Promotion (2c) has its
-            own, stricter rule: every non-skipped check `SUCCESS`, with
-            `REQUIRED_CHECK` present.
+            in 2c, and an adopted PR's `ci` need in 2e. A red check that has
+            had its two CI-fix tries on the head gets no more (2b). Promotion
+            (2c) has its own, stricter rule: the latest run of every
+            non-skipped check `SUCCESS`, no failed required commit status, and
+            every `REQUIRED_CHECK` check finished with a result.
           - **A stack layer is behind** when GitHub's compare of its base and
             its head (`compare/<base>...<head>`) reports `behind_by` above 0.
             `mergeable` stays `MERGEABLE` then, because being behind is not a
@@ -367,6 +389,9 @@ units:
         to: '* The merge and the CI fix are the same as **needs-mergeable**: merge the base,'
       - line: '  never rebase, never force-push.'
         match: whole
+        join: tight
+      - from: '* A required check that no code change can fix (a CLA status, a manual'
+        to: '  too. Say in the Step 5 report which check holds the PR and who can clear it.'
         join: tight
       # The merge checks sit in SKILL.md's Slack step (2s). The channel rule
       # and the pending order are added; the standing order for a broken
@@ -401,7 +426,7 @@ units:
           without a reply, and a pending order with it.
       - from: '**A merge order.** A person in `SLACK_MERGE_EMAILS` may order a merge in Slack.'
         to: '`AGENT_GUIDE` says for a merged PR.'
-      - from: '5. **Reply in the thread**: merged or not, the merge commit, and the PR''s'
+      - from: '5. **Reply in the thread**: merged or not, the merge commit, the body''s'
         to: '   production half is never run by the loop.'
         join: tight
       - from: 'A merge moves the base branch, so other open PRs can start to conflict. That is'
@@ -417,6 +442,8 @@ units:
       settings, words and step labels it uses are under Terms at the end.
     chunks:
       - line: '#### 2d — Start a new ticket'
+      - from: 'Only when every kind above it in the Step 2 order has nothing left to'
+        to: 'tries (2b), an adopted PR held only by a check no code change clears (2e).'
       - from: '**Rebuilding the queue**'
         to: 'compare that tier by the ticket''s `assigneeId` (add it to `fields`), never by'
       - line: 'the name.'
@@ -448,45 +475,19 @@ units:
       the settings.
     chunks:
       - from: '`kind` is one of `new`, `review`, `adopt-review`, `fix`, `rework`, `merge`,'
-        to: 'writes the dispatch marker for a PR. Never call `cca` directly for a coding'
-      - line: 'agent.'
-        match: whole
-        join: tight
+        to: 'dispatch marker for a PR. Never call `cca` directly for a coding agent.'
       - source: lo-spawn.sh
         from: 'Rules from the orchestrator (always apply, whatever the task above says):'
         join: tight
         to: '- Nobody is awake: where the agent guide wants confirmation, do not do it;'
+      # The second rule by kind: restack and adopt-review get their own.
+      - source: lo-spawn.sh
+        from: '# Two kinds need their own line here, or the guard forbids their task: a'
+        to: '  *) history_rule='
       - from: '**A coding agent keeps skipped permissions, without the deny list''s tools.**'
         to: 'so this narrows the agent; it does not close it.'
       - from: '**`RESTACK`** — the stack cannot merge even though every layer reads'
         to: 'promoted. Restack when the stack is otherwise finished, not after each fix pass.'
-      # Added for portability, not in the reference. The
-      # reference's spawn script appends the same rules to every kind, the
-      # restack's and the adopted review's too, and its restack prompt then
-      # contradicts them; this says how a port delivers the exceptions.
-      - text: |
-          <!-- added for portability, not in the reference -->
-          **How the exceptions reach the agent.** The spawner appends the rules
-          above to every coding agent's prompt. For two briefs it then appends
-          one more paragraph after them, so the agent reads it last, and only
-          for that brief.
-
-          For a restack (`finish-draft.md`, restack):
-
-          ```text
-          Restack exception (this task only): rebase the layers of this one stack onto each other and force-push them. This replaces "never force-push, never rebase a branch with an open PR" above, for these branches only. The layers are ready PRs: leave them ready.
-          ```
-
-          For an adopted PR (`finish-draft.md`, adopted):
-
-          ```text
-          Adopted PR (this task only): this is a person's PR. Do not change its draft state. "Leave every PR you open or touch a draft" above means: never take a PR out of draft. It does not ask you to put one back.
-          ```
-
-          The restack text is the one exception. The adopted-PR text changes no
-          rule: "Leave every PR you open or touch a draft" never asks an agent
-          to re-draft a PR. A promoted restack layer stays promoted, and an
-          adopted PR keeps the draft state its author gave it.
 
   - path: briefs/implement.md
     header: |
@@ -605,8 +606,11 @@ runtime:
         to: 'small break of the base branch build (2s, "A broken build on the base branch").'
       - from: '## Project settings'
         to: 'and every tick read it:'
+      - line: '| `LO_SPAWN_TICKET_RE`  |'
       - from: '| `LO_RAM_PER_AGENT`    |'
-        to: '| `LO_GATE_ERR_WAKE`    | `GATE_ERR_WAKE`     | failed board reads in a row before `FORGE-DOWN` (def'
+        to: '| `LO_LOAD_FACTOR`      |'
+      - from: '| `LO_FEEDBACK_READS`   |'
+        to: '| `LO_GH_LOGIN`         |'
       - from: '| `LO_SLACK`            |'
         to: '| `LO_PERMISSIONS` | `PERMISSIONS_FILE` | the shared permissions file (default `<LO_REPO>/.agents/pe'
       - from: '### Permissions'
@@ -643,7 +647,8 @@ runtime:
         to: '26 Nov 2026 that hid 38 conflicting PRs for days.'
       - from: '`WORK_CACHE` holds what each'
         to: '--json number,title,body,files,reviews,comments,commits'
-      - from: 'Only when 2a, 2b and 2c are'
+      - from: '`QUEUE_CACHE`:'
+        match: whole
         to: 'you take them and write the file back **before** spawning.'
       - from: '### Step 4 — spawn'
         to: '~/.claude/skills/watchloop/lo-spawn.sh <PR#|TICKET|label> <kind> <prompt-file>'
@@ -802,14 +807,16 @@ neutral:
     replace: '| '
   - units:
       - FLOW.md
-    note: settings that SKILL.md uses but lists only in .env.example, as a CI job name (the gate matches its name prefix), or as a chat-only list
-    find: 'GitHub logins whose comments steer the loop; empty means every non-bot login |'
+    note: 'regex: the proof check is named REQUIRED_CHECK here, and its default is one repo''s CI naming; MERGE_LIST is a chat-only list in SKILL.md'
+    regex: '^\| `CI_PROOF` +\| name prefix of the check runs that prove the test workflow ran \(default `Test \(shard`; commit statuses never count\)\. (.*) \|$'
     replace: |-
-      GitHub logins whose comments steer the loop; empty means every non-bot login |
-      | `ADOPT_AUTHORS`     | GitHub logins whose PRs the loop looks after without owning them (2e) |
-      | `ADOPT_SINCE`       | only their PRs created after this count (2e) |
-      | `REQUIRED_CHECK`    | name prefix of a CI check that must be on the head commit, to prove the workflow ran (2c) |
+      | `REQUIRED_CHECK`    | name prefix of the check runs that prove the test workflow ran (2c; commit statuses never count). \1 |
       | `MERGE_LIST`        | the people who may order a merge, as the merge channel knows them (in the reference, by the email the chat has verified). Empty means the loop never merges |
+  - units:
+      - FLOW.md
+    note: the placeholder prefix and the spawner's ticket pattern are the local runtime's
+    find: 'ticket id prefix, e.g. `PROJ`. Empty = `XXX`, a placeholder no real ticket carries: the gate names its state files with it, and `lo-spawn.sh` then knows no ticket |'
+    replace: 'ticket id prefix, e.g. `PROJ`              |'
   - units:
       - FLOW.md
     find: '| local checkout the agents clone from       |'
@@ -927,7 +934,7 @@ neutral:
       - `sha=` is the first 7 characters of the PR's head commit.
   - units:
       - skills/one-log-comment/SKILL.md
-    find: 'marker = f"<!-- {tag} entry kind={kind} at={now.strftime(''%Y-%m-%dT%H:%M:%SZ'')} sha={sha}"'
+    find: 'marker = f"<!-- {tag} entry kind={kind} at={at} sha={sha}"'
     replace: |-
       - `at=` is the time of the entry in UTC, as `%Y-%m-%dT%H:%M:%SZ`.
   - units:
@@ -967,13 +974,56 @@ neutral:
         writes it)
   - units:
       - skills/one-log-comment/SKILL.md
-    note: the entries are the gate's list of unanswered comments
-    find: 'Take entries oldest first. Read the body with'
-    replace: 'Take the unanswered comments oldest first. Read the body with'
+    find: '`lo-log.sh` escapes `<!--` in what an entry quotes'
+    replace: 'The log writer escapes `<!--` in what an entry quotes'
   - units:
       - skills/one-log-comment/SKILL.md
-    find: 'for an entry with `kind: "review"`, then'
-    replace: 'for a submitted review, then'
+    find: '`lo-log.sh <PR#> note "own review-thread reply" - --ack <id>`.'
+    replace: '`<log-writer> <PR#> note "own review-thread reply" - --ack <id>`.'
+  - units:
+      - skills/one-log-comment/SKILL.md
+    note: how the local runtime learns its own login
+    find: |-
+      (`LO_GH_LOGIN`, else `gh api user`, else the last good login the gate cached
+      when GitHub fails); a copy
+    replace: |-
+      (the runtime knows it; when the forge cannot say, it uses the last login it
+      read); a copy
+  - units:
+      - skills/one-log-comment/SKILL.md
+    note: the entries are the gate's list of unanswered comments
+    find: |-
+      Take PRs oldest entry first, and read **every** entry of one PR before acting
+      on any of them.
+    replace: |-
+      Take PRs oldest unanswered comment first, and read **every** unanswered
+      comment of one PR before acting on any of them.
+  - units:
+      - skills/one-log-comment/SKILL.md
+    find: 'for an entry with `kind: "review"`, plus'
+    replace: 'for a submitted review, plus'
+  - units:
+      - skills/one-log-comment/SKILL.md
+    find: |-
+      the PR linked: entries
+         that ask for one change share its ticket, and entries that ask for separate
+    replace: |-
+      the PR linked: comments
+         that ask for one change share its ticket, and comments that ask for separate
+  - units:
+      - skills/one-log-comment/SKILL.md
+    find: 'All of a PR''s unanswered entries go into one'
+    replace: 'All of a PR''s unanswered comments go into one'
+  - units:
+      - skills/one-log-comment/SKILL.md
+    note: '`own: true` is a field of the gate''s list'
+    find: |-
+      An entry with `own: true` is the loop's own reply in a review thread, made by
+      an agent that broke the rule against PR comments.
+    replace: |-
+      A review by the loop's own login whose every line comment carries `🌙`
+      outside a quote is the loop's own reply in a review thread, made by an
+      agent that broke the rule against PR comments.
   - units:
       - skills/one-log-comment/SKILL.md
     note: the phone-line loop is one owner's other automation
@@ -995,6 +1045,11 @@ neutral:
       - skills/one-log-comment/SKILL.md
     find: 'without one gets it at the claim (step 3).'
     replace: 'without one gets it at the claim (Step 3, in `ticket-intake`).'
+  - units:
+      - skills/ticket-intake/SKILL.md
+    note: 2s, 2t, 2i and 2r are the local runtime's channels and jobs; RESTACK is a gate line
+    find: 'dispatch: 2a (with 2s, 2t and 2i), 2b (with 2b2 and `RESTACK`), 2r, 2c and 2e.'
+    replace: 'dispatch: 2a, 2b (with 2b2 and a restack), 2c and 2e.'
   - units:
       - skills/ticket-intake/SKILL.md
     find: 'without one gets it at the claim (step 3).'
@@ -1021,10 +1076,10 @@ neutral:
       - skills/draft-means-something/SKILL.md
     note: one repo's CI job name becomes a setting
     find: |-
-      non-skipped check `SUCCESS`, with a `Test (shard …)` check present to prove the
-      workflow ran).
+      status, with every `LO_CI_PROOF` check, default `Test (shard …)`, finished with
+      a result to prove the workflow ran).
     replace: |-
-      non-skipped check `SUCCESS`, with the `REQUIRED_CHECK` check present to prove
+      status, with every `REQUIRED_CHECK` check finished with a result to prove
       the workflow ran).
   - units:
       - skills/draft-means-something/SKILL.md
@@ -1076,8 +1131,10 @@ neutral:
   - units:
       - skills/draft-means-something/SKILL.md
     note: the dispatch marker is the local runtime's
-    find: 'base in, fix CI, then review. Write the dispatch marker as for any PR.'
-    replace: 'base in, fix CI, then review.'
+    find: |-
+      then review. Write the dispatch marker as
+      for any PR.
+    replace: then review.
   - units:
       - skills/draft-means-something/SKILL.md
     note: STACK and RESTACK are names of gate output lines
@@ -1113,11 +1170,13 @@ neutral:
       - skills/draft-means-something/SKILL.md
     note: step 5 answers on the order's channel; staging is one repo's word
     find: |-
-      5. **Reply in the thread**: merged or not, the merge commit, and the PR's
+      5. **Reply in the thread**: merged or not, the merge commit, the body's
+         **Needs human verification** item when it is not `Nothing`, and the PR's
          Post-merge runbook in two lines: what an agent now runs on staging, and what
          stays for a person on production. Dispatch the staging half to an agent. The
     replace: |-
-      5. **Answer on the order's channel**: merged or not, the merge commit, and
+      5. **Answer on the order's channel**: merged or not, the merge commit, the
+         body's **Needs human verification** item when it is not `Nothing`, and
          the PR's Post-merge runbook in two lines: what an agent now runs outside
          production, and what stays for a person on production. A runtime may
          dispatch the first half to its own runbook agent; the core has no brief
@@ -1398,18 +1457,13 @@ neutral:
     replace: '(`gh stack`)'
   - units:
       - briefs/finish-draft.md
-    note: the guard the restack agent reads is the standing rules
-    find: 'that read the other prompts will refuse.'
-    replace: 'that read the standing rules will refuse.'
-  - units:
-      - briefs/finish-draft.md
     added: true
-    find: 'that read the standing rules will refuse.'
+    find: 'that read the other prompts will refuse.'
     replace: |-
-      that read the standing rules will refuse.
+      that read the other prompts will refuse.
         <!-- added for portability, not in the reference --> The spawner
-        appends the restack exception after the standing rules
-        (`standing-rules.md`).
+        gives a restack its own second standing rule, which allows this
+        force-push and no other (`standing-rules.md`).
   - units:
       - briefs/finish-draft.md
     find: 'or the bottom lands on the default branch (see 2d).'
@@ -1433,20 +1487,22 @@ neutral:
       `kind` is one of `new`, `review`, `adopt-review`, `fix`, `rework`, `merge`,
       `restack`, `runbook`, `followups`. The script is the only route to a coding
       agent, so it fixes what no single call may loosen: it appends the standing rules
-      (no production write, no merge or push to the base branch, drafts only, no
+      (no production write, no merge or push to the base branch, every PR the agent
+      opens a draft and no change to the draft state of a PR it did not open, no
       `.env`, plus a project's own lines from a git-ignored `spawn-guard.md` beside
-      the script), refuses a prompt that lives outside the scratch space, still holds
-      a template placeholder, or never names its own PR or ticket, tags the session
-      in the usage ledger, starts `cca` with the flags below from `LO_REPO`, and
-      writes the dispatch marker for a PR. Never call `cca` directly for a coding
-      agent.
+      the script; a `restack` may force-push its stack's layers, and an
+      `adopt-review` leaves the person's PR in the draft state it found), refuses a
+      prompt that lives outside the scratch space, still holds a template
+      placeholder, or never names its own PR or ticket, tags the session in the usage
+      ledger, starts `cca` with the flags below from `LO_REPO`, and writes the
+      dispatch marker for a PR. Never call `cca` directly for a coding agent.
     replace: |-
       One spawner is the only route to a coding agent, so it fixes what no single
       call may loosen: it appends the rules below, plus a project's own lines, and
       refuses a prompt that still holds a template placeholder or never names its
       own PR or ticket. Never start a coding agent any other way.
 
-      The text it appends, word for word:
+      The text it appends, word for word, for every kind but the two below:
 
       ```text
   - units:
@@ -1455,6 +1511,18 @@ neutral:
     find: |-
       PR'"'"'s
     replace: PR's
+  - units:
+      - briefs/standing-rules.md
+    find: |-
+      person'"'"'s
+    replace: person's
+  - units:
+      - briefs/standing-rules.md
+    note: the second rule is chosen by kind; the block shows every other kind's
+    find: |-
+      '"$history_rule"'
+    replace: |-
+      - Never merge a PR, never push to '"$base"' or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open a draft, and never change the draft state of a PR you did not open: only the orchestrator promotes.
   - units:
       - briefs/standing-rules.md
     find: |-
@@ -1467,6 +1535,44 @@ neutral:
     replace: |-
       instead.
       ```
+  - units:
+      - briefs/standing-rules.md
+    find: |-
+      # Two kinds need their own line here, or the guard forbids their task: a
+      # restack rebases a stack's layers onto each other and force-pushes them, and
+      # an adopted PR is a person's, whose draft state is theirs.
+      case "$kind" in
+    replace: |-
+      **Two kinds get their own second rule**, or the rules would forbid their
+      task: a restack rebases a stack's layers onto each other and force-pushes
+      them, and an adopted PR is a person's, whose draft state is theirs.
+  - units:
+      - briefs/standing-rules.md
+    regex: '^  restack\) history_rule=''(.*)'' ;;$'
+    note: 'regex: a \n in the replacement is a newline, for the blank lines around the block'
+    replace: |-
+      \nFor a restack (`finish-draft.md`, restack), in place of the second rule:
+
+      ```text
+      \1
+      ```\n
+  - units:
+      - briefs/standing-rules.md
+    regex: '^  adopt-review\) history_rule=''(.*)'' ;;$'
+    note: 'regex: a \n in the replacement is a newline, for the blank lines around the block'
+    replace: |-
+      For an adopted PR (`finish-draft.md`, adopted), in place of the second rule:
+
+      ```text
+      \1
+      ```\n
+  - units:
+      - briefs/standing-rules.md
+    note: 'regex: every other kind gets the rule in the block above, word for word'
+    regex: '^  \*\) history_rule=''- Never merge a PR, never push to <BASE_BRANCH> or the default branch, never force-push, never rebase a branch with an open PR\. Leave every PR you open a draft, and never change the draft state of a PR you did not open: only the orchestrator promotes\.'' ;;$'
+    replace: |-
+      A promoted restack layer stays promoted, and an adopted PR keeps the
+      draft state its author gave it.
   - units:
       - briefs/standing-rules.md
     note: the deny list and skipped permissions are the local spawner's
@@ -1503,6 +1609,8 @@ neutral:
     replace: OWNER
   - find: '`LO_ADOPT_'
     replace: '`ADOPT_'
+  - find: '`LO_FEEDBACK_LOGINS`'
+    replace: '`FEEDBACK_LOGINS`'
   - note: the log writer is a script of the local runtime
     find: '~/.claude/skills/watchloop/lo-log.sh '
     replace: '<log-writer> '
@@ -1516,9 +1624,11 @@ neutral:
 #
 # `forbid_names_from` is the runtimes: the files and folders at the repo root
 # that the local runtime is made of, and runtime/customer, the customer
-# flow's runtime, whose file names do not belong in this flow either. It is
-# a list to keep by hand, never derived: what tools/, flows/, checks/,
-# targets/, docs/, .github/ or tests hold is not a runtime word. A path listed here
+# flow's runtime, whose file names do not belong in this flow either. The
+# root tests/ folder is the local runtime's own test harness, so its file
+# names are runtime words too. It is a list to keep by hand, never derived:
+# what tools/ (and tools/tests), flows/, checks/, targets/, docs/ or .github/
+# hold is not a runtime word. A path listed here
 # that git no longer tracks stops the extraction. `forbid_names_not` lists
 # the portable parts at the root; a top-level entry in neither list stops the
 # extraction too, so a new runtime script cannot slip past this list.
@@ -1544,6 +1654,7 @@ forbid_names_from:
   - lo-usage.sh
   - lo-weekly.sh
   - media-digest
+  - tests
   - watch-remote.sh
   - watch-ticket
   - runtime/customer
@@ -1559,6 +1670,9 @@ forbid_names_not:
 
 forbid_allow:
   - SKILL.md
+  # The root tests/ folder's name is a plain word ("code, with tests");
+  # the names of the files in it stay forbidden.
+  - tests
 
 forbid:
   - regex: '\bcca\b'
@@ -1645,11 +1759,31 @@ gate_anchors:
   - unit: skills/draft-means-something/SKILL.md
     rule: '**CI on the head commit.**'
     source: gate.sh
-    anchor: '| if   ([ $c[] | select((.name // "") | startswith("Test (shard")) ] | length) == 0 then "not-run"'
+    anchor: '| map(max_by(.databaseId // 0))) as $runs'
   - unit: skills/draft-means-something/SKILL.md
     rule: '**CI on the head commit.**'
     source: gate.sh
-    anchor: 'elif ([ $c[] | select(.conclusion != "SUCCESS") ] | length) > 0 then "failing"'
+    anchor: '| if   ([ $red[] | select(.required == true) ] | length) > 0'
+  - unit: skills/draft-means-something/SKILL.md
+    rule: '**CI on the head commit.**'
+    source: gate.sh
+    anchor: 'and (.state == "FAILURE" or .state == "ERROR")) ] | length) > 0 then "failing"'
+  - unit: skills/draft-means-something/SKILL.md
+    rule: '**CI on the head commit.**'
+    source: gate.sh
+    anchor: 'elif ($proved | length) == 0 then "not-run"'
+  - unit: skills/draft-means-something/SKILL.md
+    rule: '**CI on the head commit.**'
+    source: gate.sh
+    anchor: 'or .conclusion == "CANCELLED") ] | length) > 0 then "not-run"'
+  - unit: skills/draft-means-something/SKILL.md
+    rule: '**CI on the head commit.**'
+    source: gate.sh
+    anchor: 'CI stalled on $stalled'
+  - unit: skills/draft-means-something/SKILL.md
+    rule: '**CI on the head commit.**'
+    source: gate.sh
+    anchor: 'elif ($red | length) > 0 then "failing"'
   - unit: skills/draft-means-something/SKILL.md
     rule: '**Where this reading applies.**'
     source: gate.sh
@@ -1693,27 +1827,47 @@ gate_anchors:
   - unit: skills/one-log-comment/SKILL.md
     rule: '- **What:** a PR comment'
     source: gate.sh
-    anchor: '| select((.bodyText // "") != "")'
+    anchor: '| select((.body // "") != "" or .state == "CHANGES_REQUESTED" or (.comments.totalCount // 0) > 0)'
   - unit: skills/one-log-comment/SKILL.md
     rule: '- **Who:** a person.'
     source: gate.sh
-    anchor: 'select((.user.type // "") != "Bot")'
+    anchor: 'bot: ((.user.type // "") == "Bot")'
   - unit: skills/one-log-comment/SKILL.md
     rule: '- **Who:** a person.'
     source: gate.sh
-    anchor: '| select((.body | test("🌙")) | not)'
+    anchor: '| select(.author != null and .author.__typename != "Bot")'
+  - unit: skills/one-log-comment/SKILL.md
+    rule: '- **Who:** a person.'
+    source: gate.sh
+    anchor: 'and (.assoc as $a | ["OWNER", "MEMBER", "COLLABORATOR"] | any(.[]; . == $a) | not))} ] as $all'
+  - unit: skills/one-log-comment/SKILL.md
+    rule: '- **Who:** a person.'
+    source: gate.sh
+    anchor: 'and (.body | gsub("(?m)^[ \\t]*>.*$"; "") | test("🌙"))) | not)'
   - unit: skills/one-log-comment/SKILL.md
     rule: '- **Who:** a person.'
     source: gate.sh
     anchor: 'select(($who | length) == 0 or ((.who | ascii_downcase) as $w | $who | index($w) != null))'
   - unit: skills/one-log-comment/SKILL.md
-    rule: '- **Where:** on a PR whose body carries the marker.'
+    rule: '- **Where:** on one of the loop''s own PRs'
     source: gate.sh
-    anchor: 'select((.body // "") | contains($m))'
+    anchor: '| select(((.body // "") | contains($m)) and ((.author.login // "") | norm) == $me'
   - unit: skills/one-log-comment/SKILL.md
-    rule: '- **Answered:** when a `🌙` comment on the same PR carries'
+    rule: '- **Where:** on one of the loop''s own PRs'
     source: gate.sh
-    anchor: '--jq ''.[].body'' 2>/dev/null | grep -q "ack:$vid"; then'
+    anchor: 'and .isCrossRepository != true)'
+  - unit: skills/one-log-comment/SKILL.md
+    rule: '- **Answered:** when the loop''s log on the same PR holds an entry'
+    source: gate.sh
+    anchor: 'entry kind=[a-z-]+ at=[^ >]+ sha=[0-9a-f]* ack:([0-9]+)'
+  - unit: skills/one-log-comment/SKILL.md
+    rule: '- **Answered:** when the loop''s log on the same PR holds an entry'
+    source: gate.sh
+    anchor: 'select($me != "" and (.who | ascii_downcase) == $me) | .body | [ scan($re) | .[0] ] ]'
+  - unit: skills/one-log-comment/SKILL.md
+    rule: '- **Answered:** when the loop''s log on the same PR holds an entry'
+    source: gate.sh
+    anchor: 'ACK_TAG=$(printf ''%s'' "$PR_MARKER"'
 
 # --- Protocol strings the scripts parse; each must survive in its unit -------
 
@@ -1755,7 +1909,7 @@ keep:
   - unit: skills/draft-means-something/SKILL.md
     text: '`needs human` label'
   - unit: skills/draft-means-something/SKILL.md
-    text: '`grep -o ''entry kind=[a-z-]* at=[^ ]*''`'
+    text: '`grep -oE ''^<!-- 🌙( lo:[^ ]+)? entry kind=[a-z-]+ at=[^ ]+''`'
   - unit: skills/draft-means-something/SKILL.md
     text: 'a URL containing `user-attachments`'
   - unit: skills/draft-means-something/SKILL.md

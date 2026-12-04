@@ -22,7 +22,9 @@ and stop the dev server, which outlives the session otherwise.
 
 **needs-review** — the main one.
 
-* Say the PR was opened by another agent and has never been reviewed.
+* Say the PR was opened by another agent and has never been reviewed, or was
+  reworked after its last review (name the `rework` entry): review the whole
+  diff again, not only what the rework changed.
 * **You may stop and call it unreviewable.** Read the whole diff first; if you
   cannot hold it in one sitting, write one `split` entry naming *why* and *where
   the seam is*, and stop. That entry is what puts the PR into needs-split. Size
@@ -54,6 +56,7 @@ and stop the dev server, which outlives the session otherwise.
   author's session link.
 
 **needs-fix** — a review is already there. Say where to read it (the `review`
-entry in the log, or an older 🌙 review comment, or
-`gh api repos/<owner>/<repo>/pulls/<PR#>/comments` for older inline reviews) and
+entry in the log, or an older 🌙 review comment by the loop's own login, or
+`gh api repos/<owner>/<repo>/pulls/<PR#>/comments` for older inline reviews by
+that login) and
 say **do not run the review again**. One fix pass, one commit, one `fix` entry.

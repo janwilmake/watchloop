@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# A stand-in for `gh` in the tests. It answers from the JSON files in $FIX,
+# applies --jq the way gh does in a pipe (compact JSON, raw strings), logs
+# every call to $GH_CALLS, and writes nothing to GitHub. A call it does not
+# know fails, as a real outage would.
+printf '%s\n' "$*" >> "${GH_CALLS:-/dev/null}"
+jqf="" query="" num="" method=GET include=""
+args=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --jq) jqf=$2; shift 2 ;;
+    -i|--include) include=1; shift ;;
+    -X) method=$2; shift 2 ;;
+    # A field read from stdin (lo-log.sh's body) is read whole, as gh does,
+    # and kept in $FIX/sent-body.
+    -f|-F) case $2 in query=*) query=${2#query=} ;; num=*) num=${2#num=} ;; *=@-) cat > "$FIX/sent-body" ;; esac; shift 2 ;;
+    --paginate|--text) shift ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+answer() {
+  # An empty file is no fixture: lib.sh empties, never deletes, the last run's.
+  [ -s "$1" ] || { echo "gh-stub: no fixture $1" >&2; exit 1; }
+  if [ -n "$jqf" ]; then jq -rc "$jqf" "$1"; else cat "$1"; fi
+}
+case "${args[0]} ${args[1]}" in
+  "api graphql")
+    case $query in
+      *"pullRequests(states:OPEN"*) answer "$FIX/board.json" ;;
+      *"pullRequest(number:"*)
+        f="$FIX/ctx-$num.json"
+        [ -s "$f" ] || { f="$FIX/.ctx-empty.json"
+          printf '{"data":{"repository":{"pullRequest":{"number":%s,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}]}}}}}' "$num" > "$f"; }
+        answer "$f" ;;
+      *"reviews(last:"*)
+        # GitHub returns only the last N reviews of each PR.
+        [ -s "$FIX/reviews.json" ] || answer "$FIX/reviews.json"
+        n=$(printf '%s' "$query" | sed -n 's/.*reviews(last:\([0-9]*\)).*/\1/p')
+        jq -c --argjson n "$n" '.data.repository.pullRequests.nodes[].reviews.nodes |= .[(0 - $n):]' \
+          "$FIX/reviews.json" > "$FIX/.reviews-page.json"
+        answer "$FIX/.reviews-page.json" ;;
+      *"search(query:"*) answer "$FIX/search.json" ;;
+      *) echo "gh-stub: unknown query" >&2; exit 1 ;;
+    esac ;;
+  "api user")
+    # user.err holds an error body: gh prints it on stdout and exits 1, and
+    # --jq is not applied (a 403 for a GitHub App token, a rate limit).
+    if [ -s "$FIX/user.err" ]; then cat "$FIX/user.err"; echo "gh: HTTP 403" >&2; exit 1; fi
+    answer "$FIX/user.json" ;;
+  "repo view") echo '{"nameWithOwner":"o/r"}' > "$FIX/.repo.json"; answer "$FIX/.repo.json" ;;
+  "pr view") answer "$FIX/pr-${args[2]}.json" ;;
+  api\ repos/*)
+    path=${args[1]%%\?*}
+    if [ "$method" != GET ]; then
+      # A write: record it, answer like GitHub would, change nothing.
+      printf '%s %s\n' "$method" "$path" >> "$FIX/writes"
+      echo "{\"html_url\":\"https://example.invalid/$path\"}" > "$FIX/.write.json"
+      answer "$FIX/.write.json"; exit 0
+    fi
+    case $path in
+      # One page, as GitHub gives it: the newest 100.
+      repos/*/*/issues/comments) jq -c '.[:100]' "$FIX/comments.json" > "$FIX/.page.json"; answer "$FIX/.page.json" ;;
+      repos/*/*/issues/*/comments)
+        # A PR's comments, page by page: comments-<n>-p<page>.json when it is
+        # there, else comments-<n>.json; comments-<n>.pages holds the number
+        # of the last page (1 when it is not there). -i adds the headers, with
+        # the Link header GitHub sends: first and prev, next, last.
+        # comments-<n>.links changes it: `nolast` leaves out rel="last";
+        # `reorder` puts page= first in each URL's query.
+        n=${path%/comments}; n=${n##*/}
+        p=$(printf '%s' "${args[1]}" | sed -n 's/.*[?&]page=\([0-9]*\).*/\1/p'); p=${p:-1}
+        last=$(cat "$FIX/comments-$n.pages" 2>/dev/null); last=${last:-1}
+        mode=$(cat "$FIX/comments-$n.links" 2>/dev/null)
+        f="$FIX/comments-$n-p$p.json"; [ -s "$f" ] || f="$FIX/comments-$n.json"
+        if [ -n "$include" ]; then
+          [ -s "$f" ] || answer "$f"
+          url() {
+            if [ "$mode" = reorder ]; then printf '<https://api.github.com/repositories/1/issues/%s/comments?page=%s&per_page=100&since=x>; rel="%s"' "$n" "$1" "$2"
+            else printf '<https://api.github.com/repositories/1/issues/%s/comments?since=x&per_page=100&page=%s>; rel="%s"' "$n" "$1" "$2"; fi
+          }
+          links=""
+          [ "$p" -le 1 ] || links="$links$(url $((p - 1)) prev), $(url 1 first), "
+          [ "$p" -ge "$last" ] || links="$links$(url $((p + 1)) next), "
+          [ "$p" -ge "$last" ] || [ "$mode" = nolast ] || links="$links$(url "$last" last), "
+          printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n'
+          [ -z "$links" ] || printf 'Link: %s\r\n' "${links%, }"
+          printf '\r\n'
+        fi
+        answer "$f" ;;
+      repos/*/*/pulls/comments) answer "$FIX/linecomments.json" ;;
+      repos/*/*/pulls/*/reviews/*/comments) n=${path%/comments}; answer "$FIX/review-${n##*/}-comments.json" ;;
+      *) echo "gh-stub: unknown path $path" >&2; exit 1 ;;
+    esac ;;
+  *) echo "gh-stub: unknown call $*" >&2; exit 1 ;;
+esac

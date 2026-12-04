@@ -383,12 +383,9 @@ never the history. `runtime/upstream.txt` pins the repo, that commit, its tree
 and the branch that holds it. `tools/check-core` fails when the folder in
 HEAD is not the pinned tree, and, unless `--offline`, when the upstream
 commit's tree (read through GitHub's API) is not the pinned tree either, or
-the commit is not on the pinned branch. The pin is now customer-watch#12's
-commit on its branch, `scrub-example-names`: once customer-watch#12 has
-merged with a merge commit (not squash or rebase, so that commit is on
-`main`), set `branch` back to `main`. Squashed or rebased, the commit is not
-on `main`: take the merged tree in with the steps below and re-pin. Changes go to customer-watch first and
-come in as a tree, never as a merge:
+the commit is not on the pinned branch. The pin is customer-watch#12's
+commit, on `main` since that PR merged with a merge commit. Changes go to
+customer-watch first and come in as a tree, never as a merge:
 
 ```bash
 branch=$(sed -n 's/^branch = //p' runtime/upstream.txt)        # the branch the pin names
