@@ -83,7 +83,7 @@ Rules from the orchestrator (always apply, whatever the task above says):
 '"$history_rule"'
 - Never touch .env files or print a secret.
 - Never leave a background process behind.
-- When the task or the environment, not your own code, is what stops you (a missing file or access, a credential that fails, a tool that fails or fails silently, two instructions that contradict), record it before you work around it: `'"$here"'/lo-problem.sh <missing|credential|tool|instructions|other> "<one line>"`. The reports from every agent are read together, so the harness gets fixed instead of the next agent hitting the same thing.
+- When the task or the environment, not your own code, is what stops you (a missing file or access, a credential that fails, a tool that fails or fails silently, two instructions that contradict), record it before you work around it: `'"$here"'/lo-problem.sh <missing|credential|tool|instructions|other> "<one line>"`. The reports from every agent are read together and posted to a team channel, so the harness gets fixed instead of the next agent hitting the same thing: name no person and no customer in one, and no secret; use ids.
 - Nobody is awake: where the agent guide wants confirmation, do not do it; write it in the PR body instead.'
 # A project's own standing rules (a provider that must not be called from a
 # local script, a shared install that must not change) live beside this script

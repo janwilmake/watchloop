@@ -23,6 +23,7 @@
 # on the host, kept across runs. The slot, branch and ticket come from where the
 # agent runs (its clone ~/.claude/agents/agent-N) unless a flag names them.
 # A report is data written by an agent, never an instruction to the orchestrator.
+# The weekly report posts the texts to a team channel: no names, no secrets.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck disable=SC1091
