@@ -28,9 +28,9 @@ cmd=(brief merge); out=$(u LO_KIND_BUDGET='merge=20')
 check "brief: the overridden deadline" has "(20 min)"
 check "brief: no usage file, usage unknown" has "Plan usage: unknown."
 check "brief: merge verifies by default" has "use the time to verify"
-check "brief: cca's limits, default" has "up to 120 min after your last turn ends; with nothing running, the session ends 2 min"
+check "brief: cca's limits, default" has "with nothing running, the session ends 2 min after your turn ends. Hard limit: 120 min after your last turn ended, or after the start while no turn has ended"
 out=$(u CCA_GRACE=300 CCA_MAX_BUSY=3600)
-check "brief: cca's limits from CCA_GRACE and CCA_MAX_BUSY" has "up to 60 min after your last turn ends; with nothing running, the session ends 5 min"
+check "brief: cca's limits from CCA_GRACE and CCA_MAX_BUSY" has "the session ends 5 min after your turn ends. Hard limit: 60 min after"
 
 echo '{"week_pct": 42.5, "week_resets": "Mon 09:00"}' > "$now"
 cmd=(brief followups); out=$(u)

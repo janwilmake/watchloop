@@ -111,7 +111,7 @@ if [ "${1:-}" = effort ] || [ "${1:-}" = brief ]; then
   now=$(date +%s)
   at() { date -d "@$1" '+%a %H:%M %Z' 2>/dev/null || date -r "$1" '+%a %H:%M %Z'; }
   grace=$(( (${CCA_GRACE:-120} + 59) / 60 )) busy=$(( (${CCA_MAX_BUSY:-7200} + 59) / 60 ))
-  echo "Resources: started $(at "$now"); soft deadline $(at $(( now + minutes * 60 ))) ($minutes min). Past the deadline, finish what you have and write down what is left. $usage $pace Your own background work (a shell job, a Monitor, a background subagent) keeps this session open, up to $busy min after your last turn ends; with nothing running, the session ends $grace min after your turn ends."
+  echo "Resources: started $(at "$now"); soft deadline $(at $(( now + minutes * 60 ))) ($minutes min). Past the deadline, finish what you have and write down what is left. $usage $pace Your own background work (a shell job, a Monitor, a background subagent) keeps this session open; with nothing running, the session ends $grace min after your turn ends. Hard limit: $busy min after your last turn ended, or after the start while no turn has ended, the session ends even with work running."
   exit 0
 fi
 
