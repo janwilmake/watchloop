@@ -15,10 +15,13 @@ export HOME=$T/home
 mkdir -p "$HOME" "$T/skill" "$T/scratch" "$T/repo" "$T/bin"
 cp "$root/lo-spawn.sh" "$root/lo-research.sh" "$T/skill/"
 printf '#!/bin/sh\necho "$*" >> "%s"\n' "$T/usage" > "$T/skill/lo-usage.sh"
-printf '#!/bin/sh\nprintf %%s "$1" > "%s"\necho "agent-7 -> somewhere"\n' "$T/prompt" > "$T/bin/cca"
 # Some machines have no `timeout`; the script only needs it to run the command.
 printf '#!/bin/sh\nshift\nexec "$@"\n' > "$T/bin/timeout"
-chmod +x "$T/skill/lo-usage.sh" "$T/bin/cca" "$T/bin/timeout"
+# `lo-research.sh deny` reads the MCP servers from `claude mcp list`: one here,
+# or none while $T/no-claude holds anything. The cca stub records the deny list.
+printf '#!/bin/sh\n[ -s "%s" ] && exit 1\necho "mail.example: https://mail.example/mcp - ok"\n' "$T/no-claude" > "$T/bin/claude"
+printf '#!/bin/sh\nprintf %%s "$1" > "%s"\nprintf %%s "$*" > "%s"\necho "agent-7 -> somewhere"\n' "$T/prompt" "$T/args" > "$T/bin/cca"
+chmod +x "$T/skill/lo-usage.sh" "$T/bin/cca" "$T/bin/timeout" "$T/bin/claude"
 export PATH="$T/bin:$PATH"
 fails=0
 not() { ! "$@"; }
@@ -74,4 +77,12 @@ spawn AxB-1 new "Work this ticket." LO_PREFIX=A.B LO_SPAWN_TICKET_RE=
 check "LO_PREFIX is taken literally: A.B does not match AxB-1" [ -s "$T/prompt" ]
 spawn A.B-1 new "Work this ticket." LO_PREFIX=A.B LO_SPAWN_TICKET_RE=
 check "LO_PREFIX is taken literally: A.B matches A.B-1" grep -q "prompt never names A.B-1" "$T/err"
+spawn 12 review "Review PR #12."
+check "the agent loses the host's servers outside the allowlist" grep -qF 'mcp__mail_example__*' "$T/args"
+echo 1 > "$T/no-claude"; : > "$HOME/.claude/watchloop/mcp-servers"
+spawn 12 review "Review PR #12."
+check "no list of MCP servers: no agent" not [ -s "$T/prompt" ]
+check "no list of MCP servers: it says why" grep -q "no deny list" "$T/err"
+: > "$T/no-claude"
+
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

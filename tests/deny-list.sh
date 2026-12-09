@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# lo-research.sh deny: the tools a coding agent loses, built from this host's
+# real MCP server names. Runs a copy of the script with a fake `claude` that
+# prints a `claude mcp list` from a fixture, and checks which real tool names
+# the deny list covers. Claude Code matches a deny rule as a glob over the
+# whole tool name, case for case; bash's [[ == ]] matches the same way.
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+# One fixed sandbox per checkout, reused by every run, as in lib.sh.
+key=$(printf '%s' "$root" | cksum | awk '{ printf "%08x", $1 }')
+base=${TMPDIR:-/tmp}; base=${base%/}/watchloop-tests/$key/deny-list
+mkdir -p "$base" && T=$(cd "$base" && pwd -P) || exit 1
+find "$T" -type f -exec sh -c 'for f do : > "$f"; done' sh {} +
+export HOME=$T/home
+mkdir -p "$HOME" "$T/skill" "$T/repo" "$T/bin"
+cp "$root/lo-research.sh" "$T/skill/"
+# The fake `claude mcp list`: prints $T/mcp-list, or fails while $T/fail holds anything.
+cat > "$T/bin/claude" <<EOF
+#!/bin/sh
+echo "\$*" >> "$T/claude-calls"
+[ -s "$T/fail" ] && exit 1
+echo "Checking MCP server health…"; echo
+cat "$T/mcp-list"
+EOF
+chmod +x "$T/bin/claude"
+export PATH="$T/bin:$PATH"
+fails=0
+not() { ! "$@"; }
+check() { local what=$1; shift; if "$@"; then echo "ok   $what"; else echo "FAIL $what"; fails=$((fails + 1)); fi; }
+
+# The servers of the loop's own host on 9 Dec 2026, as `claude mcp list` names them.
+cat > "$T/mcp-list" <<'EOF'
+claude.ai Claude Docs: https://docs.example/mcp - ✔ Connected
+claude.ai Open Polsia: https://polsia.example/mcp - ✔ Connected
+claude.ai Attio: https://attio.example/mcp - ✔ Connected
+claude.ai Postiz: https://postiz.example/mcp - ✔ Connected
+claude.ai PostHog: https://posthog.example/mcp - ✔ Connected
+claude.ai Hyre Staging: https://staging.example/mcp - ✔ Connected
+claude.ai fastmail: https://fastmail.example/mcp - ✔ Connected
+claude.ai Google Calendar: https://calendar.example/mcp/v1 - ✔ Connected
+claude.ai Gmail: https://gmail.example/mcp/v1 - ✔ Connected
+plugin:slack:slack: https://slack.example/mcp (HTTP) - ✔ Connected
+plugin:1password:1password: 1password-mcp - ✔ Connected
+linear: https://linear.example/mcp (HTTP) - ✔ Connected
+slack: node /srv/slack.js - ✔ Connected
+hyre: https://hyre.example/mcp (HTTP) - ✔ Connected
+hyre-direct: https://hyre.example/mcp (HTTP) - ✔ Connected
+intercom: https://intercom.example/mcp (HTTP) - ! Needs authentication
+EOF
+# A connector `claude mcp list` left out, which a session may still get.
+echo '{"claudeAiMcpEverConnected": ["claude.ai Slack", "claude.ai Task MCP"]}' > "$HOME/.claude.json"
+
+cache=$HOME/.claude/watchloop/mcp-servers
+mkdir -p "$(dirname "$cache")"
+# deny [VAR=value ...]: one run with a fresh list (an empty list reads as none),
+# or with the list as it is under KEEP=1.
+deny() {
+  [ -n "${KEEP:-}" ] || { [ ! -e "$cache" ] || : > "$cache"; }
+  (cd "$T/repo" && env LO_REPO="$T/repo" "$@" bash "$T/skill/lo-research.sh" deny) 2>"$T/err"
+}
+D=$(deny)
+denied() {
+  local tool=$1 p
+  local IFS=,
+  set -f
+  for p in $D; do
+    # shellcheck disable=SC2053
+    [[ "$tool" == $p ]] && { set +f; return 0; }
+  done
+  set +f
+  return 1
+}
+
+for t in mcp__claude_ai_fastmail__send_email mcp__claude_ai_Open_Polsia__sendMail \
+  mcp__claude_ai_Open_Polsia__sendToList mcp__claude_ai_Open_Polsia__createCompany \
+  mcp__claude_ai_Postiz__integrationSchedulePostTool mcp__claude_ai_Attio__create-note \
+  mcp__claude_ai_Gmail__send_message mcp__claude_ai_Gmail__search_threads \
+  mcp__claude_ai_Google_Calendar__create_event mcp__claude_ai_PostHog__exec \
+  mcp__claude_ai_Claude_Docs__create mcp__claude_ai_Task_MCP__run \
+  mcp__plugin_1password_1password__list_secrets \
+  mcp__slack__slack_send_message mcp__slack__slack_schedule_message \
+  mcp__plugin_slack_slack__slack_send_message mcp__claude_ai_Slack__slack_send_message_draft \
+  mcp__hyre__linkedin_send mcp__hyre-direct__linkedin_send mcp__claude_ai_Hyre_Staging__outreach_write \
+  mcp__claude_ai_Hyre_Staging__web mcp__intercom__send_operator_message mcp__intercom__apply_proposals \
+  WebFetch WebSearch; do
+  check "denied: $t" denied "$t"
+done
+for t in mcp__linear__get_issue mcp__linear__save_issue mcp__slack__slack_read_thread \
+  mcp__plugin_slack_slack__slack_search_public mcp__claude_ai_Slack__slack_read_channel \
+  mcp__claude_ai_Hyre_Staging__matching mcp__hyre__emails mcp__intercom__get_conversation \
+  mcp__claude-in-chrome__navigate Bash Read; do
+  check "kept: $t" not denied "$t"
+done
+check "a whole server is denied under its own spelling" grep -q 'mcp__claude_ai_Open_Polsia__\*' <<<"$D"
+check "no server is denied under a spelling the host does not have" not grep -qi 'mcp__claude_ai_Fastmail__\*' <<<"$(tr , '\n' <<<"$D" | grep -v 'mcp__claude_ai_fastmail__')"
+
+D=$(deny LO_MCP_ALLOW="linear ATTIO")
+check "LO_MCP_ALLOW replaces the list: slack is denied" denied mcp__slack__slack_read_thread
+check "LO_MCP_ALLOW matches without case and without claude_ai_" not denied mcp__claude_ai_Attio__list-records
+check "LO_MCP_ALLOW still loses the sends" denied mcp__claude_ai_Gmail__send_message
+
+mkdir -p "$T/repo/globs" && : > "$T/repo/globs/mcp__x__send"
+: > "$cache"
+D=$( (cd "$T/repo/globs" && env LO_REPO="$T/repo" bash "$T/skill/lo-research.sh" deny) )
+check "a glob never expands against the files of the current directory" grep -q 'mcp__\*__\*send\*' <<<"$D"
+
+# The list is kept for LO_MCP_TTL minutes; when `claude` fails, the last list serves.
+: > "$T/claude-calls"
+(cd "$T/repo" && env LO_REPO="$T/repo" bash "$T/skill/lo-research.sh" deny >/dev/null)
+check "a fresh list is read again, not asked for" not [ -s "$T/claude-calls" ]
+echo 1 > "$T/fail"
+touch -t 202001010000 "$cache"
+D=$(KEEP=1 deny)
+check "claude fails: the older list still denies its servers" denied mcp__claude_ai_Open_Polsia__sendMail
+check "claude fails: it says so" grep -q "older list" "$T/err"
+check "claude fails and no list: no deny list" not deny
+: > "$T/fail"
+
+# The research agent's rules keep their own allowlist, and lose the sends.
+R=$(cd "$T/repo" && env LO_REPO="$T/repo" bash "$T/skill/lo-research.sh" rules --data --intercom)
+check "research: Linear and Slack reads are allowed" grep -qx 'allow mcp__slack__slack_read_thread' <<<"$R"
+check "research: sends are denied by name under any server" grep -qx 'deny mcp__\*__\*send\*' <<<"$R"
+
+[ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
