@@ -1608,7 +1608,8 @@ neutral:
       - briefs/standing-rules.md
     find: |-
       It still loses WebFetch, WebSearch and the
-      customer-facing sends (`--disallowedTools=` above). `curl`
+      customer-facing sends and the MCP servers it has no use for
+      (`--disallowedTools=` above). `curl`
     replace: '`curl`'
   - units:
       - briefs/standing-rules.md
