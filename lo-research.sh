@@ -72,12 +72,18 @@ INTERCOM_READ="search_conversations get_conversation get_contact get_company sea
 # by its tool name under any server (`mcp__*__`), because a server's name is
 # the host's: one host has "claude.ai Fastmail", another "claude.ai fastmail",
 # and Claude Code matches the name case for case. A glob must match the whole
-# tool name.
+# tool name. Some tools send without the word: a LinkedIn post or comment, a
+# Slack file shared into a channel, a Slack canvas, list or reaction that a
+# shared channel shows, feedback to a vendor, an alert that mails any address.
+# agent-codemode calls every MCP server from a shell, past every rule here.
 DENY_ALL="WebFetch WebSearch
   mcp__*__*send* mcp__*__*Send* mcp__*__*reply* mcp__*__*Reply* mcp__*__*forward* mcp__*__*Forward*
   mcp__*__*schedule_message mcp__*__apply_proposals mcp__*__update_conversation
   mcp__*__create_article mcp__*__update_article mcp__*__outreach_write mcp__*__calendar_write
-  mcp__*__web"
+  mcp__*__web mcp__*__linkedin_posts mcp__*__draft_queue mcp__*__submit_mcp_feedback
+  mcp__*__createNotifier mcp__*__updateNotifier
+  mcp__*__slack_add_* mcp__*__slack_create_* mcp__*__slack_update_* mcp__*__slack_complete_file_upload
+  Bash(*agent-codemode*)"
 # The MCP servers a coding agent keeps. It loses every other server this host
 # has, under that server's real name (`deny` reads them), so a server added
 # later is denied until it is named here: a list of servers stays right where

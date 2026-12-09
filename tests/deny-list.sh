@@ -82,15 +82,21 @@ for t in mcp__claude_ai_fastmail__send_email mcp__claude_ai_Open_Polsia__sendMai
   mcp__plugin_slack_slack__slack_send_message mcp__claude_ai_Slack__slack_send_message_draft \
   mcp__hyre__linkedin_send mcp__hyre-direct__linkedin_send mcp__claude_ai_Hyre_Staging__outreach_write \
   mcp__claude_ai_Hyre_Staging__web mcp__intercom__send_operator_message mcp__intercom__apply_proposals \
+  mcp__hyre__linkedin_posts mcp__hyre__draft_queue mcp__slack__slack_complete_file_upload \
+  mcp__slack__slack_add_reaction mcp__slack__slack_update_canvas mcp__slack__slack_create_conversation \
+  mcp__intercom__submit_mcp_feedback mcp__axiom__createNotifier \
   WebFetch WebSearch; do
   check "denied: $t" denied "$t"
 done
 for t in mcp__linear__get_issue mcp__linear__save_issue mcp__slack__slack_read_thread \
   mcp__plugin_slack_slack__slack_search_public mcp__claude_ai_Slack__slack_read_channel \
   mcp__claude_ai_Hyre_Staging__matching mcp__hyre__emails mcp__intercom__get_conversation \
+  mcp__slack__slack_read_canvas mcp__slack__slack_get_reactions mcp__slack__slack_list_user_channels \
+  mcp__axiom__queryDataset mcp__axiom__listNotifiers mcp__intercom__add_internal_note \
   mcp__claude-in-chrome__navigate Bash Read; do
   check "kept: $t" not denied "$t"
 done
+check "agent-codemode, which calls every server from a shell, is denied" grep -qF 'Bash(*agent-codemode*)' <<<"$D"
 check "a whole server is denied under its own spelling" grep -q 'mcp__claude_ai_Open_Polsia__\*' <<<"$D"
 check "no server is denied under a spelling the host does not have" not grep -qi 'mcp__claude_ai_Fastmail__\*' <<<"$(tr , '\n' <<<"$D" | grep -v 'mcp__claude_ai_fastmail__')"
 
