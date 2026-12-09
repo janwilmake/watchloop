@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # lo-weekly.sh — the weekly report: plan usage per project, PRs merged into the
-# base branch, the lines they changed, and the last run of each scheduled job,
-# for the week that ended at the last LO_USAGE_WEEK_RESET.
+# base branch, the lines they changed, the last run of each scheduled job, and
+# the problems reported with lo-problem.sh, grouped by kind, for the week that
+# ended at the last LO_USAGE_WEEK_RESET.
 #
 #   lo-weekly.sh          prints the report (Markdown) when one is due, else nothing
 #   lo-weekly.sh --done   records that the due report was posted
@@ -75,5 +76,11 @@ sched = subprocess.run([os.path.join(here, "lo-schedule.sh"), "report"], capture
 if sched:
     lines.append("- **Scheduled jobs:**")
     lines.append(sched)
+# The problems agents and the gate reported this week, by kind (lo-problem.sh).
+probs = subprocess.run([os.path.join(here, "lo-problem.sh"), "grouped", str(int(since.timestamp())),
+                        str(int(until.timestamp()))], capture_output=True, text=True).stdout.rstrip()
+if probs:
+    lines.append("- **Problems reported** (the task or the environment, not the code):")
+    lines.append(probs)
 print("\n".join(lines))
 PY

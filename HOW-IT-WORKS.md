@@ -181,6 +181,30 @@ Coding agents keep skipped permissions, because they need `npm`, `git push` and
 a browser. They lose WebFetch, WebSearch and every customer-facing send through
 `--disallowedTools="$(lo-research.sh deny)"`.
 
+## Problem reports — what blocked an agent, kept in one place
+
+```
+$ lo-problem.sh new
+2026-12-09 03:12Z · agent-4 · XXX-812 · credential · the staging login in the guide is refused
+2026-12-09 04:40Z · agent-2 · #771 · died · agent-2 (review 771) exited without a PR or a log entry
+```
+
+An agent that finds the task or the environment in its way, and not its own
+code, runs `lo-problem.sh <kind> "<one line>"`: a missing file or access, a
+credential that fails, a tool that fails silently, two instructions that
+contradict. `lo-spawn.sh` puts that line in every coding agent's standing
+rules, and `lo-research.sh` allows the command and says when to use it. Each
+report is one JSON line in `~/.claude/watchloop/problems.jsonl` on the host,
+with the time, the slot, the ticket from the branch, and the PR when given.
+
+The gate adds what no agent can report: from `spawned/<slot>`, which
+`lo-spawn.sh` writes, it records an agent whose slot is free while its PR did
+not change since the spawn or its ticket has no open PR (`died`), and one whose
+lock lives while its session file has not changed for `LO_HUNG_MIN` minutes
+(`hung`). The tick prints the new reports each time, `status` the last 7 days,
+and the weekly report groups the week's by kind. So the harness gets fixed
+once, instead of each agent working around it.
+
 ## When a run looks wrong
 
 [`TROUBLESHOOTING.md`](./TROUBLESHOOTING.md) carries the failure modes seen on
