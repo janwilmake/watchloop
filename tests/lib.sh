@@ -90,7 +90,8 @@ make_repo() {
     || git -C "$REPO_DIR" remote set-url origin "$T/nowhere/github.com/o/r.git"
 }
 # run_gate [LO_X=value ...]: one plain probe in a fresh HOME (KEEP_STATE=1
-# keeps the last probe's HOME and its files); output in $OUT.
+# keeps the last probe's HOME and its files; GATE_ARG=--peek makes it a peek);
+# output in $OUT.
 run_gate() {
   if [ -z "${KEEP_STATE:-}" ]; then
     runs=$((runs + 1)); export HOME=$T/home$runs; mkdir -p "$HOME"
@@ -98,7 +99,7 @@ run_gate() {
   : > "$GH_CALLS"
   OUT=$(env LO_REPO="$REPO_DIR" LO_BASE=dev LO_SLOT_SCAN=1 LO_OWNER= LO_ADOPT_AUTHORS= \
     LO_FEEDBACK_SINCE=2000-01-01T00:00:00Z LO_FEEDBACK_LOGINS= LO_SLACK=0 LO_INBOX_EMAIL= LO_SWEEP=0 \
-    AGENT_CODEMODE="$T/no-agent-codemode" "$@" bash "$skill/gate.sh" 2>&1)
+    AGENT_CODEMODE="$T/no-agent-codemode" "$@" bash "$skill/gate.sh" ${GATE_ARG:-} 2>&1)
 }
 # The verdict the gate kept for each draft (the drafts fingerprint).
 draft_ci() { jq -r --argjson n "$1" '.[] | select(.pr == $n) | .ci' "$HOME/.claude/watchloop/gate-drafts-state"; }

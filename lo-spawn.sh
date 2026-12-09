@@ -109,6 +109,11 @@ out=$(CCA_SLOTS="${LO_MAX_AGENTS:-16}" timeout 90 "$cca_bin" "$prompt$guard" \
 
 slot=$(grep -o 'agent-[0-9]*' <<<"$out" | grep -o '[0-9]*$' || true)
 [ -n "$slot" ] || die "no slot: $out"
+# What the slot was sent to, for the gate: an agent that exits leaving no PR
+# and no log entry, or whose session stops writing, is recorded with
+# lo-problem.sh. One file per slot; the next spawn into the slot replaces it.
+mkdir -p "$HOME/.claude/watchloop/spawned"
+echo "$target $kind $sid $(date +%s)" > "$HOME/.claude/watchloop/spawned/$slot"
 if [[ "$target" =~ ^[0-9]+$ ]]; then
   mkdir -p "$HOME/.claude/watchloop/dispatched"
   echo "$slot" > "$HOME/.claude/watchloop/dispatched/$target"

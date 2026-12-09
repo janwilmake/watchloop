@@ -37,6 +37,10 @@ for k in review fix rework merge new runbook followups; do
   spawn 12 "$k" "Work on PR #12."
   check "$k: the push rule as before; drafts its own PRs, leaves others' draft state" has "$default"
 done
+check "the guard says how to report a problem with the task or the environment" \
+  has "$T/skill/lo-problem.sh <missing|credential|tool|instructions|other> \"<one line>\""
+check "the slot's spawn record holds the target, the kind, the session and the time" \
+  grep -qE '^12 followups [0-9A-Fa-f-]+ [0-9]+$' "$HOME/.claude/watchloop/spawned/7"
 spawn 12 restack "Restack the stack, top layer PR #12."
 check "restack: the guard allows force-pushing the stack's own layers" has "force-push those layers and nothing else"
 check "restack: the guard no longer says never force-push" not_has "never force-push"
