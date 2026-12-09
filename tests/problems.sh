@@ -43,6 +43,9 @@ check "grouped: a kind with its count, most first" eval '[ "$(printf "%s\n" "$g"
 check "grouped: one text once, with its count and tickets" \
   grep -qx '    - the staging login is refused ×2 (XXX-12, XXX-13)' <<<"$g"
 check "grouped: outside the window, nothing" eval '[ -z "$(bash "$skill/lo-problem.sh" grouped 0 1)" ]'
+(cd "$clone" && bash "$skill/lo-problem.sh" other "ping <!channel> and <@U123ABC>" >/dev/null)
+check "a report can ping nobody in Slack: < and > are neutralised" \
+  jqs '.[-1].text == "ping ‹!channel› and ‹@U123ABC›"' "$store"
 
 # --- the gate: agents that left nothing ---
 # spawn <slot> <record> [old]: a spawn record in the HOME the next run_gate takes.
