@@ -14,7 +14,14 @@ find "$T" -type f -exec sh -c 'for f do : > "$f"; done' sh {} +
 export HOME=$T/home
 mkdir -p "$HOME" "$T/skill" "$T/scratch" "$T/repo" "$T/bin"
 cp "$root/lo-spawn.sh" "$root/lo-research.sh" "$T/skill/"
-printf '#!/bin/sh\necho "$*" >> "%s"\n' "$T/usage" > "$T/skill/lo-usage.sh"
+cat > "$T/skill/lo-usage.sh" <<EOF
+#!/bin/sh
+case "\$1" in
+  effort) echo "high-\$2" ;;
+  brief) echo "Resources: brief for \$2." ;;
+  *) echo "\$*" >> "$T/usage" ;;
+esac
+EOF
 # Some machines have no `timeout`; the script only needs it to run the command.
 printf '#!/bin/sh\nshift\nexec "$@"\n' > "$T/bin/timeout"
 # `lo-research.sh deny` reads the MCP servers from `claude mcp list`: one here,
@@ -52,6 +59,12 @@ spawn 12 adopt-review "Review the adopted PR #12."
 check "adopt-review: never force-push still holds" has "never force-push, never rebase a branch with an open PR"
 check "adopt-review: the person's PR keeps its draft state" has "leave its draft state as you found it"
 check "adopt-review: not the default line" not_has "$default"
+
+# The resource brief ends the prompt, after the guard, and the effort level
+# for the kind goes to cca.
+spawn 12 review "Work on PR #12."
+check "the brief for the kind is the last line of the prompt" [ "$(tail -n 1 "$T/prompt")" = "Resources: brief for review." ]
+check "the effort level for the kind goes to cca" grep -q -- "--effort high-review " "$T/args"
 
 # The ticket pattern: LO_SPAWN_TICKET_RE, else LO_PREFIX-<digits>, LO_PREFIX
 # being XXX when unset, as in gate.sh.

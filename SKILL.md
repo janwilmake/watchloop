@@ -67,6 +67,8 @@ and every tick read it:
 | `LO_SCHEDULES_FETCH` | — | seconds between two fetches of `origin/<LO_BASE>` for the jobs (default `900`) |
 | `LO_BUDGET_WEEK` | — | USD at list price that `lo-usage.sh` counts as 100% of the week (default `7000`) |
 | `LO_USAGE_WEEK_RESET` | — | when the plan's week resets, read off `/usage`, e.g. `mon 09:00`; empty = the last 7 days |
+| `LO_KIND_BUDGET` | — | per agent kind, `<minutes>/<effort>/<verify\|quick>` overrides of the soft deadline, the `--effort` level and the pace, space separated, a field may be empty: `new=120/max merge=//quick` (defaults: Step 4) |
+| `LO_USAGE_TIGHT_PCT` | — | at this week's usage percentage or above, every agent's brief says to finish quickly (default `85`) |
 | `LO_WEEKLY_CHANNEL` | — | Slack channel id for the weekly report; empty = no report. Needs `LO_USAGE_WEEK_RESET` and `LO_SLACK=1` |
 | `LO_SPAWN_PROMPT_ROOT` | — | `lo-spawn.sh` takes prompt files only from under this folder (default `/tmp/claude-<uid>`) |
 | `LO_MCP_ALLOW` | — | the MCP servers a coding agent keeps, space separated, matched without case and without the `claude_ai_` or `plugin_<plugin>_` in front of the name; every other server of the host is denied whole (default `linear slack axiom hyre* intercom`). `lo-research.sh servers` shows what it allows |
@@ -1223,7 +1225,8 @@ started with `--dangerously-skip-permissions` needs no rule.
 The flags `lo-spawn.sh` passes:
 
 ```bash
-cca "<prompt + standing rules>" --dangerously-skip-permissions \
+cca "<prompt + standing rules + resource brief>" --effort "$(lo-usage.sh effort <kind>)" \
+  --dangerously-skip-permissions \
   --disallowedTools="$(~/.claude/skills/watchloop/lo-research.sh deny)" \
   --non-interactive --model opus --session-id "$sid"
 ```
@@ -1238,7 +1241,23 @@ names this host gives them, read from `claude mcp list`: Claude Code matches a
 rule against the tool name case for case, and one host calls a server
 "claude.ai fastmail" where another says "claude.ai Fastmail". With no list of
 servers, `lo-spawn.sh` starts no agent;
-`--non-interactive` is what returns the slot to the pool; Opus for judgment.
+`--non-interactive` is what returns the slot to the pool; Opus for judgment;
+`--effort` sets how hard the agent thinks, per kind, so no prompt has to ask
+for effort in words. The resource brief, from `lo-usage.sh brief <kind>`, tells
+the agent when it started, its soft deadline, the plan's usage from the last
+tick, whether to finish quickly or use the time to verify, and how long `cca`
+keeps the session open (`CCA_GRACE` after a turn ends with nothing running,
+up to `CCA_MAX_BUSY` while its own background work runs). Research agents get
+the same brief and effort from `lo-research.sh`. Defaults per kind:
+
+| kind | soft deadline | effort | pace |
+| --- | --- | --- | --- |
+| `new` | 90 min | xhigh | verify |
+| `review`, `adopt-review` | 60 min | xhigh | verify |
+| `fix`, `rework`, `merge`, `restack`, `runbook` | 45 min | high | verify |
+| `followups` | 30 min | medium | quick |
+| `2s`, `2t`, `2i` | 20 min | high | verify |
+
 `--session-id` and the tag are what put the agent's cost on its ticket in the
 usage ledger; `lo-usage.sh` looks up the ticket's Linear project itself. Work on
 an existing PR passes the ticket from its branch. A research agent (2s, 2t, 2i) is
@@ -1309,9 +1328,9 @@ symlink into the user's checkout, so **no agent may run `npm install`**. See
 One or two lines: the resource numbers, what was taken and of which kind, the
 slots, any PR promoted, what is left in each cache, and the week's usage
 percentage from `~/.claude/skills/watchloop/lo-usage.sh` (run it every
-tick: it is also what settles finished agents into the ledger). The percentage
-is reported, not acted on. The plan's 5-hour session is not estimated here:
-only `/usage` knows it.
+tick: it is also what settles finished agents into the ledger, and what puts
+the percentage in the next agents' resource brief). The plan's 5-hour session
+is not estimated here: only `/usage` knows it.
 
 **The problem reports.** Run `~/.claude/skills/watchloop/lo-problem.sh new`
 every tick and put each line it prints in the report, unchanged. A line is one
@@ -1579,9 +1598,7 @@ else: no features, no bug fixes.
   be. **You are the judge because you read it; the gate only counts.**
 * Run `REVIEW_COMMAND`, but **do not let it post**: write the review to a file
   and log it as a `review` entry, not a GitHub review with line notes and not a
-  comment of its own. Run it in the foreground and poll any background subagent —
-  idling ends the session and kills the pending review. Confirm the entry is in
-  the log before you fix anything.
+  comment of its own. Confirm the entry is in the log before you fix anything.
 * Then **one** fix pass: every blocker, plus mechanical nits inside files the PR
   already changed. Leave the rest, do not widen the diff, do not review twice.
   Re-run the `AGENT_GUIDE` checks, re-test in the browser any blocker whose proof
@@ -1659,9 +1676,9 @@ channel id and the thread `ts`.
   Read the sheet and the transcript together, and open a single frame when the
   text on the sheet is too small. Say in one line when a file could not be read
   (a private Loom, a file over 10 MB).
-* **Spend real effort.** Read the code that answers the question, not only its
-  docs. A research agent cannot run it: read the tests, the logs and staging
-  instead. Say what you verified and what you only read.
+* **Read the code** that answers the question, not only its docs. A research
+  agent cannot run it: read the tests, the logs and staging instead. Say what
+  you verified and what you only read.
 * **Triage against the tracker.** Search Linear and the open PRs for work on the
   same subject, and link every hit with its status: "already in progress in
   XXX-123", "fixed in #456, not released yet". Related work a person can click
@@ -1712,8 +1729,7 @@ channel id and the thread `ts`.
   text.
 * **Add no signature and no marker.** The message is posted from the loop's own
   account, and that is how the loop knows it.
-* Post with `lo-research.sh reply` in the foreground and read the thread back
-  before you stop. The session ends 120 seconds after you stop talking.
+* Post with `lo-research.sh reply` and read the thread back before you stop.
 
 **needs-screenshot** — the narrowest: check out the branch, start a dev server,
 drive the changed screen, capture before and after, edit them into **Problem**

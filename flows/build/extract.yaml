@@ -671,7 +671,7 @@ runtime:
       - from: '> **No Claude in Chrome tools?**'
         to: '> window, never call `resize_window`.'
       - from: '**slack research** (2s) —'
-        to: 'before you stop. The session ends 120 seconds after you stop talking.'
+        to: '* Post with `lo-research.sh reply` and read the thread back before you stop.'
       - from: '## Mode: status'
         to: 'Rebuild nothing.'
       - from: '## Mode: stop'
@@ -1441,16 +1441,6 @@ neutral:
       **end with the same teardown as the agent prompt**
       (`implement.md`): close the browser windows and tabs they opened,
       and stop the dev server, which outlives the session otherwise.
-  - units:
-      - briefs/review.md
-    note: the foreground rule is about one agent CLI's non-interactive mode
-    find: |-
-      comment of its own. Run it in the foreground and poll any background subagent —
-        idling ends the session and kills the pending review. Confirm the entry is in
-        the log before you fix anything.
-    replace: |-
-      comment of its own. Wait for the review to finish; ending the session
-        kills it. Confirm the entry is in the log before you fix anything.
   - units:
       - briefs/review.md
     find: '· [Claude Session](…)`'

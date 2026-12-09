@@ -99,6 +99,13 @@ fi
 
 deny=$(cd "$repo" && "$here/lo-research.sh" deny) || die "no deny list, so no agent"
 
+# The agent's time, the plan's usage and its pace, as facts it can plan
+# around, and an effort level by kind instead of words that ask for effort.
+# CCA_GRACE and CCA_MAX_BUSY from .env must reach cca as well as the brief.
+export CCA_GRACE CCA_MAX_BUSY
+brief=$("$here/lo-usage.sh" brief "$kind") || die "no resource brief for '$kind'"
+effort=$("$here/lo-usage.sh" effort "$kind") || die "no effort level for '$kind'"
+
 sid=$(uuidgen)
 if [[ "$target" =~ ^[0-9]+$ ]]; then
   ticket=$(grep -oE "$ticket_re" <<<"$prompt" | head -1 || true)
@@ -108,7 +115,9 @@ elif [[ "$target" =~ ^($ticket_re)$ ]]; then
 fi
 
 cd "$repo"
-out=$(CCA_SLOTS="${LO_MAX_AGENTS:-16}" timeout 90 "$cca_bin" "$prompt$guard" \
+out=$(CCA_SLOTS="${LO_MAX_AGENTS:-16}" timeout 90 "$cca_bin" "$prompt$guard
+
+$brief" --effort "$effort" \
   --dangerously-skip-permissions \
   --disallowedTools="$deny" \
   --non-interactive --model opus --session-id "$sid" 2>&1 | tail -1) || true

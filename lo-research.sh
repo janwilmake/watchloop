@@ -300,7 +300,10 @@ Read-only git goes through \`$here/lo-research.sh git <log|show|diff|grep|blame|
 
 When the task or the environment is what stops you (a missing access, a credential or a tool that fails, two instructions that contradict), record it with \`$here/lo-problem.sh <missing|credential|tool|instructions|other> \"<one line>\"\`: nobody reads your last line, and these reports are read together so the harness gets fixed. They are posted to a team channel: name no person and no customer in one, and no secret; use ids.$prodline
 
-$body"
+$body
+
+$("$here/lo-usage.sh" brief "$kind")"
+    effort=$("$here/lo-usage.sh" effort "$kind")
     if [ "$dry" = 1 ]; then
       echo "settings $settings"; jq . "$settings"; printf '%s\n' "$prompt"
       rm -rf "$run" "$settings"; exit 0
@@ -309,6 +312,6 @@ $body"
     { "$CCA" 2>&1 || true; } | grep -q -- --allowlist \
       || { echo "lo-research: $CCA has no --allowlist; update multiclaude" >&2; exit 1; }
     "$here/lo-usage.sh" tag "$sid" - --kind "$kind" >/dev/null 2>&1 || true
-    (cd "$REPO" && "$CCA" "$prompt" --non-interactive --allowlist "$settings" --model opus --session-id "$sid") ;;
+    (cd "$REPO" && "$CCA" "$prompt" --non-interactive --allowlist "$settings" --model opus --effort "$effort" --session-id "$sid") ;;
   *) sed -n '2,26p' "$0" >&2; exit 1 ;;
 esac
