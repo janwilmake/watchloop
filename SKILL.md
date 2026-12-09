@@ -1248,7 +1248,10 @@ the agent when it started, its soft deadline, the plan's usage from the last
 tick, whether to finish quickly or use the time to verify, and how long `cca`
 keeps the session open (`CCA_GRACE` after a turn ends with nothing running,
 up to `CCA_MAX_BUSY` while its own background work runs). Research agents get
-the same brief and effort from `lo-research.sh`. Defaults per kind:
+the same brief and effort from `lo-research.sh`. Both start no agent with a
+`cca` whose watchdog ends a session in the middle of a turn (multiclaude
+before its turn hooks): no prompt asks an agent to stay in the foreground any
+more. Defaults per kind:
 
 | kind | soft deadline | effort | pace |
 | --- | --- | --- | --- |

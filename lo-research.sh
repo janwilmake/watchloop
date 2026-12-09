@@ -34,7 +34,8 @@
 # The prompt comes on stdin, or from --prompt-file. This script puts a fixed
 # opening above it that says how to answer.
 #
-# Needs a cca with --allowlist (janwilmake/multiclaude); LO_CCA names another one.
+# Needs a cca with --allowlist and the turn hooks (janwilmake/multiclaude); LO_CCA
+# names another one.
 set -euo pipefail
 # The rules hold globs (`mcp__*__*send*`, `Read(//**/.env)`): none may expand
 # against the files of the current directory.
@@ -311,6 +312,10 @@ $("$here/lo-usage.sh" brief "$kind")"
     # An older cca hands --allowlist to claude, which refuses it.
     { "$CCA" 2>&1 || true; } | grep -q -- --allowlist \
       || { echo "lo-research: $CCA has no --allowlist; update multiclaude" >&2; exit 1; }
+    # The brief says the session stays while a turn runs; an older cca has no
+    # turn hook and ends it mid-turn.
+    grep -q UserPromptSubmit "$(command -v "$CCA")" 2>/dev/null \
+      || { echo "lo-research: $CCA ends a session in the middle of a turn; update multiclaude" >&2; exit 1; }
     "$here/lo-usage.sh" tag "$sid" - --kind "$kind" >/dev/null 2>&1 || true
     (cd "$REPO" && "$CCA" "$prompt" --non-interactive --allowlist "$settings" --model opus --effort "$effort" --session-id "$sid") ;;
   *) sed -n '2,26p' "$0" >&2; exit 1 ;;

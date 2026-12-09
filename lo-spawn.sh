@@ -99,6 +99,12 @@ fi
 
 deny=$(cd "$repo" && "$here/lo-research.sh" deny) || die "no deny list, so no agent"
 
+# The prompts let an agent wait on its own background work, and the brief
+# says the session stays while a turn runs. An older cca has no turn hook and
+# ends such a session mid-turn.
+grep -q UserPromptSubmit "$cca_bin" 2>/dev/null \
+  || die "$cca_bin ends a session in the middle of a turn; update multiclaude"
+
 # The agent's time, the plan's usage and its pace, as facts it can plan
 # around, and an effort level by kind instead of words that ask for effort.
 # CCA_GRACE and CCA_MAX_BUSY from .env must reach cca as well as the brief.

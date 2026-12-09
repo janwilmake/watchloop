@@ -27,8 +27,11 @@ printf '#!/bin/sh\nshift\nexec "$@"\n' > "$T/bin/timeout"
 # `lo-research.sh deny` reads the MCP servers from `claude mcp list`: one here,
 # or none while $T/no-claude holds anything. The cca stub records the deny list.
 printf '#!/bin/sh\n[ -s "%s" ] && exit 1\necho "mail.example: https://mail.example/mcp - ok"\n' "$T/no-claude" > "$T/bin/claude"
-printf '#!/bin/sh\nprintf %%s "$1" > "%s"\nprintf %%s "$*" > "%s"\necho "agent-7 -> somewhere"\n' "$T/prompt" "$T/args" > "$T/bin/cca"
-chmod +x "$T/skill/lo-usage.sh" "$T/bin/cca" "$T/bin/timeout" "$T/bin/claude"
+# A cca whose watchdog keeps a session that is in a turn installs a
+# UserPromptSubmit hook; cca-old is one from before that.
+printf '#!/bin/sh\nprintf %%s "$1" > "%s"\nprintf %%s "$*" > "%s"\necho "agent-7 -> somewhere"\n' "$T/prompt" "$T/args" > "$T/bin/cca-old"
+{ cat "$T/bin/cca-old"; echo '# hooks: UserPromptSubmit Stop StopFailure'; } > "$T/bin/cca"
+chmod +x "$T/skill/lo-usage.sh" "$T/bin/cca" "$T/bin/cca-old" "$T/bin/timeout" "$T/bin/claude"
 export PATH="$T/bin:$PATH"
 fails=0
 not() { ! "$@"; }
@@ -65,6 +68,11 @@ check "adopt-review: not the default line" not_has "$default"
 spawn 12 review "Work on PR #12."
 check "the brief for the kind is the last line of the prompt" [ "$(tail -n 1 "$T/prompt")" = "Resources: brief for review." ]
 check "the effort level for the kind goes to cca" grep -q -- "--effort high-review " "$T/args"
+# The prompts and the brief rely on cca keeping a session that is in a turn;
+# an older cca ends it mid-turn, so it starts no agent.
+spawn 12 review "Work on PR #12." CCA_BIN="$T/bin/cca-old"
+check "an older cca starts no agent" [ ! -s "$T/prompt" ]
+check "an older cca: the error says to update multiclaude" grep -q "update multiclaude" "$T/err"
 
 # The ticket pattern: LO_SPAWN_TICKET_RE, else LO_PREFIX-<digits>, LO_PREFIX
 # being XXX when unset, as in gate.sh.
