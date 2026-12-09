@@ -5,6 +5,8 @@
 #   lo-usage.sh tag <session-uuid> <ticket|-> [--kind <kind>] [--pr <n>]
 #                                               ("-": work with no ticket, e.g. --kind 2s,
 #                                               or --kind 2r for a scheduled job)
+#   lo-usage.sh effort <kind>                   the --effort level an agent of that kind gets
+#   lo-usage.sh brief <kind>                    the resource paragraph for its prompt
 #
 # Reads every Claude Code transcript on this machine (~/.claude/projects), the
 # user's own sessions as well as the agents', because they all draw on the same
@@ -62,6 +64,54 @@ row = {"at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:
 with open(path, "a") as f:
     f.write(json.dumps(row) + "\n")
 PY
+  exit 0
+fi
+
+# An agent of each kind gets a soft deadline in minutes, an effort level and a
+# pace: verify (use the time to check the work) or quick (finish fast).
+# LO_KIND_BUDGET overrides them per kind, space separated, any field may be
+# left out: "new=120/max/verify merge=20".
+if [ "${1:-}" = effort ] || [ "${1:-}" = brief ]; then
+  [ $# -eq 2 ] || { sed -n '8,9p' "$0" >&2; exit 2; }
+  kind=$2
+  case $kind in
+    new) spec=90/xhigh/verify ;;
+    review|adopt-review) spec=60/xhigh/verify ;;
+    fix|rework|merge|restack|runbook) spec=45/high/verify ;;
+    followups) spec=30/medium/quick ;;
+    2s|2t|2i) spec=20/high/verify ;;
+    *) echo "lo-usage: unknown kind '$kind'" >&2; exit 2 ;;
+  esac
+  IFS=/ read -r minutes effort pace <<<"$spec"
+  for o in ${LO_KIND_BUDGET:-}; do
+    [ "${o%%=*}" = "$kind" ] || continue
+    IFS=/ read -r m e p <<<"${o#*=}"
+    minutes=${m:-$minutes} effort=${e:-$effort} pace=${p:-$pace}
+  done
+  [[ $minutes =~ ^[0-9]+$ ]] && [[ $effort =~ ^(low|medium|high|xhigh|max)$ ]] && [[ $pace =~ ^(verify|quick)$ ]] \
+    || { echo "lo-usage: LO_KIND_BUDGET gives $kind '$minutes/$effort/$pace'; want <minutes>/<low|medium|high|xhigh|max>/<verify|quick>" >&2; exit 2; }
+  [ "$1" = effort ] && { echo "$effort"; exit 0; }
+
+  # The figure the last full run wrote; every tick makes one, so an older file
+  # means the loop is not running it and the figure is not shown.
+  usage="Plan usage: unknown."
+  tight=0
+  if [ -s "$dir/now.json" ] && [ $(( $(date +%s) - $(stat -c %Y "$dir/now.json" 2>/dev/null || stat -f %m "$dir/now.json") )) -lt 10800 ]; then
+    read -r pct resets < <(jq -r '"\(.week_pct) \(.week_resets // "")"' "$dir/now.json")
+    usage="Plan usage: ${pct}% of this week's budget (an estimate${resets:+; it resets $resets})."
+    awk -v p="$pct" -v t="${LO_USAGE_TIGHT_PCT:-85}" 'BEGIN { exit !(p >= t) }' && tight=1
+  fi
+  if [ "$tight" = 1 ]; then
+    pace="Pace: finish quickly, the plan is near its weekly limit. Do what the task asks, check it once, and stop."
+  elif [ "$pace" = quick ]; then
+    pace="Pace: finish quickly. Do what the task asks, check it once, and stop."
+  else
+    pace="Pace: use the time to verify your work before you finish."
+  fi
+  now=$(date +%s)
+  at() { date -d "@$1" '+%a %H:%M %Z' 2>/dev/null || date -r "$1" '+%a %H:%M %Z'; }
+  grace=$(( (${CCA_GRACE:-120} + 59) / 60 )) busy=$(( (${CCA_MAX_BUSY:-7200} + 59) / 60 ))
+  echo "Resources: started $(at "$now"); soft deadline $(at $(( now + minutes * 60 ))) ($minutes min). Past the deadline, finish what you have and write down what is left. $usage $pace Your own background work (a shell job, a Monitor, a background subagent) keeps this session open; with nothing running, the session ends $grace min after your turn ends. Hard limit: $busy min after your last turn ended, or after the start while no turn has ended, the session ends even with work running."
   exit 0
 fi
 
@@ -304,10 +354,15 @@ out = {"windows": windows, "week_by_project": {k: round(v, 2) for k, v in by_pro
        "last_week": last_week,
        "sessions_active": running, "ledger_new": len(new),
        "unknown_models": sorted(m for m in unknown_models if m)}
+hm = lambda iso_s: dt.datetime.fromisoformat(iso_s).strftime("%a %H:%M")
+# For `brief`, which every spawn runs and which must not read every transcript.
+week = windows["week"]
+with open(f"{dir}/now.json.tmp", "w") as f:
+    json.dump({"week_pct": week["pct"], "week_resets": hm(week["resets"]) if week["resets"] else None}, f)
+os.replace(f"{dir}/now.json.tmp", f"{dir}/now.json")
 if as_json:
     print(json.dumps(out, indent=2))
     sys.exit(0)
-hm = lambda iso_s: dt.datetime.fromisoformat(iso_s).strftime("%a %H:%M")
 for name, w in windows.items():
     tail = f"   resets {hm(w['resets'])}" if w["resets"] else ""
     print(f"{name:<5} ${w['usd']:>8,.0f} / ${w['budget']:,.0f}  {w['pct']:>5.1f}%{tail}")

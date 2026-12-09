@@ -341,8 +341,7 @@ and stop the dev server, which outlives the session otherwise.
   be. **You are the judge because you read it; the gate only counts.**
 * Run `REVIEW_COMMAND`, but **do not let it post**: write the review to a file
   and log it as a `review` entry, not a GitHub review with line notes and not a
-  comment of its own. Wait for the review to finish; ending the session
-  kills it. Confirm the entry is in the log before you fix anything.
+  comment of its own. Confirm the entry is in the log before you fix anything.
 
 Then, in this same run, the next stage of the flow, `fix`:
 

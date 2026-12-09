@@ -34,7 +34,8 @@
 # The prompt comes on stdin, or from --prompt-file. This script puts a fixed
 # opening above it that says how to answer.
 #
-# Needs a cca with --allowlist (janwilmake/multiclaude); LO_CCA names another one.
+# Needs a cca with --allowlist and the turn hooks (janwilmake/multiclaude); LO_CCA
+# names another one.
 set -euo pipefail
 # The rules hold globs (`mcp__*__*send*`, `Read(//**/.env)`): none may expand
 # against the files of the current directory.
@@ -326,7 +327,10 @@ Read-only git goes through \`$here/lo-research.sh git <log|show|diff|grep|blame|
 
 When the task or the environment is what stops you (a missing access, a credential or a tool that fails, two instructions that contradict), record it with \`$here/lo-problem.sh <missing|credential|tool|instructions|other> \"<one line>\"\`: nobody reads your last line, and these reports are read together so the harness gets fixed. They are posted to a team channel: name no person and no customer in one, and no secret; use ids.$prodline
 
-$body"
+$body
+
+$("$here/lo-usage.sh" brief "$kind")"
+    effort=$("$here/lo-usage.sh" effort "$kind")
     if [ "$dry" = 1 ]; then
       echo "settings $settings"; jq . "$settings"; printf '%s\n' "$prompt"
       rm -rf "$run" "$settings"; exit 0
@@ -334,7 +338,11 @@ $body"
     # An older cca hands --allowlist to claude, which refuses it.
     { "$CCA" 2>&1 || true; } | grep -q -- --allowlist \
       || { echo "lo-research: $CCA has no --allowlist; update multiclaude" >&2; exit 1; }
+    # The brief says the session stays while a turn runs; an older cca has no
+    # turn hook and ends it mid-turn.
+    grep -q UserPromptSubmit "$(command -v "$CCA")" 2>/dev/null \
+      || { echo "lo-research: $CCA ends a session in the middle of a turn; update multiclaude" >&2; exit 1; }
     "$here/lo-usage.sh" tag "$sid" - --kind "$kind" >/dev/null 2>&1 || true
-    (cd "$REPO" && "$CCA" "$prompt" --non-interactive --allowlist "$settings" --model opus --session-id "$sid") ;;
+    (cd "$REPO" && "$CCA" "$prompt" --non-interactive --allowlist "$settings" --model opus --effort "$effort" --session-id "$sid") ;;
   *) sed -n '2,26p' "$0" >&2; exit 1 ;;
 esac
