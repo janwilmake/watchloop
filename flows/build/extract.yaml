@@ -1538,6 +1538,11 @@ neutral:
       - Never merge a PR, never push to '"$base"' or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open a draft, and never change the draft state of a PR you did not open: only the orchestrator promotes.
   - units:
       - briefs/standing-rules.md
+    note: the problem report goes to the local runtime's lo-problem.sh store; a target has none yet
+    regex: '^- When the task or the environment, not your own code, is what stops you .*\n'
+    replace: ''
+  - units:
+      - briefs/standing-rules.md
     find: |-
       never push to '"$base"' or the default branch
     replace: never push to <BASE_BRANCH> or the default branch
