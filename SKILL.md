@@ -1207,6 +1207,9 @@ prompt that lives outside the scratch space, still holds a template
 placeholder, or never names its own PR or ticket, tags the session in the usage
 ledger, starts `cca` with the flags below from `LO_REPO`, and writes the
 dispatch marker for a PR. Never call `cca` directly for a coding agent.
+**When it fails with `no deny list`, no agent starts** until `claude mcp list`
+works on this host again: tell the user once, with the error, and try the next
+spawn on the next tick.
 
 **In auto mode, allow the script once.** Claude Code's auto-mode classifier
 refuses a skipped-permissions spawn that the user did not ask for in the chat

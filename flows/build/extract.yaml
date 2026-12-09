@@ -659,7 +659,7 @@ runtime:
         to: 'you take them and write the file back **before** spawning.'
       - from: '### Step 4 — spawn'
         to: '~/.claude/skills/watchloop/lo-spawn.sh <PR#|TICKET|label> <kind> <prompt-file>'
-      - from: '**In auto mode, allow the'
+      - from: '**When it fails with `no deny list`, no agent starts**'
         to: 'read with `media-digest slack:<id>` only: a URL would be a fetch.'
       - from: 'Two `cca` rules bite here:'
         to: '`~/.claude/skills/multiclaude/SKILL.md`.'
