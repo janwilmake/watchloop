@@ -69,6 +69,8 @@ and every tick read it:
 | `LO_USAGE_WEEK_RESET` | — | when the plan's week resets, read off `/usage`, e.g. `mon 09:00`; empty = the last 7 days |
 | `LO_WEEKLY_CHANNEL` | — | Slack channel id for the weekly report; empty = no report. Needs `LO_USAGE_WEEK_RESET` and `LO_SLACK=1` |
 | `LO_SPAWN_PROMPT_ROOT` | — | `lo-spawn.sh` takes prompt files only from under this folder (default `/tmp/claude-<uid>`) |
+| `LO_MCP_ALLOW` | — | the MCP servers a coding agent keeps, space separated, matched without case and without the `claude_ai_` or `plugin_<plugin>_` in front of the name; every other server of the host is denied whole (default `linear slack axiom hyre* intercom`). `lo-research.sh servers` shows what it allows |
+| `LO_MCP_TTL` | — | minutes `lo-research.sh deny` keeps its list of the host's MCP servers before it asks `claude mcp list` again (default `10`) |
 | `LO_SPAWN_STALE_MARKERS` | — | strings, space separated, that `lo-spawn.sh` refuses in a prompt besides its own (`@PR@`, `@TICKET@`, …) |
 | `LO_INTERCOM_CHANNEL` `LO_INTERCOM_DISCUSSION` | — | the Slack channel where a bot posts each new Intercom conversation, and the channel where the loop opens one research thread per conversation (2t); empty = off |
 | `LO_PERMISSIONS` | `PERMISSIONS_FILE` | the shared permissions file (default `<LO_REPO>/.agents/permissions.md`), read as merged on `origin/BASE_BRANCH` through `gate.sh --permissions`. When it exists, it replaces the five `LO_SLACK_*_EMAILS` lists; see "Permissions" below |
@@ -1205,6 +1207,9 @@ prompt that lives outside the scratch space, still holds a template
 placeholder, or never names its own PR or ticket, tags the session in the usage
 ledger, starts `cca` with the flags below from `LO_REPO`, and writes the
 dispatch marker for a PR. Never call `cca` directly for a coding agent.
+**When it fails with `no deny list`, no agent starts** until `claude mcp list`
+works on this host again: tell the user once, with the error, and try the next
+spawn on the next tick.
 
 **In auto mode, allow the script once.** Claude Code's auto-mode classifier
 refuses a skipped-permissions spawn that the user did not ask for in the chat
@@ -1223,9 +1228,15 @@ cca "<prompt + standing rules>" --dangerously-skip-permissions \
 ```
 
 Every flag is load-bearing: nobody is awake to answer a prompt;
-`--disallowedTools=` takes WebFetch, WebSearch and every send that reaches a
-customer away from an agent that reads a ticket a customer's words may have
-written (the `=` is not optional: without it the flag eats the prompt);
+`--disallowedTools=` takes WebFetch, WebSearch, every send that reaches a
+customer or posts in public, and every MCP server outside `LO_MCP_ALLOW` away
+from an agent that reads a ticket a customer's words may have written (the `=`
+is not optional: without it the flag eats the prompt). The sends are denied by
+tool name under any server (`mcp__*__*send*`), the other servers under the
+names this host gives them, read from `claude mcp list`: Claude Code matches a
+rule against the tool name case for case, and one host calls a server
+"claude.ai fastmail" where another says "claude.ai Fastmail". With no list of
+servers, `lo-spawn.sh` starts no agent;
 `--non-interactive` is what returns the slot to the pool; Opus for judgment.
 `--session-id` and the tag are what put the agent's cost on its ticket in the
 usage ledger; `lo-usage.sh` looks up the ticket's Linear project itself. Work on
@@ -1284,7 +1295,8 @@ read with `media-digest slack:<id>` only: a URL would be a fetch.
 **A coding agent keeps skipped permissions, without the deny list's tools.** It
 needs `npm`, `git push`, `gh` and a browser for its screenshots, and no
 allowlist names those safely yet. It still loses WebFetch, WebSearch and the
-customer-facing sends (`--disallowedTools=` above). `curl` and the browser stay,
+customer-facing sends and the MCP servers it has no use for
+(`--disallowedTools=` above). `curl` and the browser stay,
 so this narrows the agent; it does not close it.
 
 Two `cca` rules bite here: **there is no name argument**, and `node_modules` is a

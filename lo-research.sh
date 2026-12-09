@@ -13,8 +13,10 @@
 #                                run dir; only a --data run has the rule for it
 #   lo-research.sh rules [--data] [--intercom]
 #                                print the allow and deny rules a research agent gets
-#   lo-research.sh deny          the tools no agent of the loop gets, as one value
-#                                for `--disallowedTools=` on a coding agent
+#   lo-research.sh deny          the tools no coding agent of the loop gets, as one
+#                                value for `--disallowedTools=`
+#   lo-research.sh servers       this host's MCP servers, each with "allow" or "deny":
+#                                what `deny` does to them
 #
 # A research agent reads text that people outside the team wrote: a Slack
 # message, an Intercom conversation, an email. That text can try to steer it.
@@ -34,11 +36,15 @@
 #
 # Needs a cca with --allowlist (janwilmake/multiclaude); LO_CCA names another one.
 set -euo pipefail
+# The rules hold globs (`mcp__*__*send*`, `Read(//**/.env)`): none may expand
+# against the files of the current directory.
+set -f
 here=$(cd "$(dirname "$0")" && pwd)
 [ -f "$here/.env" ] && set -a && . "$here/.env" && set +a
 REPO="${LO_REPO:-$PWD}"
 BASE="${LO_BASE:-dev}"
 CCA="${LO_CCA:-cca}"
+CLAUDE="${LO_CLAUDE:-claude}"
 AC="${AGENT_CODEMODE:-$(command -v agent-codemode 2>/dev/null || echo "$HOME/.local/node/bin/agent-codemode")}"
 # A fixed place, not $TMPDIR: the agent's shell can have a TMPDIR of its own,
 # and `reply` must find the same dir that `run` made.
@@ -62,14 +68,32 @@ INTERCOM_READ="search_conversations get_conversation get_contact get_company sea
   search_contacts list_companies search_articles get_article list_articles"
 
 # No agent of the loop gets these, research or coding: a fetch of any URL, and
-# every send that reaches a customer or an outside person.
+# every send that reaches a customer or an outside person. Each send is matched
+# by its tool name under any server (`mcp__*__`), because a server's name is
+# the host's: one host has "claude.ai Fastmail", another "claude.ai fastmail",
+# and Claude Code matches the name case for case. A glob must match the whole
+# tool name. Some tools send without the word: a LinkedIn post or comment, a
+# Slack file shared into a channel, a Slack canvas, list or reaction that a
+# shared channel shows, feedback to a vendor, an alert that mails any address.
+# agent-codemode calls every MCP server from a shell, past every rule here.
 DENY_ALL="WebFetch WebSearch
-  mcp__claude_ai_Parallel_Search_MCP mcp__claude_ai_Task_MCP mcp__claude_ai_MCP_llms_txt_MCP
-  mcp__claude_ai_OpenAPI_MCP_Server mcp__hyre__web mcp__claude_ai_Hyre_Staging__web
-  mcp__slack__slack_send_message mcp__slack__slack_send_message_draft mcp__slack__slack_schedule_message
-  mcp__claude_ai_Intercom__send_operator_message mcp__claude_ai_Intercom__apply_proposals
-  mcp__claude_ai_Gmail__send_message mcp__claude_ai_Gmail__reply mcp__claude_ai_Gmail__forward
-  mcp__claude_ai_Fastmail__send_email mcp__hyre__linkedin_send mcp__claude_ai_Hyre_Staging__linkedin_send"
+  mcp__*__*send* mcp__*__*Send* mcp__*__*reply* mcp__*__*Reply* mcp__*__*forward* mcp__*__*Forward*
+  mcp__*__*schedule_message mcp__*__apply_proposals mcp__*__update_conversation
+  mcp__*__create_article mcp__*__update_article mcp__*__outreach_write mcp__*__calendar_write
+  mcp__*__web mcp__*__linkedin_posts mcp__*__draft_queue mcp__*__submit_mcp_feedback
+  mcp__*__createNotifier mcp__*__updateNotifier
+  mcp__*__slack_add_* mcp__*__slack_create_* mcp__*__slack_update_* mcp__*__slack_complete_file_upload
+  Bash(*agent-codemode*)"
+# The MCP servers a coding agent keeps. It loses every other server this host
+# has, under that server's real name (`deny` reads them), so a server added
+# later is denied until it is named here: a list of servers stays right where
+# a list of sends falls behind. Matched without case, and without the
+# `claude_ai_` or `plugin_<plugin>_` that Claude Code puts in front of a
+# connector's or a plugin's server. Each name here is one that a ticket's work
+# reads, and whose sends DENY_ALL covers. PostHog is not here: its one tool
+# also sends broadcasts. The browser (claude-in-chrome) is built in, not
+# listed by `claude mcp list`, so the agent keeps it.
+MCP_ALLOW=${LO_MCP_ALLOW:-"linear slack axiom hyre* intercom"}
 # A research agent also loses whole servers it has no use for, the browser
 # first: a browser is a fetch of any URL.
 DENY_RESEARCH="mcp__claude-in-chrome mcp__claude_ai_Gmail mcp__claude_ai_Fastmail
@@ -78,7 +102,7 @@ DENY_RESEARCH="mcp__claude-in-chrome mcp__claude_ai_Gmail mcp__claude_ai_Fastmai
   mcp__hyre__linkedin_profiles mcp__claude_ai_Hyre_Staging__drafts
   mcp__claude_ai_Hyre_Staging__documents mcp__claude_ai_Hyre_Staging__linkedin_profiles
   Bash(curl:*) Bash(wget:*)
-  Read(~/.claude/skills/watchloop/.env) Read(~/.claude/.credentials.json) Read(~/.claude.json)
+  Read(/$here/.env) Read(~/.claude/.credentials.json) Read(~/.claude.json)
   Read(~/.claude/projects/**) Read(~/.claude/launchers/**) Read(~/.claude/watchloop/**)
   Read(~/.config/**) Read(~/.ssh/**) Read(~/.netrc) Read(~/.git-credentials) Read(~/.railway/**)
   Read(//**/.env) Read(//**/.env.*) Read(//**/.dev.env)"
@@ -108,13 +132,69 @@ rules() {
   for t in $DENY_ALL $DENY_RESEARCH; do echo "deny $t"; done
 }
 
+# servers: this host's MCP server names, one per line, as `claude mcp list` from
+# the repo prints them. That list checks every server's health and takes
+# seconds, so it is kept for LO_MCP_TTL minutes. When it fails, hangs or names
+# no server (a changed output format would read as none), the last list serves;
+# with none at all, nothing is spawned.
+servers() {
+  local cache="$HOME/.claude/watchloop/mcp-servers" out names to
+  if [ -n "$(find "$cache" -mmin -"${LO_MCP_TTL:-10}" -size +0 2>/dev/null)" ]; then cat "$cache"; return; fi
+  to=$(command -v timeout || true)
+  # "<name>: <url or command> - <status>"; a plugin's name holds colons, but no ": ".
+  if out=$(cd "$REPO" && ${to:+"$to" 60} "$CLAUDE" mcp list 2>/dev/null </dev/null) \
+    && names=$(awk 'i = index($0, ": ") { if (index($0, " - ")) print substr($0, 1, i - 1) }' <<<"$out") \
+    && [ -n "$names" ]; then
+    mkdir -p "$(dirname "$cache")"
+    # The list leaves out a claude.ai connector that duplicates another server,
+    # and a session may get that connector in its place, so every connector
+    # this account ever connected is added.
+    { printf '%s\n' "$names"
+      jq -r '.claudeAiMcpEverConnected // [] | .[]' "$HOME/.claude.json" 2>/dev/null || true
+    } | awk '!seen[$0]++' > "$cache.$$"
+    mv "$cache.$$" "$cache"
+  elif [ -s "$cache" ]; then
+    echo "lo-research: claude mcp list failed or named no server; using the MCP servers of an older list" >&2
+  else
+    echo "lo-research: claude mcp list failed or named no server, and there is no older list; no deny list without it" >&2
+    return 1
+  fi
+  cat "$cache"
+}
+# A server's name as its tools carry it: every character other than a letter,
+# a digit, "_" or "-" becomes "_" ("claude.ai Hyre Staging" is claude_ai_Hyre_Staging).
+tool_prefix() { printf 'mcp__%s' "$(printf '%s' "$1" | LC_ALL=C sed 's/[^A-Za-z0-9_-]/_/g')"; }
+allowed() {
+  local key p
+  key=$(tool_prefix "$1"); key=${key#mcp__}; key=${key#claude_ai_}
+  [[ "$key" =~ ^plugin_[^_]+_(.+)$ ]] && key=${BASH_REMATCH[1]}
+  key=$(tr 'A-Z' 'a-z' <<<"$key")
+  for p in $MCP_ALLOW; do
+    # shellcheck disable=SC2254
+    case "$key" in $(tr 'A-Z' 'a-z' <<<"$p")) return 0 ;; esac
+  done
+  return 1
+}
+
 id_ok() { [[ "$1" =~ ^[CDG][A-Z0-9]{8,}$ ]]; }
 ts_ok() { [[ "$1" =~ ^[0-9]{10}\.[0-9]{6}$ ]]; }
 
 mode=${1:-}; shift || true
 case "$mode" in
   rules) rules "$@" ;;
-  deny) echo $DENY_ALL | tr ' ' ',' ;;
+  deny)
+    list=$(servers) || exit 1
+    { printf '%s\n' $DENY_ALL
+      while IFS= read -r s; do
+        [ -z "$s" ] || allowed "$s" || echo "$(tool_prefix "$s")__*"
+      done <<<"$list"
+    } | paste -sd, - ;;
+  servers)
+    list=$(servers) || exit 1
+    while IFS= read -r s; do
+      [ -n "$s" ] || continue
+      if allowed "$s"; then echo "allow $s"; else echo "deny  $s"; fi
+    done <<<"$list" ;;
   git)
     # A fixed set of subcommands, and no flag that writes a file, runs a
     # program or reads outside the repo: `--output` writes anywhere,
@@ -228,5 +308,5 @@ $body"
       || { echo "lo-research: $CCA has no --allowlist; update multiclaude" >&2; exit 1; }
     "$here/lo-usage.sh" tag "$sid" - --kind "$kind" >/dev/null 2>&1 || true
     (cd "$REPO" && "$CCA" "$prompt" --non-interactive --allowlist "$settings" --model opus --session-id "$sid") ;;
-  *) sed -n '2,24p' "$0" >&2; exit 1 ;;
+  *) sed -n '2,26p' "$0" >&2; exit 1 ;;
 esac

@@ -52,6 +52,10 @@ esac
 
 prompt=$(cat "$real")
 [ -n "$prompt" ] || die "empty prompt"
+# The prompts in SKILL.md name the scripts as ~/.claude/skills/watchloop/…;
+# the skill may be installed under another name, so name the folder it is in.
+installed='~/.claude/skills/watchloop/'
+prompt=${prompt//"$installed"/"$here"/}
 
 # A copied template that still carries its placeholders sends an agent to the
 # wrong place. LO_SPAWN_STALE_MARKERS adds strings of your own, space separated.
@@ -92,6 +96,8 @@ if [ -s "$here/spawn-guard.md" ]; then
 $(cat "$here/spawn-guard.md")"
 fi
 
+deny=$(cd "$repo" && "$here/lo-research.sh" deny) || die "no deny list, so no agent"
+
 sid=$(uuidgen)
 if [[ "$target" =~ ^[0-9]+$ ]]; then
   ticket=$(grep -oE "$ticket_re" <<<"$prompt" | head -1 || true)
@@ -103,7 +109,7 @@ fi
 cd "$repo"
 out=$(CCA_SLOTS="${LO_MAX_AGENTS:-16}" timeout 90 "$cca_bin" "$prompt$guard" \
   --dangerously-skip-permissions \
-  --disallowedTools="$("$here/lo-research.sh" deny)" \
+  --disallowedTools="$deny" \
   --non-interactive --model opus --session-id "$sid" 2>&1 | tail -1) || true
 
 slot=$(grep -o 'agent-[0-9]*' <<<"$out" | grep -o '[0-9]*$' || true)

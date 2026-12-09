@@ -178,8 +178,11 @@ agent-4 -> /Users/you/.claude/agents/agent-4
   flags.
 
 Coding agents keep skipped permissions, because they need `npm`, `git push` and
-a browser. They lose WebFetch, WebSearch and every customer-facing send through
-`--disallowedTools="$(lo-research.sh deny)"`.
+a browser. They lose WebFetch, WebSearch, every customer-facing send, and every
+MCP server outside `LO_MCP_ALLOW`, through
+`--disallowedTools="$(lo-research.sh deny)"`. The servers are denied under the
+names the host gives them, so a server added later is denied until it is
+allowed.
 
 ## When a run looks wrong
 
