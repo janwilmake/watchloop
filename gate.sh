@@ -937,12 +937,28 @@ slack_check() {
 # once and then emptied: a PR it was sent to must have changed since the spawn
 # (a push, a log entry and a body edit all move updatedAt), and a ticket must
 # have an open PR that names it. One that left nothing is recorded with
-# lo-problem.sh as `died`. A slot whose lock lives but whose session file has
-# not changed for HUNG_MIN minutes is recorded as `hung`, once per spawn. A PR
-# that closed meanwhile, and a label target, are not judged.
+# lo-problem.sh as `died`. A slot whose lock lives but whose session has not
+# written for HUNG_MIN minutes is recorded as `hung`, once per spawn. A PR
+# that closed meanwhile, and a label target, are not judged. Neither is an
+# agent whose session went quiet more than HUNG_MIN minutes ago: the gate did
+# not see it die (the loop was stopped), and its PR may have merged since.
 HUNG_MIN="${LO_HUNG_MIN:-45}"
+# The last write of a session, in epoch seconds, or nothing when it has no
+# file. A subagent writes its own file under <session id>/subagents/, and the
+# session's file waits until it returns. uuidgen prints upper case on macOS;
+# the files may be named either way.
+session_last() {
+  local f t best="" lo
+  lo=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  for f in "$HOME"/.claude/projects/*/{"$1","$lo"}.jsonl "$HOME"/.claude/projects/*/{"$1","$lo"}/subagents/*.jsonl; do
+    [ -f "$f" ] || continue
+    t=$(mtime "$f")
+    { [ -z "$best" ] || [ "$t" -gt "$best" ]; } && best=$t
+  done
+  printf '%s' "$best"
+}
 spawn_check() {
-  local f slot tgt kind sid at flag lp left j where
+  local f slot tgt kind sid at flag lp left last where
   for f in "$HOME/.claude/watchloop/spawned"/*; do
     [ -f "$f" ] && [ -s "$f" ] || continue
     slot=$(basename "$f")
@@ -956,9 +972,8 @@ spawn_check() {
     lp=$(cat ~/.claude/agents/agent-$slot.lock 2>/dev/null)
     if [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; then
       [ "$flag" = hung ] && continue
-      # uuidgen prints upper case on macOS; the session file may be named either way.
-      j=$(ls ~/.claude/projects/*/"$sid".jsonl ~/.claude/projects/*/"$(printf '%s' "$sid" | tr '[:upper:]' '[:lower:]')".jsonl 2>/dev/null | head -1)
-      [ -n "$j" ] && [ $(( now_s - $(mtime "$j") )) -ge $(( HUNG_MIN * 60 )) ] || continue
+      last=$(session_last "$sid")
+      [ -n "$last" ] && [ $(( now_s - last )) -ge $(( HUNG_MIN * 60 )) ] || continue
       "$SELF/lo-problem.sh" hung "agent-$slot ($kind $tgt): its session wrote nothing for ${HUNG_MIN}m while its lock lives" \
         --slot "$slot" ${where[@]+"${where[@]}"} >/dev/null 2>&1 || true
       echo "$tgt $kind $sid $at hung" > "$f"
@@ -966,7 +981,9 @@ spawn_check() {
       continue
     fi
     left=unknown
-    if [ "${where[0]:-}" = --pr ]; then
+    last=$(session_last "$sid")
+    if [ $(( now_s - ${last:-$at} )) -ge $(( HUNG_MIN * 60 )) ]; then :
+    elif [ "${where[0]:-}" = --pr ]; then
       left=$(printf '%s' "$prs" | jq -r --argjson n "$tgt" --argjson t "$at" '[ .[] | select(.number == $n) ]
         | if length == 0 then "unknown" elif ((.[0].updatedAt // "") | fromdateiso8601? // 0) > $t then "yes" else "no" end')
     elif [ "${where[0]:-}" = --ticket ]; then

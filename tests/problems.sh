@@ -50,9 +50,15 @@ spawn() {
   local d=$T/home$((runs + 1))/.claude/watchloop/spawned
   mkdir -p "$d"; printf '%s\n' "$2" > "$d/$1"
 }
+# session <id> [touch -t stamp]: a session file in the HOME the next run_gate takes.
+session() {
+  local d=$T/home$((runs + 1))/.claude/projects/p
+  mkdir -p "$d"; touch ${2:+-t "$2"} "$d/$1.jsonl"
+}
 gstore() { printf '%s' "$HOME/.claude/watchloop/problems.jsonl"; }
 reported() { [ -s "$(gstore)" ] && jq -e -s "$1" "$(gstore)" >/dev/null; }
-old=$(( $(date +%s) - 3600 ))
+# Past the 10-minute floor, inside LO_HUNG_MIN (45).
+old=$(( $(date +%s) - 1200 ))
 spawn 1 "7 review s1 $old"; run_gate
 check "a dead slot sent to a PR that did not change since: died, with the PR" \
   reported 'length == 1 and .[0].kind == "died" and .[0].pr == 7 and .[0].slot == 1'
@@ -60,8 +66,11 @@ check "the record is emptied, not deleted" eval '[ -f "$HOME/.claude/watchloop/s
 check "the notes line says so" grep -q 'agent-1 (review 7) left nothing' <<<"$OUT"
 KEEP_STATE=1 run_gate
 check "judged once" reported 'length == 1'
-spawn 1 "7 review s1 1700000000"; run_gate
+spawn 1 "7 review s1 1700000000"; session s1; run_gate
 check "the PR changed after the spawn: nothing recorded" not test -s "$(gstore)"
+spawn 1 "XXX-5 new s1 $old"; session s1 202001010000; run_gate
+check "a session quiet past LO_HUNG_MIN when the gate first sees it dead: not judged, emptied" \
+  eval '! test -s "$(gstore)" && ! test -s "$HOME/.claude/watchloop/spawned/1"'
 spawn 1 "XXX-5 new s1 $old"; run_gate
 check "a ticket with no open PR: died, with the ticket" reported 'length == 1 and .[0].ticket == "XXX-5"'
 spawn 1 "XXX-6 new s1 $old"; run_gate
@@ -89,5 +98,11 @@ touch "$HOME/.claude/projects/p/sid-hung.jsonl"
 spawn_live() { printf '%s\n' "7 review sid-hung $old" > "$HOME/.claude/watchloop/spawned/1"; }
 : > "$(gstore)"; spawn_live; KEEP_STATE=1 run_gate
 check "a session that still writes: nothing recorded" not test -s "$(gstore)"
+# Its own session id: a leftover subagent file of an earlier run can only be newer.
+: > "$(gstore)"; printf '%s\n' "7 review sid-sub $old" > "$HOME/.claude/watchloop/spawned/1"
+touch -t 202001010000 "$HOME/.claude/projects/p/sid-sub.jsonl"
+mkdir -p "$HOME/.claude/projects/p/sid-sub/subagents"; touch "$HOME/.claude/projects/p/sid-sub/subagents/agent-a1.jsonl"
+KEEP_STATE=1 run_gate
+check "a session waiting on a subagent that still writes: nothing recorded" not test -s "$(gstore)"
 : > "$HOME/.claude/agents/agent-1.lock"
 finish
