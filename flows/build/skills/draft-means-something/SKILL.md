@@ -268,7 +268,12 @@ agent. Per PR, in this order:
    review, no fix, no screenshot): say what is missing; the person can answer
    "merge it anyway". A stack layer waits until the layer below it is merged and
    GitHub shows it against `BASE_BRANCH`.
-3. **Merge with a merge commit**: `gh pr merge <PR#> --merge`. No squash, no
+3. **Set the merge-order status first, when the repo has the script.** If
+   `scripts/set-merge-order.sh` exists in the checkout, run
+   `scripts/set-merge-order.sh <PR#> "<who gave the order>"` right before the
+   merge, and stop on a non-zero exit: say the refusal it printed. The base
+   branch ruleset requires that status, so `gh pr merge` fails without it.
+   Then **merge with a merge commit**: `gh pr merge <PR#> --merge`. No squash, no
    rebase, no `--admin`, no `--delete-branch`: deleting a branch needs its own
    yes.
 4. **Record it.** One `note` entry on the PR, with the order quoted under Human

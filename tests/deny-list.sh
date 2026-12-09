@@ -96,14 +96,47 @@ for t in mcp__linear__get_issue mcp__linear__save_issue mcp__slack__slack_read_t
   mcp__claude-in-chrome__navigate Bash Read; do
   check "kept: $t" not denied "$t"
 done
+# Production Hyre (hyre, hyre-direct) is read, never written; staging keeps every tool.
+for t in ats_write crm_write search_write tasks_write documents_write exclusions_write \
+  tone_of_voice_write drafts draft_queue create_document set_custom_rules create_agent update_agent \
+  merge_contacts log_activity find_email find_phone sourcing_review ats_crm_sync feedback \
+  campaign_agent_5 cv_agent vacancy_generator_agent_2_2; do
+  check "denied on production: $t" denied "mcp__hyre__$t"
+  check "denied on production: hyre-direct $t" denied "mcp__hyre-direct__$t"
+done
+for t in ats_read crm_read emails find_contact get_agents hyre_recruitment_dashboard documents read_document; do
+  check "kept on production: $t" not denied "mcp__hyre-direct__$t"
+done
+for t in ats_write crm_write search_write tasks_write drafts create_agent update_agent merge_contacts \
+  log_activity feedback campaign_agent_5 cv_agent get_agents; do
+  check "kept on staging: $t" not denied "mcp__claude_ai_Hyre_Staging__$t"
+done
+check "servers says production is read only" grep -qx 'read  hyre-direct' \
+  <<<"$(cd "$T/repo" && env LO_REPO="$T/repo" bash "$T/skill/lo-research.sh" servers)"
 check "agent-codemode, which calls every server from a shell, is denied" grep -qF 'Bash(*agent-codemode*)' <<<"$D"
 check "a whole server is denied under its own spelling" grep -q 'mcp__claude_ai_Open_Polsia__\*' <<<"$D"
 check "no server is denied under a spelling the host does not have" not grep -qi 'mcp__claude_ai_Fastmail__\*' <<<"$(tr , '\n' <<<"$D" | grep -v 'mcp__claude_ai_fastmail__')"
+
+check "servers says staging keeps every tool" grep -qx 'allow claude.ai Hyre Staging' \
+  <<<"$(cd "$T/repo" && env LO_REPO="$T/repo" bash "$T/skill/lo-research.sh" servers)"
+# A production Hyre server under a name of its own is read only too: only a
+# staging server keeps its writes, so a new name fails closed.
+cp "$T/mcp-list" "$T/mcp-list.keep"
+echo 'hyre-prod: https://hyre.example/mcp (HTTP) - ✔ Connected' >> "$T/mcp-list"
+D=$(deny)
+check "a Hyre server under another name loses its writes" denied mcp__hyre-prod__crm_write
+check "a Hyre server under another name keeps its reads" not denied mcp__hyre-prod__ats_read
+check "staging still keeps its writes" not denied mcp__claude_ai_Hyre_Staging__crm_write
+cp "$T/mcp-list.keep" "$T/mcp-list"
 
 D=$(deny LO_MCP_ALLOW="linear ATTIO")
 check "LO_MCP_ALLOW replaces the list: slack is denied" denied mcp__slack__slack_read_thread
 check "LO_MCP_ALLOW matches without case and without claude_ai_" not denied mcp__claude_ai_Attio__list-records
 check "LO_MCP_ALLOW still loses the sends" denied mcp__claude_ai_Gmail__send_message
+
+D=$(deny LO_MCP_READ_ONLY="hyre_staging")
+check "LO_MCP_READ_ONLY replaces the list: staging loses its writes" denied mcp__claude_ai_Hyre_Staging__crm_write
+check "LO_MCP_READ_ONLY replaces the list: hyre keeps its writes" not denied mcp__hyre__crm_write
 
 mkdir -p "$T/repo/globs" && : > "$T/repo/globs/mcp__x__send"
 : > "$cache"

@@ -182,7 +182,8 @@ a browser. They lose WebFetch, WebSearch, every customer-facing send, and every
 MCP server outside `LO_MCP_ALLOW`, through
 `--disallowedTools="$(lo-research.sh deny)"`. The servers are denied under the
 names the host gives them, so a server added later is denied until it is
-allowed.
+allowed. A kept server that reaches production (`LO_MCP_READ_ONLY`) loses its
+write tools: an agent reads production and tests on staging.
 
 ## Problem reports — what blocked an agent, kept in one place
 

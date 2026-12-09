@@ -70,6 +70,7 @@ and every tick read it:
 | `LO_WEEKLY_CHANNEL` | — | Slack channel id for the weekly report; empty = no report. Needs `LO_USAGE_WEEK_RESET` and `LO_SLACK=1` |
 | `LO_SPAWN_PROMPT_ROOT` | — | `lo-spawn.sh` takes prompt files only from under this folder (default `/tmp/claude-<uid>`) |
 | `LO_MCP_ALLOW` | — | the MCP servers a coding agent keeps, space separated, matched without case and without the `claude_ai_` or `plugin_<plugin>_` in front of the name; every other server of the host is denied whole (default `linear slack axiom hyre* intercom`). `lo-research.sh servers` shows what it allows |
+| `LO_MCP_READ_ONLY` | — | the kept MCP servers that reach production, matched like `LO_MCP_ALLOW`: a coding agent reads them but loses their write tools; a pattern with `!` in front exempts a server (default `hyre* !*staging*`: every Hyre server except staging, which keeps every tool) |
 | `LO_MCP_TTL` | — | minutes `lo-research.sh deny` keeps its list of the host's MCP servers before it asks `claude mcp list` again (default `10`) |
 | `LO_SPAWN_STALE_MARKERS` | — | strings, space separated, that `lo-spawn.sh` refuses in a prompt besides its own (`@PR@`, `@TICKET@`, …) |
 | `LO_INTERCOM_CHANNEL` `LO_INTERCOM_DISCUSSION` | — | the Slack channel where a bot posts each new Intercom conversation, and the channel where the loop opens one research thread per conversation (2t); empty = off |
@@ -567,7 +568,12 @@ agent. Per PR, in this order:
    review, no fix, no screenshot): say what is missing; the person can answer
    "merge it anyway". A stack layer waits until the layer below it is merged and
    GitHub shows it against `BASE_BRANCH`.
-3. **Merge with a merge commit**: `gh pr merge <PR#> --merge`. No squash, no
+3. **Set the merge-order status first, when the repo has the script.** If
+   `scripts/set-merge-order.sh` exists in the checkout, run
+   `scripts/set-merge-order.sh <PR#> "<who gave the order>"` right before the
+   merge, and stop on a non-zero exit: say the refusal it printed. The base
+   branch ruleset requires that status, so `gh pr merge` fails without it.
+   Then **merge with a merge commit**: `gh pr merge <PR#> --merge`. No squash, no
    rebase, no `--admin`, no `--delete-branch`: deleting a branch needs its own
    yes.
 4. **Record it.** One `note` entry on the PR, with the order quoted under Human
@@ -677,7 +683,7 @@ him. also tamas is allowed to do this! nobody else.")
    happens. An order that is not clear gets a question, not a guess.
 2. **The tick does it**, or an agent the tick dispatches and checks. Never a
    push straight to a branch: a merge goes through its PR with
-   `gh pr merge <PR#> --merge`.
+   `gh pr merge <PR#> --merge`, after `scripts/set-merge-order.sh` when the repo has it.
 3. **A production write runs safe**: a dry run first where the script has one,
    a backup of what it changes before it changes it, and the undo written down.
 4. **Report** in the thread: what ran, the numbers, and where the backup and the

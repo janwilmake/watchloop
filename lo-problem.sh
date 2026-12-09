@@ -89,8 +89,10 @@ case "$mode" in
     [ -z "$slot" ] || [[ "$slot" =~ ^[0-9]+$ ]] || { echo "lo-problem: --slot takes a number" >&2; exit 2; }
     [ -z "$ticket" ] || [[ "$ticket" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "lo-problem: bad --ticket" >&2; exit 2; }
     # One line, no control characters, 300 characters at most: the store is
-    # read in a tick report and a Slack post.
-    text=$(printf '%s' "$text" | tr '\n\r\t' '   ' | tr -d '\000-\037' | cut -c1-300)
+    # read in a tick report and a Slack post. The post takes the text as it is,
+    # where `<!channel>` or `<@U…>` would ping people, so `<` and `>` become
+    # `‹` and `›`.
+    text=$(printf '%s' "$text" | tr '\n\r\t' '   ' | tr -d '\000-\037' | cut -c1-300 | sed 's/</‹/g; s/>/›/g')
     [ -n "${text// /}" ] || { echo "lo-problem: empty report" >&2; exit 2; }
     if [ -z "$slot" ]; then
       [[ "$(pwd -P)/" =~ /\.claude/agents/agent-([0-9]+)/ ]] && slot=${BASH_REMATCH[1]}
