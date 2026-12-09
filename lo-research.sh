@@ -134,25 +134,29 @@ rules() {
 
 # servers: this host's MCP server names, one per line, as `claude mcp list` from
 # the repo prints them. That list checks every server's health and takes
-# seconds, so it is kept for LO_MCP_TTL minutes. When it fails, the last list
-# serves; with none at all, nothing is spawned.
+# seconds, so it is kept for LO_MCP_TTL minutes. When it fails, hangs or names
+# no server (a changed output format would read as none), the last list serves;
+# with none at all, nothing is spawned.
 servers() {
-  local cache="$HOME/.claude/watchloop/mcp-servers" out
+  local cache="$HOME/.claude/watchloop/mcp-servers" out names to
   if [ -n "$(find "$cache" -mmin -"${LO_MCP_TTL:-10}" -size +0 2>/dev/null)" ]; then cat "$cache"; return; fi
-  if out=$(cd "$REPO" && "$CLAUDE" mcp list 2>/dev/null </dev/null); then
+  to=$(command -v timeout || true)
+  # "<name>: <url or command> - <status>"; a plugin's name holds colons, but no ": ".
+  if out=$(cd "$REPO" && ${to:+"$to" 60} "$CLAUDE" mcp list 2>/dev/null </dev/null) \
+    && names=$(awk 'i = index($0, ": ") { if (index($0, " - ")) print substr($0, 1, i - 1) }' <<<"$out") \
+    && [ -n "$names" ]; then
     mkdir -p "$(dirname "$cache")"
-    # "<name>: <url or command> - <status>"; a plugin's name holds colons, but no ": ".
     # The list leaves out a claude.ai connector that duplicates another server,
     # and a session may get that connector in its place, so every connector
     # this account ever connected is added.
-    { awk 'i = index($0, ": ") { if (index($0, " - ")) print substr($0, 1, i - 1) }' <<<"$out"
+    { printf '%s\n' "$names"
       jq -r '.claudeAiMcpEverConnected // [] | .[]' "$HOME/.claude.json" 2>/dev/null || true
     } | awk '!seen[$0]++' > "$cache.$$"
     mv "$cache.$$" "$cache"
   elif [ -s "$cache" ]; then
-    echo "lo-research: claude mcp list failed; using the MCP servers of an older list" >&2
+    echo "lo-research: claude mcp list failed or named no server; using the MCP servers of an older list" >&2
   else
-    echo "lo-research: claude mcp list failed and there is no older list; no deny list without it" >&2
+    echo "lo-research: claude mcp list failed or named no server, and there is no older list; no deny list without it" >&2
     return 1
   fi
   cat "$cache"

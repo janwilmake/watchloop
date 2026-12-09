@@ -121,6 +121,15 @@ check "claude fails: the older list still denies its servers" denied mcp__claude
 check "claude fails: it says so" grep -q "older list" "$T/err"
 check "claude fails and no list: no deny list" not deny
 : > "$T/fail"
+# A list that names no server (an output format this script does not know) is
+# no list: it must not leave every server allowed.
+cp "$T/mcp-list" "$T/mcp-list.keep"; echo "Some other format" > "$T/mcp-list"
+check "claude names no server and no list: no deny list" not deny
+cp "$T/mcp-list.keep" "$T/mcp-list"; deny >/dev/null
+echo "Some other format" > "$T/mcp-list"; touch -t 202001010000 "$cache"
+D=$(KEEP=1 deny)
+check "claude names no server: the older list still denies its servers" denied mcp__claude_ai_Open_Polsia__sendMail
+cp "$T/mcp-list.keep" "$T/mcp-list"
 
 # The research agent's rules keep their own allowlist, and lose the sends.
 R=$(cd "$T/repo" && env LO_REPO="$T/repo" bash "$T/skill/lo-research.sh" rules --data --intercom)
