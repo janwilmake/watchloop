@@ -59,9 +59,12 @@ gstore() { printf '%s' "$HOME/.claude/watchloop/problems.jsonl"; }
 reported() { [ -s "$(gstore)" ] && jq -e -s "$1" "$(gstore)" >/dev/null; }
 # Past the 10-minute floor, inside LO_HUNG_MIN (45).
 old=$(( $(date +%s) - 1200 ))
-spawn 1 "7 review s1 $old"; run_gate
+# Run from the agent clone: its branch names XXX-12, which the gate's report must not take.
+spawn 1 "7 review s1 $old"; cd "$clone"; run_gate; cd - >/dev/null
 check "a dead slot sent to a PR that did not change since: died, with the PR" \
   reported 'length == 1 and .[0].kind == "died" and .[0].pr == 7 and .[0].slot == 1'
+check "the gate's report takes no branch or ticket from the directory it runs in" \
+  reported '.[0].branch == null and .[0].ticket == null'
 check "the record is emptied, not deleted" eval '[ -f "$HOME/.claude/watchloop/spawned/1" ] && [ ! -s "$HOME/.claude/watchloop/spawned/1" ]'
 check "the notes line says so" grep -q 'agent-1 (review 7) left nothing' <<<"$OUT"
 KEEP_STATE=1 run_gate

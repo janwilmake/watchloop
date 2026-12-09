@@ -974,8 +974,8 @@ spawn_check() {
       [ "$flag" = hung ] && continue
       last=$(session_last "$sid")
       [ -n "$last" ] && [ $(( now_s - last )) -ge $(( HUNG_MIN * 60 )) ] || continue
-      "$SELF/lo-problem.sh" hung "agent-$slot ($kind $tgt): its session wrote nothing for ${HUNG_MIN}m while its lock lives" \
-        --slot "$slot" ${where[@]+"${where[@]}"} >/dev/null 2>&1 || true
+      (cd / && "$SELF/lo-problem.sh" hung "agent-$slot ($kind $tgt): its session wrote nothing for ${HUNG_MIN}m while its lock lives" \
+        --slot "$slot" ${where[@]+"${where[@]}"}) >/dev/null 2>&1 || true
       echo "$tgt $kind $sid $at hung" > "$f"
       notes="$notes${notes:+; }agent-$slot hung: recorded with lo-problem.sh"
       continue
@@ -992,8 +992,8 @@ spawn_check() {
          then "yes" else "no" end')
     fi
     if [ "$left" = no ]; then
-      "$SELF/lo-problem.sh" died "agent-$slot ($kind $tgt) exited without a PR or a log entry" \
-        --slot "$slot" "${where[@]}" >/dev/null 2>&1 || true
+      (cd / && "$SELF/lo-problem.sh" died "agent-$slot ($kind $tgt) exited without a PR or a log entry" \
+        --slot "$slot" "${where[@]}") >/dev/null 2>&1 || true
       notes="$notes${notes:+; }agent-$slot ($kind $tgt) left nothing: recorded with lo-problem.sh"
     fi
     : > "$f"
