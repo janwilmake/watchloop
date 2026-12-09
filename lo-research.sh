@@ -98,9 +98,11 @@ MCP_ALLOW=${LO_MCP_ALLOW:-"linear slack axiom hyre* intercom"}
 # reads production but never writes there, so it loses these tools of them:
 # every Hyre tool whose readOnlyHint is false, `feedback` (it stores a report),
 # and the agent tools, whose run is recorded and leads to writes. `*_agent` and
-# `*_agent_*` leave `get_agents`, which only reads. A staging server is not in
-# this list, so an agent tests there with every tool.
-MCP_READ_ONLY=${LO_MCP_READ_ONLY:-"hyre hyre-direct"}
+# `*_agent_*` leave `get_agents`, which only reads. A pattern with "!" in front
+# exempts a server: every Hyre server is read only except staging, where an
+# agent tests with every tool, so a production server under a new name still
+# loses its writes.
+MCP_READ_ONLY=${LO_MCP_READ_ONLY:-"hyre* !*staging*"}
 PROD_WRITES="*_write drafts draft_queue create_document set_custom_rules merge_contacts
   log_activity find_email find_phone sourcing_review ats_crm_sync feedback *_agent *_agent_*"
 # A research agent also loses whole servers it has no use for, the browser
@@ -186,7 +188,13 @@ in_list() {
   return 1
 }
 allowed() { in_list "$1" "$MCP_ALLOW"; }
-read_only() { in_list "$1" "$MCP_READ_ONLY"; }
+read_only() {
+  local p on="" off=""
+  for p in $MCP_READ_ONLY; do
+    case "$p" in "!"*) off+=" ${p#!}" ;; *) on+=" $p" ;; esac
+  done
+  in_list "$1" "$on" && ! in_list "$1" "$off"
+}
 
 id_ok() { [[ "$1" =~ ^[CDG][A-Z0-9]{8,}$ ]]; }
 ts_ok() { [[ "$1" =~ ^[0-9]{10}\.[0-9]{6}$ ]]; }

@@ -70,7 +70,7 @@ and every tick read it:
 | `LO_WEEKLY_CHANNEL` | — | Slack channel id for the weekly report; empty = no report. Needs `LO_USAGE_WEEK_RESET` and `LO_SLACK=1` |
 | `LO_SPAWN_PROMPT_ROOT` | — | `lo-spawn.sh` takes prompt files only from under this folder (default `/tmp/claude-<uid>`) |
 | `LO_MCP_ALLOW` | — | the MCP servers a coding agent keeps, space separated, matched without case and without the `claude_ai_` or `plugin_<plugin>_` in front of the name; every other server of the host is denied whole (default `linear slack axiom hyre* intercom`). `lo-research.sh servers` shows what it allows |
-| `LO_MCP_READ_ONLY` | — | the kept MCP servers that reach production, matched like `LO_MCP_ALLOW`: a coding agent reads them but loses their write tools (default `hyre hyre-direct`; a staging server keeps every tool) |
+| `LO_MCP_READ_ONLY` | — | the kept MCP servers that reach production, matched like `LO_MCP_ALLOW`: a coding agent reads them but loses their write tools; a pattern with `!` in front exempts a server (default `hyre* !*staging*`: every Hyre server except staging, which keeps every tool) |
 | `LO_MCP_TTL` | — | minutes `lo-research.sh deny` keeps its list of the host's MCP servers before it asks `claude mcp list` again (default `10`) |
 | `LO_SPAWN_STALE_MARKERS` | — | strings, space separated, that `lo-spawn.sh` refuses in a prompt besides its own (`@PR@`, `@TICKET@`, …) |
 | `LO_INTERCOM_CHANNEL` `LO_INTERCOM_DISCUSSION` | — | the Slack channel where a bot posts each new Intercom conversation, and the channel where the loop opens one research thread per conversation (2t); empty = off |

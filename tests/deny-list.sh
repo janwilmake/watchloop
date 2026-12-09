@@ -117,6 +117,18 @@ check "agent-codemode, which calls every server from a shell, is denied" grep -q
 check "a whole server is denied under its own spelling" grep -q 'mcp__claude_ai_Open_Polsia__\*' <<<"$D"
 check "no server is denied under a spelling the host does not have" not grep -qi 'mcp__claude_ai_Fastmail__\*' <<<"$(tr , '\n' <<<"$D" | grep -v 'mcp__claude_ai_fastmail__')"
 
+check "servers says staging keeps every tool" grep -qx 'allow claude.ai Hyre Staging' \
+  <<<"$(cd "$T/repo" && env LO_REPO="$T/repo" bash "$T/skill/lo-research.sh" servers)"
+# A production Hyre server under a name of its own is read only too: only a
+# staging server keeps its writes, so a new name fails closed.
+cp "$T/mcp-list" "$T/mcp-list.keep"
+echo 'hyre-prod: https://hyre.example/mcp (HTTP) - ✔ Connected' >> "$T/mcp-list"
+D=$(deny)
+check "a Hyre server under another name loses its writes" denied mcp__hyre-prod__crm_write
+check "a Hyre server under another name keeps its reads" not denied mcp__hyre-prod__ats_read
+check "staging still keeps its writes" not denied mcp__claude_ai_Hyre_Staging__crm_write
+cp "$T/mcp-list.keep" "$T/mcp-list"
+
 D=$(deny LO_MCP_ALLOW="linear ATTIO")
 check "LO_MCP_ALLOW replaces the list: slack is denied" denied mcp__slack__slack_read_thread
 check "LO_MCP_ALLOW matches without case and without claude_ai_" not denied mcp__claude_ai_Attio__list-records
