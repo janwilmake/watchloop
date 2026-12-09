@@ -96,7 +96,7 @@ DENY_RESEARCH="mcp__claude-in-chrome mcp__claude_ai_Gmail mcp__claude_ai_Fastmai
   mcp__hyre__linkedin_profiles mcp__claude_ai_Hyre_Staging__drafts
   mcp__claude_ai_Hyre_Staging__documents mcp__claude_ai_Hyre_Staging__linkedin_profiles
   Bash(curl:*) Bash(wget:*)
-  Read(~/.claude/skills/watchloop/.env) Read(~/.claude/.credentials.json) Read(~/.claude.json)
+  Read(/$here/.env) Read(~/.claude/.credentials.json) Read(~/.claude.json)
   Read(~/.claude/projects/**) Read(~/.claude/launchers/**) Read(~/.claude/watchloop/**)
   Read(~/.config/**) Read(~/.ssh/**) Read(~/.netrc) Read(~/.git-credentials) Read(~/.railway/**)
   Read(//**/.env) Read(//**/.env.*) Read(//**/.dev.env)"

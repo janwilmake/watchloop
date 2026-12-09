@@ -77,7 +77,11 @@ spawn AxB-1 new "Work this ticket." LO_PREFIX=A.B LO_SPAWN_TICKET_RE=
 check "LO_PREFIX is taken literally: A.B does not match AxB-1" [ -s "$T/prompt" ]
 spawn A.B-1 new "Work this ticket." LO_PREFIX=A.B LO_SPAWN_TICKET_RE=
 check "LO_PREFIX is taken literally: A.B matches A.B-1" grep -q "prompt never names A.B-1" "$T/err"
-spawn 12 review "Review PR #12."
+# The prompts in SKILL.md name ~/.claude/skills/watchloop/; the agent gets the
+# folder the skill is installed in, whatever its name.
+spawn 12 review "Review PR #12, then run ~/.claude/skills/watchloop/lo-log.sh 12 note x f."
+check "the skill's path in a prompt is the folder it is installed in" has "run $T/skill/lo-log.sh 12 note"
+check "no ~/.claude/skills/watchloop/ is left in the prompt" not_has "~/.claude/skills/watchloop/"
 check "the agent loses the host's servers outside the allowlist" grep -qF 'mcp__mail_example__*' "$T/args"
 echo 1 > "$T/no-claude"; : > "$HOME/.claude/watchloop/mcp-servers"
 spawn 12 review "Review PR #12."

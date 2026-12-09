@@ -52,6 +52,10 @@ esac
 
 prompt=$(cat "$real")
 [ -n "$prompt" ] || die "empty prompt"
+# The prompts in SKILL.md name the scripts as ~/.claude/skills/watchloop/…;
+# the skill may be installed under another name, so name the folder it is in.
+installed='~/.claude/skills/watchloop/'
+prompt=${prompt//"$installed"/"$here"/}
 
 # A copied template that still carries its placeholders sends an agent to the
 # wrong place. LO_SPAWN_STALE_MARKERS adds strings of your own, space separated.

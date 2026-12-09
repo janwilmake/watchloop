@@ -120,5 +120,6 @@ check "claude fails and no list: no deny list" not deny
 R=$(cd "$T/repo" && env LO_REPO="$T/repo" bash "$T/skill/lo-research.sh" rules --data --intercom)
 check "research: Linear and Slack reads are allowed" grep -qx 'allow mcp__slack__slack_read_thread' <<<"$R"
 check "research: sends are denied by name under any server" grep -qx 'deny mcp__\*__\*send\*' <<<"$R"
+check "research: the .env beside the script, wherever it is installed" grep -qxF "deny Read(/$T/skill/.env)" <<<"$R"
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
