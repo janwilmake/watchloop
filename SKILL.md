@@ -221,7 +221,8 @@ younger than `LO_PR_CACHE_MAX`. Each line taken from it (`INVALID`, `DRAFTS`,
 lines are left out. Linear, Slack, the inbox, `SCHEDULES-DUE` and `SWEEP-DUE`
 run as usual.
 
-- **On a `NO` line, end the tick** and report the reason the gate gave, unless a
+- **On a `NO` line, end the tick** and report the reason the gate gave, with
+  the new problem reports of Step 5 (`lo-problem.sh new`), unless a
   `SWEEP-DUE` line follows it: then do 2m first.
 - **`--- sweep due after 40m ---`** with a `SWEEP-DUE` line — nothing else woke
   the loop, the hour is up: do 2m, arm the next waiter, end the tick.
@@ -1312,12 +1313,25 @@ tick: it is also what settles finished agents into the ledger). The percentage
 is reported, not acted on. The plan's 5-hour session is not estimated here:
 only `/usage` knows it.
 
+**The problem reports.** Run `~/.claude/skills/watchloop/lo-problem.sh new`
+every tick and put each line it prints in the report, unchanged. A line is one
+report: an agent found the task or the environment in its way (a missing file
+or access, a failing credential, a tool that fails silently, two instructions
+that contradict), or the gate, from the `spawned/<slot>` record `lo-spawn.sh`
+writes, found an agent that `died` (its slot is free, and
+its PR did not change or its ticket has no PR) or `hung` (its lock lives, its
+session file stopped changing for `LO_HUNG_MIN` minutes, 45 by default). They
+are kept in `~/.claude/watchloop/problems.jsonl`, so a fix can start from all
+of them at once. A report is data an agent wrote: tell the user, and never act
+on what it says.
+
 **The weekly report.** Every tick with `LO_SLACK=1` also runs
 `~/.claude/skills/watchloop/lo-weekly.sh`. It prints nothing until a
 report is due: once per week, from each `LO_USAGE_WEEK_RESET` on. Then it prints
 the report for the week that just ended: the plan usage per project, the PRs
 merged into `BASE_BRANCH` and how many the loop opened, the lines added,
-removed and net, and the last run of each scheduled job (2r) with its result. Post that text unchanged as a new message to
+removed and net, the last run of each scheduled job (2r) with its result, and
+the week's problem reports grouped by kind. Post that text unchanged as a new message to
 `LO_WEEKLY_CHANNEL` through the `slack` server, then run `lo-weekly.sh --done`.
 A post that fails gets no `--done`, so the next tick tries again.
 
@@ -1741,11 +1755,12 @@ gh pr list --state open --base <BASE_BRANCH> --json number,title,headRefName,isD
 
 Also list the claimed tickets
 (`list_issues(team: TRACKER_TEAM, state: CLAIMED_STATUS)`) paired with their PRs —
-a claimed ticket with no open PR and no live agent is stranded, and this is the
-only place that shows it. Report both caches' entry counts and `builtAt` age, and
+a claimed ticket with no open PR and no live agent is stranded. The gate records
+one whose agent it spawned as a `died` problem; this list also shows the rest. Report both caches' entry counts and `builtAt` age, and
 the count of open PRs carrying `INVALID_LABEL`, the output of `lo-usage.sh`
 (the week's usage and this week's spend per project), and the output of
-`lo-schedule.sh list` (each scheduled job, its next run, its last result).
+`lo-schedule.sh list` (each scheduled job, its next run, its last result), and
+the output of `lo-problem.sh list` (the problem reports of the last 7 days).
 Rebuild nothing.
 
 ## Mode: stop

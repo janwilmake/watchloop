@@ -553,6 +553,7 @@ forbid_names_from:
   - hero.svg
   - lo-allowlist.sh
   - lo-log.sh
+  - lo-problem.sh
   - lo-prod-read.cjs
   - lo-research.sh
   - lo-schedule.sh

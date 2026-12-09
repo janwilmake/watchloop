@@ -930,6 +930,76 @@ slack_check() {
   prevslack=$(cat "$SLSTATE" 2>/dev/null)
 }
 
+# --- agents that left nothing behind ---
+# An agent that dies, or hangs, cannot report that itself. lo-spawn.sh writes
+# what each slot was sent to: spawned/<slot> holds `<target> <kind> <session
+# id> <epoch>`. Past the 10-minute floor, a record whose slot is dead is judged
+# once and then emptied: a PR it was sent to must have changed since the spawn
+# (a push, a log entry and a body edit all move updatedAt), and a ticket must
+# have an open PR that names it. One that left nothing is recorded with
+# lo-problem.sh as `died`. A slot whose lock lives but whose session has not
+# written for HUNG_MIN minutes is recorded as `hung`, once per spawn. A PR
+# that closed meanwhile, and a label target, are not judged. Neither is an
+# agent whose session went quiet more than HUNG_MIN minutes ago: the gate did
+# not see it die (the loop was stopped), and its PR may have merged since.
+HUNG_MIN="${LO_HUNG_MIN:-45}"
+# The last write of a session, in epoch seconds, or nothing when it has no
+# file. A subagent writes its own file under <session id>/subagents/, and the
+# session's file waits until it returns. uuidgen prints upper case on macOS;
+# the files may be named either way.
+session_last() {
+  local f t best="" lo
+  lo=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  for f in "$HOME"/.claude/projects/*/{"$1","$lo"}.jsonl "$HOME"/.claude/projects/*/{"$1","$lo"}/subagents/*.jsonl; do
+    [ -f "$f" ] || continue
+    t=$(mtime "$f")
+    { [ -z "$best" ] || [ "$t" -gt "$best" ]; } && best=$t
+  done
+  printf '%s' "$best"
+}
+spawn_check() {
+  local f slot tgt kind sid at flag lp left last where
+  for f in "$HOME/.claude/watchloop/spawned"/*; do
+    [ -f "$f" ] && [ -s "$f" ] || continue
+    slot=$(basename "$f")
+    tgt="" kind="" sid="" at="" flag=""
+    read -r tgt kind sid at flag < "$f" || true
+    [[ "$slot" =~ ^[0-9]+$ && "$at" =~ ^[0-9]+$ ]] || { : > "$f"; continue; }
+    [ $(( now_s - at )) -ge 600 ] || continue
+    where=()
+    if [[ "$tgt" =~ ^[0-9]+$ ]]; then where=(--pr "$tgt")
+    elif [ "${tgt%-*}" = "$PREFIX" ] && [[ "${tgt##*-}" =~ ^[0-9]+$ ]]; then where=(--ticket "$tgt"); fi
+    lp=$(cat ~/.claude/agents/agent-$slot.lock 2>/dev/null)
+    if [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; then
+      [ "$flag" = hung ] && continue
+      last=$(session_last "$sid")
+      [ -n "$last" ] && [ $(( now_s - last )) -ge $(( HUNG_MIN * 60 )) ] || continue
+      (cd / && "$SELF/lo-problem.sh" hung "agent-$slot ($kind $tgt): its session wrote nothing for ${HUNG_MIN}m while its lock lives" \
+        --slot "$slot" ${where[@]+"${where[@]}"}) >/dev/null 2>&1 || true
+      echo "$tgt $kind $sid $at hung" > "$f"
+      notes="$notes${notes:+; }agent-$slot hung: recorded with lo-problem.sh"
+      continue
+    fi
+    left=unknown
+    last=$(session_last "$sid")
+    if [ $(( now_s - ${last:-$at} )) -ge $(( HUNG_MIN * 60 )) ]; then :
+    elif [ "${where[0]:-}" = --pr ]; then
+      left=$(printf '%s' "$prs" | jq -r --argjson n "$tgt" --argjson t "$at" '[ .[] | select(.number == $n) ]
+        | if length == 0 then "unknown" elif ((.[0].updatedAt // "") | fromdateiso8601? // 0) > $t then "yes" else "no" end')
+    elif [ "${where[0]:-}" = --ticket ]; then
+      left=$(printf '%s' "$prs" | jq -r --arg id "$(printf '%s' "$tgt" | tr '[:upper:]' '[:lower:]')" \
+        'if any(.[]; ((.headRefName // "") | ascii_downcase | contains($id)) or ((.body // "") | ascii_downcase | contains($id)))
+         then "yes" else "no" end')
+    fi
+    if [ "$left" = no ]; then
+      (cd / && "$SELF/lo-problem.sh" died "agent-$slot ($kind $tgt) exited without a PR or a log entry" \
+        --slot "$slot" "${where[@]}") >/dev/null 2>&1 || true
+      notes="$notes${notes:+; }agent-$slot ($kind $tgt) left nothing: recorded with lo-problem.sh"
+    fi
+    : > "$f"
+  done
+}
+
 probe() {
   # Set when the forge could not be read at all. It is not work, and in --wait
   # the caller decides whether an outage has lasted long enough to wake for.
@@ -1075,6 +1145,9 @@ probe() {
       notes="$notes${notes:+; }forge unreadable: no board younger than $(( PR_CACHE_MAX / 60 ))m, PR lines left out"
     fi
   fi
+
+  # Judged on this probe's board only: a cached one lacks the PR an agent just opened.
+  [ "$PEEK" != 1 ] && [ -z "$STALE_M" ] && [ -z "$NOBOARD" ] && spawn_check
 
   # And say so if it ever binds again, rather than truncating quietly.
   pr_count=$(printf '%s' "$prs" | jq 'length')

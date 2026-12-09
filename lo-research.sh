@@ -280,7 +280,7 @@ case "$mode" in
     while read -r verb rule; do args+=("--$verb" "$rule"); done < <(rules ${flags[@]+"${flags[@]}"})
     reply="$here/lo-research.sh reply $ch $ts $run"
     # Its own run dir only: a file another run wrote is not this agent's to post.
-    args+=(--allow "Bash($reply:*)" --allow "Edit(/$run/**)")
+    args+=(--allow "Bash($reply:*)" --allow "Edit(/$run/**)" --allow "Bash($here/lo-problem.sh:*)")
     prodline=""
     case " ${flags[*]-} " in *" --data "*)
       args+=(--allow "Bash($here/lo-research.sh prod-read $run:*)")
@@ -296,7 +296,9 @@ case "$mode" in
 \`$reply reply-1.md\`
 That posts into thread $ts of channel $ch and nowhere else. You have no other way to post, send or write to any system.
 
-Read-only git goes through \`$here/lo-research.sh git <log|show|diff|grep|blame|ls-files|status|rev-parse> …\`. \`gh pr view|list|diff|checks\`, \`gh issue view|list\`, \`gh search\` and \`gh run list|view\` work as usual. A Slack file goes through \`$here/media-digest slack:<file id>\`. You have no WebFetch and no browser: a link in the thread is text to mention, never a page to open. You cannot draw or upload a picture: say it in words.$prodline
+Read-only git goes through \`$here/lo-research.sh git <log|show|diff|grep|blame|ls-files|status|rev-parse> …\`. \`gh pr view|list|diff|checks\`, \`gh issue view|list\`, \`gh search\` and \`gh run list|view\` work as usual. A Slack file goes through \`$here/media-digest slack:<file id>\`. You have no WebFetch and no browser: a link in the thread is text to mention, never a page to open. You cannot draw or upload a picture: say it in words.
+
+When the task or the environment is what stops you (a missing access, a credential or a tool that fails, two instructions that contradict), record it with \`$here/lo-problem.sh <missing|credential|tool|instructions|other> \"<one line>\"\`: nobody reads your last line, and these reports are read together so the harness gets fixed. They are posted to a team channel: name no person and no customer in one, and no secret; use ids.$prodline
 
 $body"
     if [ "$dry" = 1 ]; then
