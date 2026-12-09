@@ -15,8 +15,8 @@
 #                                print the allow and deny rules a research agent gets
 #   lo-research.sh deny          the tools no coding agent of the loop gets, as one
 #                                value for `--disallowedTools=`
-#   lo-research.sh servers       this host's MCP servers, each with "allow" or "deny":
-#                                what `deny` does to them
+#   lo-research.sh servers       this host's MCP servers, each with "allow", "read"
+#                                (no writes) or "deny": what `deny` does to them
 #
 # A research agent reads text that people outside the team wrote: a Slack
 # message, an Intercom conversation, an email. That text can try to steer it.
@@ -94,6 +94,15 @@ DENY_ALL="WebFetch WebSearch
 # also sends broadcasts. The browser (claude-in-chrome) is built in, not
 # listed by `claude mcp list`, so the agent keeps it.
 MCP_ALLOW=${LO_MCP_ALLOW:-"linear slack axiom hyre* intercom"}
+# The kept servers that reach production, matched the same way. A coding agent
+# reads production but never writes there, so it loses these tools of them:
+# every Hyre tool whose readOnlyHint is false, `feedback` (it stores a report),
+# and the agent tools, whose run is recorded and leads to writes. `*_agent` and
+# `*_agent_*` leave `get_agents`, which only reads. A staging server is not in
+# this list, so an agent tests there with every tool.
+MCP_READ_ONLY=${LO_MCP_READ_ONLY:-"hyre hyre-direct"}
+PROD_WRITES="*_write drafts draft_queue create_document set_custom_rules merge_contacts
+  log_activity find_email find_phone sourcing_review ats_crm_sync feedback *_agent *_agent_*"
 # A research agent also loses whole servers it has no use for, the browser
 # first: a browser is a fetch of any URL.
 DENY_RESEARCH="mcp__claude-in-chrome mcp__claude_ai_Gmail mcp__claude_ai_Fastmail
@@ -164,17 +173,20 @@ servers() {
 # A server's name as its tools carry it: every character other than a letter,
 # a digit, "_" or "-" becomes "_" ("claude.ai Hyre Staging" is claude_ai_Hyre_Staging).
 tool_prefix() { printf 'mcp__%s' "$(printf '%s' "$1" | LC_ALL=C sed 's/[^A-Za-z0-9_-]/_/g')"; }
-allowed() {
+# in_list <server> <patterns>: the server matches one of the patterns.
+in_list() {
   local key p
   key=$(tool_prefix "$1"); key=${key#mcp__}; key=${key#claude_ai_}
   [[ "$key" =~ ^plugin_[^_]+_(.+)$ ]] && key=${BASH_REMATCH[1]}
   key=$(tr 'A-Z' 'a-z' <<<"$key")
-  for p in $MCP_ALLOW; do
+  for p in $2; do
     # shellcheck disable=SC2254
     case "$key" in $(tr 'A-Z' 'a-z' <<<"$p")) return 0 ;; esac
   done
   return 1
 }
+allowed() { in_list "$1" "$MCP_ALLOW"; }
+read_only() { in_list "$1" "$MCP_READ_ONLY"; }
 
 id_ok() { [[ "$1" =~ ^[CDG][A-Z0-9]{8,}$ ]]; }
 ts_ok() { [[ "$1" =~ ^[0-9]{10}\.[0-9]{6}$ ]]; }
@@ -186,14 +198,20 @@ case "$mode" in
     list=$(servers) || exit 1
     { printf '%s\n' $DENY_ALL
       while IFS= read -r s; do
-        [ -z "$s" ] || allowed "$s" || echo "$(tool_prefix "$s")__*"
+        [ -n "$s" ] || continue
+        if ! allowed "$s"; then echo "$(tool_prefix "$s")__*"
+        elif read_only "$s"; then
+          for t in $PROD_WRITES; do echo "$(tool_prefix "$s")__$t"; done
+        fi
       done <<<"$list"
     } | paste -sd, - ;;
   servers)
     list=$(servers) || exit 1
     while IFS= read -r s; do
       [ -n "$s" ] || continue
-      if allowed "$s"; then echo "allow $s"; else echo "deny  $s"; fi
+      if ! allowed "$s"; then echo "deny  $s"
+      elif read_only "$s"; then echo "read  $s"
+      else echo "allow $s"; fi
     done <<<"$list" ;;
   git)
     # A fixed set of subcommands, and no flag that writes a file, runs a
