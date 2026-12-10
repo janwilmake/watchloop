@@ -6,14 +6,15 @@ below): the build flow from SKILL.md into flows/build/, and the customer
 flow from runtime/customer/SKILL.md into flows/customer/. What follows says
 it for the build flow; the customer flow works the same way.
 
-SKILL.md stays the single source. flows/build/extract.yaml says which chunks
-of it make up each unit, by anchor text, never by line number, and which
+SKILL.md stays the single source, with its reference files (references/*.md,
+which the core SKILL.md loads on demand). flows/build/extract.yaml says which
+chunks of them make up each unit, by anchor text, never by line number, and which
 runtime words are replaced in the extracted copy. A chunk may also come from
 another file beside SKILL.md (the standing rules come from lo-spawn.sh), or be
 text written in the spec itself (each such text says it was added for
-portability). The spec also names the runtime chunks of SKILL.md, so every
-content line of SKILL.md is either core or runtime, never both, never
-neither. Each skill gets a Terms section, built from the settings in FLOW.md
+portability). The spec also names the runtime chunks of SKILL.md and its
+references, so every content line of each is either core or runtime, never
+both, never neither. Each skill gets a Terms section, built from the settings in FLOW.md
 and the words and step labels in the spec. This script reads the spec and the
 sources and writes the units. It uses the Python standard library, and git to
 list the repo's files for the forbid check.
@@ -27,8 +28,8 @@ Exit 0 on success, 1 when the units on disk are stale (--check), 2 on any
 error in the spec or the sources: a missing or ambiguous anchor, an end
 anchor with no match after its start, a neutral entry that matches nothing, a
 forbidden runtime word left in a unit, a protocol string that went missing,
-or a content line of SKILL.md that is in no chunk or in both a core and a
-runtime chunk.
+or a content line of SKILL.md or a reference that is in no chunk or in both
+a core and a runtime chunk.
 
 The forbid check has two parts: the spec's own list, and words taken from
 the repo: the name of every path the spec's `forbid_names_from` lists (the
@@ -69,20 +70,35 @@ ADDED = "<!-- added for portability, not in the reference -->"
 
 # Each flow: the runtime's SKILL.md it is extracted from, and its folder,
 # which holds its spec (extract.yaml) and the units. Both are relative to ROOT.
+# `refs` names the folder of the SKILL.md's reference files, when it has one:
+# each `*.md` in it is part of the source, like SKILL.md itself.
 FLOWS = {
-    "build": {"main": "SKILL.md", "out": "flows/build", "title": "build flow"},
+    "build": {"main": "SKILL.md", "refs": "references", "out": "flows/build",
+              "title": "build flow"},
     "customer": {"main": "runtime/customer/SKILL.md", "out": "flows/customer",
                  "title": "customer flow"},
 }
 
 
 def select(flow):
-    """Point MAIN, OUT_DIR, SPEC and SPEC_NAME at one flow."""
-    global FLOW, MAIN, OUT_DIR, SPEC, SPEC_NAME
+    """Point MAIN, MAINS, OUT_DIR, SPEC and SPEC_NAME at one flow.
+
+    MAINS is MAIN and its reference files: every content line of each is
+    classed core or runtime.
+    """
+    global FLOW, MAIN, MAINS, OUT_DIR, SPEC, SPEC_NAME
     if flow not in FLOWS:
         raise SpecError("unknown flow %r; the flows are %s" % (flow, ", ".join(FLOWS)))
     FLOW = flow
     MAIN = FLOWS[flow]["main"]
+    MAINS = [MAIN]
+    refs = FLOWS[flow].get("refs")
+    if refs:
+        try:
+            found = os.listdir(os.path.join(ROOT, *refs.split("/")))
+        except OSError:
+            found = []
+        MAINS += sorted(refs + "/" + n for n in found if n.endswith(".md"))
     SPEC_NAME = FLOWS[flow]["out"] + "/extract.yaml"
     OUT_DIR = os.path.join(ROOT, *FLOWS[flow]["out"].split("/"))
     SPEC = os.path.join(ROOT, *SPEC_NAME.split("/"))
@@ -399,9 +415,9 @@ def load_spec(path=None):
         if "text" in chunk:
             raise SpecError("%s: runtime, chunk %d: runtime chunks name lines of %s"
                             % (rel(path), c, MAIN))
-        if chunk.get("source", MAIN) != MAIN:
+        if chunk.get("source", MAIN) not in MAINS:
             raise SpecError("%s: runtime, chunk %d: runtime chunks are chunks of %s"
-                            % (rel(path), c, MAIN))
+                            % (rel(path), c, " or ".join(MAINS)))
     for n, entry in enumerate(spec.get("neutral", []), 1):
         where = "neutral entry %d" % n
         only(entry, ["find", "regex", "replace", "units", "note", "added"], where)
@@ -493,8 +509,8 @@ def load_spec(path=None):
 # --- Extraction --------------------------------------------------------------
 
 def read_sources(spec):
-    """Every file a chunk names, split into lines."""
-    names = {MAIN}
+    """Every file a chunk names, and MAINS, split into lines."""
+    names = set(MAINS)
     for unit in spec["units"]:
         for chunk in unit["chunks"]:
             if "text" not in chunk:
@@ -682,27 +698,34 @@ def spans(numbers):
 
 
 def classify(sources, ranges, runtime_ranges):
-    """Every content line of SKILL.md is in a core chunk or a runtime chunk: one, not both."""
-    lines = sources[MAIN]
-    core = {n + 1 for rs in ranges.values() for src, a, b in rs if src == MAIN
-            for n in range(a, b + 1)}
-    runtime = {n + 1 for src, a, b in runtime_ranges for n in range(a, b + 1)}
-    text = {n for n in range(1, len(lines) + 1) if content(lines[n - 1])}
-    neither = text - core - runtime
-    both = text & core & runtime
+    """Every content line of SKILL.md and its references is in a core chunk or a
+    runtime chunk: one, not both. The classes count (file, line) pairs."""
+    classes = {"content": set(), "core": set(), "runtime": set()}
     problems = []
-    for label, bad in (("in no core chunk and no runtime chunk", neither),
-                       ("in a core chunk and a runtime chunk", both)):
-        if bad:
-            first = min(bad)
-            one = len(bad) == 1
-            problems.append("%s %s %s %s %s; class %s in %s (%s%r)"
-                            % (MAIN, "line" if one else "lines", spans(bad), "is" if one else "are",
-                               label, "it" if one else "them", rel(SPEC),
-                               "" if one else "first: ", lines[first - 1].strip()[:80]))
+    for name in MAINS:
+        lines = sources[name]
+        core = {n + 1 for rs in ranges.values() for src, a, b in rs if src == name
+                for n in range(a, b + 1)}
+        runtime = {n + 1 for src, a, b in runtime_ranges if src == name for n in range(a, b + 1)}
+        text = {n for n in range(1, len(lines) + 1) if content(lines[n - 1])}
+        neither = text - core - runtime
+        both = text & core & runtime
+        for label, bad in (("in no core chunk and no runtime chunk", neither),
+                           ("in a core chunk and a runtime chunk", both)):
+            if bad:
+                first = min(bad)
+                one = len(bad) == 1
+                problems.append("%s %s %s %s %s; class %s in %s (%s%r)"
+                                % (name, "line" if one else "lines", spans(bad),
+                                   "is" if one else "are", label, "it" if one else "them",
+                                   rel(SPEC), "" if one else "first: ",
+                                   lines[first - 1].strip()[:80]))
+        classes["content"] |= {(name, n) for n in text}
+        classes["core"] |= {(name, n) for n in text & core}
+        classes["runtime"] |= {(name, n) for n in text & runtime}
     if problems:
         raise SpecError("\n  ".join(problems))
-    return {"content": text, "core": text & core, "runtime": text & runtime}
+    return classes
 
 
 # --- Terms --------------------------------------------------------------------
@@ -832,7 +855,8 @@ def repo_forbids(spec, sources, settings):
     for name in sorted(names - allow):
         found.append(("file name " + name, re.compile(re.escape(name))))
     setting_res = [name_regex(n) for n, _, _ in settings]
-    tokens = set(re.findall(NAME_TOKEN, "\n".join(sources[MAIN])))
+    tokens = set(re.findall(NAME_TOKEN, "\n".join(
+        line for name in MAINS for line in sources.get(name, []))))
     for tok in sorted(tokens - allow):
         if any(rx.fullmatch(tok) for rx in setting_res):
             continue
@@ -861,7 +885,7 @@ def render(spec, sources):
         for src, _, _ in ranges[unit["path"]]:
             if src not in used and src != SPEC_NAME:
                 used.append(src)
-        used.sort(key=lambda s: (s != MAIN, s))
+        used.sort(key=source_order)
         notice = generated(used + [SPEC_NAME])
         header = unit.get("header", "").rstrip("\n")
         if terms:
@@ -957,6 +981,17 @@ def write(files, out_dir=None):
             f.write(text)
 
 
+def source_order(name):
+    """SKILL.md first, then its references, then every other source, by name."""
+    return (name != MAIN, name not in MAINS, name)
+
+
+def mains_label():
+    """`SKILL.md` alone, or `SKILL.md and references/*.md`."""
+    refs = FLOWS[FLOW].get("refs")
+    return MAIN + (" and %s/*.md" % refs if refs else "")
+
+
 def describe(ranges):
     """`SKILL.md 8-10, 19-29; lo-spawn.sh 67-72; extract.yaml: 1 added text` for one unit."""
     by_source = {}
@@ -964,7 +999,7 @@ def describe(ranges):
         if a is None:
             continue
         by_source.setdefault(src, set()).update(range(a + 1, b + 2))
-    order = sorted(by_source, key=lambda s: (s != MAIN, s))
+    order = sorted(by_source, key=source_order)
     out = ["%s %s" % (s, spans(by_source[s])) for s in order]
     added = sum(1 for _, a, _ in ranges if a is None)
     if added:
