@@ -42,12 +42,12 @@ the caller and how to call it.
 
 ## One flow, several runtimes
 
-The loop above is the reference: `SKILL.md` and its scripts at the repo root,
+The loop above is the reference: `SKILL.md`, its `references/` and its scripts at the repo root,
 run by Claude Code on your machine. Nothing in it reads the other folders, so
 it runs as it did before they came.
 
 - **`flows/`** holds what is true on any runtime: `flows/build/` from the
-  root `SKILL.md`, and `flows/customer/` from `runtime/customer/SKILL.md`.
+  root `SKILL.md` and its `references/`, and `flows/customer/` from `runtime/customer/SKILL.md`.
   The units (`FLOW.md`, the briefs, the skills, `ledger.md`) are generated
   from each `SKILL.md` by `tools/extract-core`; `flow.yaml` and each
   `extract.yaml` are written by hand. `flows/build/flow.yaml` is the build
