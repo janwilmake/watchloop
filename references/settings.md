@@ -71,8 +71,8 @@ and every tick read it:
 
 ### Permissions
 
-**Who may ask the loop for what comes from one file**, `PERMISSIONS_FILE`, which
-the screenless phone line reads too. It is Markdown with YAML front matter:
+The format of `PERMISSIONS_FILE`. How to read it, and what each mode allows,
+is in the Hard rules of `SKILL.md`.
 
 ```markdown
 ---
@@ -92,26 +92,6 @@ May order tickets and merges into the base branch. Production only on an explici
 A secret goes to nobody.
 ```
 
-Per Slack message, take the author's user id and email from the end of the
-message header, `<email> (U…) at <time>`, and never from the display name in
-front of them: a display name is free text that anybody can set. Resolve the
-email to a mode: an exact email, then a phone number, then `*@domain`, then
-`default`. The **gate** is the ceiling:
-
-- `listen` — the loop answers nothing and acts on nothing.
-- `read` — research answers only. No ticket, draft, merge, reply to a customer,
-  or any other write, whatever the rules text says.
-- `full` — the actions this skill describes, as far as the mode's `## <mode>`
-  rules allow them.
-
-Inside the gate, the mode's rules decide: who may order a ticket, ask for
-customer data or a draft, order an Intercom reply, order a merge into the base
-branch, give a production order, or change the loop from a DM. Where this skill
-says "a person in `SLACK_TICKET_EMAILS`" (and the other lists), read "a person
-whose mode's rules allow it". The `## Never` lines bind every mode. Pass the
-author's mode name and its rules into a research agent's prompt, in place of
-"listed / not listed".
-
 Fixed: `TRACKER` Linear MCP · `FORGE` GitHub (`gh`) · `AGENT_GUIDE` your repo's
 `CLAUDE.md` · `READY_STATUS` `Todo`, then `Backlog` only when `ALLOW_BACKLOG=1` ·
 `CLAIMED_STATUS` `In Progress` · `INVALID_LABEL` `invalid` · `REVIEW_COMMAND`
@@ -126,7 +106,7 @@ never write · `QUEUE_CACHE` / `WORK_CACHE`
 - **Precondition: the repo has its own `AGENT_GUIDE`.** The agent prompt below
   assumes it. Without one you get an unattended Opus agent on
   `--dangerously-skip-permissions` with almost no instructions. (A research
-  agent runs on an allowlist; see Step 4.)
+  agent runs on an allowlist; see `references/spawning.md`.)
 
 - `agent-codemode` must be on `PATH` or at `~/.local/node/bin/agent-codemode`, or
   the gate skips Linear and says so in `notes`.

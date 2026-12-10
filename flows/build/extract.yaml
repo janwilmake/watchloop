@@ -135,7 +135,7 @@ units:
         to: 'never write · `QUEUE_CACHE` / `WORK_CACHE`'
       - source: references/settings.md
         from: '- **Two orchestrators on one repo each need their own `LO_OWNER`**'
-        to: 'agent runs on an allowlist; see Step 4.)'
+        to: 'agent runs on an allowlist; see `references/spawning.md`.)'
       - from: '### Step 2 — pick the next `slots` pieces of work'
         to: '`RESTACK` line is a de-gate too.'
       - from: '4. **Finish a draft** (2c).'
@@ -504,7 +504,7 @@ units:
         from: '**Every ticket has a project.** `lo-usage.sh` books an agent''s cost on the'
         to: 'rest. Never leave the project empty, and never create a project for one ticket.'
       - from: '### Step 3 — claim before spawning'
-        to: 'project, set one in the same call (see "Every ticket has a project").'
+        to: '   `references/pr-comments.md`).'
       - from: '**Never comment on a Linear ticket.** The status move'
         to: 'ticket up reads the description and not its comments.'
       - from: 'If the tracker write fails, do not spawn.'
@@ -664,7 +664,7 @@ runtime:
         to: 'description: Nightly orchestrator that turns tracker tickets into reviewed PRs unattended. Wakes wit'
       - line: '# watchloop — unattended nightly'
       - from: 'the merge list orders that'
-        to: 'small break of the base branch build (2s, "A broken build on the base branch").'
+        to: '`references/merge-and-production.md`).'
       - source: references/settings.md
         from: '## Project settings'
         to: 'and every tick read it:'
@@ -711,8 +711,7 @@ runtime:
         to: 'you take them and write the file back **before** spawning.'
       - from: '### Step 4 — spawn'
         to: '~/.claude/skills/watchloop/lo-spawn.sh <PR#|TICKET|label> <kind> <prompt-file>'
-      - source: references/spawning.md
-        from: 'Two `cca` rules bite here:'
+      - from: 'Two `cca` rules bite here:'
         to: '`~/.claude/skills/multiclaude/SKILL.md`.'
       - from: '### Step 5 — report and end'
         to: 'A post that fails gets no `--done`, so the next tick tries again.'
@@ -773,7 +772,7 @@ runtime:
         to: 'Part of the watchloop skill.'
       - source: references/settings.md
         from: '### Permissions'
-        to: '"listed / not listed".'
+        to: 'A secret goes to nobody.'
       - source: references/settings.md
         from: '`~/.claude/watchloop/<PREFIX>-{queue,work}.json`'
         to: '`floor(ram / RAM_PER_AGENT_GB)`,'
@@ -792,6 +791,7 @@ runtime:
       - source: references/tickets.md
         from: '# Start a new ticket (2d)'
         to: 'Part of the watchloop skill.'
+
 
 # --- Terms --------------------------------------------------------------------
 #
@@ -895,6 +895,14 @@ terms:
 # least once in its units.
 
 neutral:
+  # ticket-intake holds the paragraph the claim points to, so the pointer
+  # to the reference file that holds it in the runtime is dropped.
+  - units:
+      - skills/ticket-intake/SKILL.md
+    find: |-
+      (see "Every ticket has a project" in
+         `references/pr-comments.md`).
+    replace: (see "Every ticket has a project").
   # FLOW.md
   - units:
       - FLOW.md
@@ -977,7 +985,7 @@ neutral:
       The agent prompt below
         assumes it. Without one you get an unattended Opus agent on
         `--dangerously-skip-permissions` with almost no instructions. (A research
-        agent runs on an allowlist; see Step 4.)
+        agent runs on an allowlist; see `references/spawning.md`.)
     replace: |-
       The agent briefs in
         `briefs/` assume it. Without one, an unattended agent works with almost
@@ -1789,6 +1797,7 @@ forbid_names_from:
   - lo-usage.sh
   - lo-weekly.sh
   - media-digest
+  - references
   - tests
   - watch-remote.sh
   - watch-ticket

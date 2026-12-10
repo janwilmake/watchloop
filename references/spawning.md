@@ -111,10 +111,6 @@ customer-facing sends and the MCP servers it has no use for
 (`--disallowedTools=` above). `curl` and the browser stay,
 so this narrows the agent; it does not close it.
 
-Two `cca` rules bite here: **there is no name argument**, and `node_modules` is a
-symlink into the user's checkout, so **no agent may run `npm install`**. See
-`~/.claude/skills/multiclaude/SKILL.md`.
-
 #### 2r — Run the due scheduled jobs
 
 A scheduled job is a file `SCHEDULES_DIR/<name>.md` in the repo: YAML front
