@@ -11,7 +11,7 @@ LO_BASE=dev LO_OWNER=night LO_REQUIRED_CHECK="Test (shard" LO_LOG_AUTHORS=acme-d
 {"state":"needs-fix","held":false,"head":"9f2c1e7a…","reasons":"review entry without a fix entry after it"}
 ```
 
-It applies the draft gates of `SKILL.md` 2c to one PR, plus the one part of 2a
+It applies the draft gates of `references/drafts.md` 2c to one PR, plus the one part of 2a
 that has to come first: a person's comment that nobody answered. **`ready`
 means "the local loop would promote this".** It agrees with the reference on
 `main`, where the fix stack (#35 to #42) landed. The script's header holds
@@ -362,7 +362,7 @@ branch's rules name it.
 | | rule | decides |
 | --- | --- | --- |
 | red | A required run COMPLETED as FAILURE, TIMED_OUT or STARTUP_FAILURE, or a required status FAILURE or ERROR. It counts at once, while other runs still go, as in the reference gate.sh. After two `ci` entries at the same head, or one that starts `no code fix:`, it is `needs-human` (`SKILL.md` 2b). | `needs-mergeable` |
-| green | `SKILL.md` 2c: all of these hold. | `ready` |
+| green | `references/drafts.md` 2c: all of these hold. | `ready` |
 | | • Every judged run is COMPLETED with SUCCESS, NEUTRAL or SKIPPED. | |
 | | • Every commit status is SUCCESS. | |
 | | • The rollup is not PENDING or EXPECTED, and not FAILURE or ERROR unless a judged run or a status explains it ("rollup FAILURE that no judged run explains"). | |
