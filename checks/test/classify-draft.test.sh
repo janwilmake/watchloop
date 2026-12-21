@@ -154,7 +154,7 @@ t "the push run of a workflow still counts"         ci-push-and-pr.json 0 needs-
 t "another app's suite still counts"                ci-two-apps.json 0 needs-mergeable false "Test (shard 1/2) FAILURE"
 t "a later red run of a green check is red"         ci-green-then-fail.json 0 needs-mergeable false "Test (shard 2/2) FAILURE"
 
-# --- CI green (SKILL.md 2c's promote rule): anything short of it waits ---
+# --- CI green (references/drafts.md 2c's promote rule): anything short of it waits ---
 t "CI pending waits"                                ci-pending.json 0 waiting false "Test (shard 1/2) IN_PROGRESS"
 t "one shard still queued waits"                    ci-one-shard-pending.json 0 waiting false "Test (shard 2/2) QUEUED"
 t "a running non-proof check waits"                 ci-lint-running.json 0 waiting false "Lint IN_PROGRESS"

@@ -24,7 +24,7 @@ that grades it, and the target's README gives the detail.
   **a run** is one start of the runtime's workflow, which may hold several
   stages.
 - **step 2's parts**: the reference's tick works through labelled parts of
-  its step 2, in `SKILL.md` (2a, 2s, 2t, 2i, 2m, 2b, 2r, 2b2, 2c, 2e, 2d, in
+  its step 2, in `SKILL.md` and its `references/` (2a, 2s, 2t, 2i, 2m, 2b, 2r, 2b2, 2c, 2e, 2d, in
   that order); the core's skills keep the labels. Those named here: 2a
   answers a person's comment, 2s answers Slack, where merge orders come in,
   2b re-drafts a promoted PR that broke, 2b2 solves a conflict, 2c finishes
@@ -336,10 +336,10 @@ three files' sha256, so any change there stops the extraction.
 
 ## 15. One source, extracted rather than rewritten
 
-**What.** Each flow has one source: its `SKILL.md`, plus the spawner, the log
+**What.** Each flow has one source: its `SKILL.md` (for the build flow, with its `references/`), plus the spawner, the log
 writer and the customer README for a few passages. `tools/extract-core` cuts
 the core out by anchor text and marks text the reference lacks. Every
-content line of `SKILL.md` must be core or runtime, so a new rule forces a
+content line of `SKILL.md` and its references must be core or runtime, so a new rule forces a
 choice.
 `flows/build/flow.yaml` is the build flow as data; `tools/build-target`
 makes each target from it, and `tools/check-core` fails when anything

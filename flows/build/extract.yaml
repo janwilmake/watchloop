@@ -8,16 +8,18 @@
 # line. `match: whole` makes a chunk's anchors match whole lines, for a line
 # that no substring picks out alone. Chunks are joined with one blank line;
 # `join: tight` joins a chunk to the one before with none (a table, a list).
-# A chunk comes from SKILL.md unless `source` names another file of the repo.
+# A chunk comes from SKILL.md unless `source` names another file of the repo:
+# one of SKILL.md's reference files (`references/*.md`), or a script.
 # A `text` chunk is written here instead, for what the reference does not say
 # and a port needs. Each one starts with the line
 # `<!-- added for portability, not in the reference -->`, so a reader of the
 # unit sees which text is not the reference's; the extractor requires it.
 #
-# The `runtime` list names every other part of SKILL.md the same way. Each
-# content line of SKILL.md must be in a unit's chunk or a runtime chunk, never
-# both and never neither, or the extraction stops. A rule added to SKILL.md
-# between two chunks is then a decision: core, or runtime.
+# The `runtime` list names every other part of SKILL.md and its references
+# the same way. Each content line of SKILL.md and of each `references/*.md`
+# must be in a unit's chunk or a runtime chunk, never both and never neither,
+# or the extraction stops. A rule added to SKILL.md or a reference between two
+# chunks is then a decision: core, or runtime.
 #
 # The neutral table rewrites runtime words in the extracted copy only, in the
 # order given. An entry marked `added: true` brings in behaviour the reference
@@ -110,23 +112,30 @@ units:
     chunks:
       - from: 'One agent writes the code and stops. A second agent, in a fresh context,'
         to: 'stays one until it earns its way out. The loop merges a PR only when a person on'
-      - from: '| `.env`                | called              | is'
+      - source: references/settings.md
+        from: '| `.env`                | called              | is'
         to: '| `LO_PREFIX`           | `TICKET_PREFIX`     |'
-      - from: '| `LO_TIER1` `LO_TIER2` |'
+      - source: references/settings.md
+        from: '| `LO_TIER1` `LO_TIER2` |'
         to: '| `LO_OWNER`            | `OWNER`             | tag identifying this instance on the forge'
         join: tight
-      - from: '| `LO_FEEDBACK_SINCE`   | `FEEDBACK_SINCE`'
+      - source: references/settings.md
+        from: '| `LO_FEEDBACK_SINCE`   | `FEEDBACK_SINCE`'
         to: '| `LO_FEEDBACK_LOGINS`  | `FEEDBACK_LOGINS`'
         join: tight
-      - from: '| `LO_ADOPT_AUTHORS`    |'
+      - source: references/settings.md
+        from: '| `LO_ADOPT_AUTHORS`    |'
         to: '| `LO_ADOPT_SINCE`      |'
         join: tight
-      - line: '| `LO_CI_PROOF`         |'
+      - source: references/settings.md
+        line: '| `LO_CI_PROOF`         |'
         join: tight
-      - from: 'Fixed: `TRACKER` Linear MCP · `FORGE` GitHub (`gh`)'
+      - source: references/settings.md
+        from: 'Fixed: `TRACKER` Linear MCP · `FORGE` GitHub (`gh`)'
         to: 'never write · `QUEUE_CACHE` / `WORK_CACHE`'
-      - from: '- **Two orchestrators on one repo each need their own `LO_OWNER`**'
-        to: 'agent runs on an allowlist; see Step 4.)'
+      - source: references/settings.md
+        from: '- **Two orchestrators on one repo each need their own `LO_OWNER`**'
+        to: 'agent runs on an allowlist; see `references/spawning.md`.)'
       - from: '### Step 2 — pick the next `slots` pieces of work'
         to: '`RESTACK` line is a de-gate too.'
       - from: '4. **Finish a draft** (2c).'
@@ -210,7 +219,8 @@ units:
           | `<session URL>` | `implement.md` | agent | the session link its harness gives it, if any |
           | `<one line>`, `<file>` | `implement.md`, `rework.md` | agent | its own log entry |
           | `N`, `M` in `N fixed, verified; M left` | `review.md` | agent | the counts of its fix pass |
-      - from: '### Why one log comment, and one fix pass'
+      - source: references/prompts-finish-and-research.md
+        from: '### Why one log comment, and one fix pass'
         to: '- **Fixing does not earn a merge.** Author and reviewer are one model.'
 
   - path: skills/one-log-comment/SKILL.md
@@ -220,7 +230,8 @@ units:
       Part of the build flow, extracted from watchloop's SKILL.md. The
       settings, words and step labels it uses are under Terms at the end.
     chunks:
-      - from: '#### 2a — Act on what a person said'
+      - source: references/pr-comments.md
+        from: '#### 2a — Act on what a person said'
         to: '`restack`, `note`.'
       # The entry format, from the reference's log writer. Each code line is
       # turned into a sentence below, so a change to the writer stops the
@@ -244,7 +255,8 @@ units:
       - source: lo-log.sh
         line: '        entries[i] = re.sub(r"(</summary>\n\n).*?(\n\n</details>)", r"\1(trimmed to fit the comment limit)\2", e, count=1, flags=re.S)'
         join: tight
-      - from: '* **Promoting and re-drafting get no entry.** The draft state is the record.'
+      - source: references/pr-comments.md
+        from: '* **Promoting and re-drafting get no entry.** The draft state is the record.'
         to: 'sections; this log is GitHub only.'
       # Added for portability, not in the reference. The reference defines an
       # unanswered comment only in its gate's feedback scan (comments and jq
@@ -293,19 +305,24 @@ units:
           that says merges are ordered on the merge channel
           (`draft-means-something`, "Merge on a person's order"), and nothing
           else: do not re-draft the PR, do not start a rework, do not merge.
-      - from: 'Take PRs oldest entry first, and read **every** entry of one PR before acting'
+      - source: references/pr-comments.md
+        from: 'Take PRs oldest entry first, and read **every** entry of one PR before acting'
         to: 'it already opened under `Already ticketed:`. Link those and create nothing. Then'
-      - line: 'search anyway:'
+      - source: references/pr-comments.md
+        line: 'search anyway:'
         match: whole
         join: tight
       # This line is also the start of a longer line further down, so it is
       # matched as a whole line.
-      - line: '`list_issues(team: TRACKER_TEAM, query: "<subject>", includeArchived: false)`.'
+      - source: references/pr-comments.md
+        line: '`list_issues(team: TRACKER_TEAM, query: "<subject>", includeArchived: false)`.'
         match: whole
         join: tight
-      - from: '**Every ticket has a project.** `lo-usage.sh` books an agent''s cost on the'
+      - source: references/pr-comments.md
+        from: '**Every ticket has a project.** `lo-usage.sh` books an agent''s cost on the'
         to: 'rest. Never leave the project empty, and never create a project for one ticket.'
-      - from: '**The `invalid` label**, per PR it names'
+      - source: references/pr-comments.md
+        from: '**The `invalid` label**, per PR it names'
         to: 'the reworked PR back through review in 2c.'
 
   - path: skills/draft-means-something/SKILL.md
@@ -321,23 +338,31 @@ units:
       2b2 say so, and 2c and 2e need it as much: a second agent on the same
       PR would fight the first.
     chunks:
-      - from: '#### 2b — De-gate'
+      - source: references/drafts.md
+        from: '#### 2b — De-gate'
         to: 'else pushed gets two. An agent that pushes nothing ends the head''s tries.'
-      - from: '#### 2b2 — Solve every conflict'
+      - source: references/drafts.md
+        from: '#### 2b2 — Solve every conflict'
         to: 'merge, close or retitle). A promoted PR goes through 2b as well, so it is'
-      - line: 're-drafted first.'
+      - source: references/drafts.md
+        line: 're-drafted first.'
         match: whole
         join: tight
-      - from: '#### 2c — Finish the drafts'
+      - source: references/drafts.md
+        from: '#### 2c — Finish the drafts'
         to: '**promoted**. That item is already in the body''s **Needs human verification**'
-      - line: 'title, so the promotion writes nothing.'
+      - source: references/drafts.md
+        line: 'title, so the promotion writes nothing.'
         match: whole
         join: tight
-      - from: 'Classify each draft. **Check `## Blocked on`'
+      - source: references/drafts.md
+        from: 'Classify each draft. **Check `## Blocked on`'
         to: 'needs-screenshot. Oldest PR first within a kind.'
-      - from: '**`STACK`** — sort the layers bottom-up'
+      - source: references/drafts.md
+        from: '**`STACK`** — sort the layers bottom-up'
         to: 'promoted. Restack when the stack is otherwise finished, not after each fix pass.'
-      - from: '**Every layered PR is a GitHub stack, never a bare PR'
+      - source: references/tickets.md
+        from: '**Every layered PR is a GitHub stack, never a bare PR'
         to: 'behind its base is `RESTACK` / needs-mergeable work like any other.'
       # Added for portability, not in the reference: SKILL.md leaves these
       # readings to its gate; this restates the gate's rules.
@@ -392,15 +417,18 @@ units:
             stack bottom-up, so it waits for the layer below.
           - **A PR into the default branch is not the loop's work** while
             `BASE_BRANCH` is another branch: it is a release.
-      - from: '#### 2e — Look after adopted PRs'
+      - source: references/drafts.md
+        from: '#### 2e — Look after adopted PRs'
         to: '* The merge and the CI fix are the same as **needs-mergeable**: merge the base,'
-      - line: '  never rebase, never force-push.'
+      - source: references/drafts.md
+        line: '  never rebase, never force-push.'
         match: whole
         join: tight
-      - from: '* A required check that no code change can fix (a CLA status, a manual'
+      - source: references/drafts.md
+        from: '* A required check that no code change can fix (a CLA status, a manual'
         to: '  too. Say in the Step 5 report which check holds the PR and who can clear it.'
         join: tight
-      # The merge checks sit in SKILL.md's Slack step (2s). The channel rule
+      # The merge checks sit in references/merge-and-production.md (2s). The channel rule
       # and the pending order are added; the standing order for a broken
       # build stays runtime.
       - text: |
@@ -431,12 +459,15 @@ units:
           step 5 closes the order once the PR is merged. The reference sets no
           expiry for an order of its own: its chat thread closes after 14 days
           without a reply, and a pending order with it.
-      - from: '**A merge order.** A person in `SLACK_MERGE_EMAILS` may order a merge in Slack.'
+      - source: references/merge-and-production.md
+        from: '**A merge order.** A person in `SLACK_MERGE_EMAILS` may order a merge in Slack.'
         to: '`AGENT_GUIDE` says for a merged PR.'
-      - from: '5. **Reply in the thread**: merged or not, the merge commit, the body''s'
+      - source: references/merge-and-production.md
+        from: '5. **Reply in the thread**: merged or not, the merge commit, the body''s'
         to: '   production half is never run by the loop.'
         join: tight
-      - from: 'A merge moves the base branch, so other open PRs can start to conflict. That is'
+      - source: references/merge-and-production.md
+        from: 'A merge moves the base branch, so other open PRs can start to conflict. That is'
         to: '`REGATE` work on the next tick, like any other.'
       - from: '- **On `FORGE-DOWN`, work from Linear and Slack.**'
         to: '`FORGE-UP` ends it: say so once.'
@@ -448,24 +479,32 @@ units:
       Part of the build flow, extracted from watchloop's SKILL.md. The
       settings, words and step labels it uses are under Terms at the end.
     chunks:
-      - line: '#### 2d — Start a new ticket'
-      - from: 'Only when every kind above it in the Step 2 order has nothing left to'
+      - source: references/tickets.md
+        line: '#### 2d — Start a new ticket'
+      - source: references/tickets.md
+        from: 'Only when every kind above it in the Step 2 order has nothing left to'
         to: 'tries (2b), an adopted PR held only by a check no code change clears (2e).'
-      - from: '**Rebuilding the queue**'
+      - source: references/tickets.md
+        from: '**Rebuilding the queue**'
         to: 'compare that tier by the ticket''s `assigneeId` (add it to `fields`), never by'
-      - line: 'the name.'
+      - source: references/tickets.md
+        line: 'the name.'
         match: whole
         join: tight
-      - from: 'Then drop every ticket that:'
+      - source: references/tickets.md
+        from: 'Then drop every ticket that:'
         to: 'checkout line and a line on merge order.'
-      - from: 'A vague description is **fine to take**'
+      - source: references/tickets.md
+        from: 'A vague description is **fine to take**'
         to: 'decision owed and a numbered list of options to answer.'
-      - from: 'Order by priority (1 Urgent'
+      - source: references/tickets.md
+        from: 'Order by priority (1 Urgent'
         to: '`Backlog` and append it after the `Todo` entries. Do not lower the bar to find work.'
-      - from: '**Every ticket has a project.** `lo-usage.sh` books an agent''s cost on the'
+      - source: references/pr-comments.md
+        from: '**Every ticket has a project.** `lo-usage.sh` books an agent''s cost on the'
         to: 'rest. Never leave the project empty, and never create a project for one ticket.'
       - from: '### Step 3 — claim before spawning'
-        to: 'project, set one in the same call (see "Every ticket has a project").'
+        to: '   `references/pr-comments.md`).'
       - from: '**Never comment on a Linear ticket.** The status move'
         to: 'ticket up reads the description and not its comments.'
       - from: 'If the tracker write fails, do not spawn.'
@@ -491,9 +530,11 @@ units:
       - source: lo-spawn.sh
         from: '# Two kinds need their own line here, or the guard forbids their task: a'
         to: '  *) history_rule='
-      - from: '**A coding agent keeps skipped permissions, without the deny list''s tools.**'
+      - source: references/spawning.md
+        from: '**A coding agent keeps skipped permissions, without the deny list''s tools.**'
         to: 'so this narrows the agent; it does not close it.'
-      - from: '**`RESTACK`** — the stack cannot merge even though every layer reads'
+      - source: references/drafts.md
+        from: '**`RESTACK`** — the stack cannot merge even though every layer reads'
         to: 'promoted. Restack when the stack is otherwise finished, not after each fix pass.'
 
   - path: briefs/implement.md
@@ -505,18 +546,24 @@ units:
       first; the prompt to send is the quoted block. Extracted from watchloop's
       SKILL.md; `FLOW.md` defines the settings it uses.
     chunks:
-      - from: '## The agent prompt'
+      - source: references/prompt-new-ticket.md
+        from: '## The agent prompt'
         to: 'it already has overrides what it correctly knew.'
-      - from: '**A ticket blocked by an open PR is a stack layer.** Cut it from that PR''s head'
+      - source: references/tickets.md
+        from: '**A ticket blocked by an open PR is a stack layer.** Cut it from that PR''s head'
         to: 'checkout line and a line on merge order.'
-      - from: '> Work ticket **`<TICKET_PREFIX>-###`** end to end'
+      - source: references/prompt-new-ticket.md
+        from: '> Work ticket **`<TICKET_PREFIX>-###`** end to end'
         to: '> through the GitHub web UI: open the PR, edit the body, drop the file in. Never'
-      - line: '> `git add` an image.'
+      - source: references/prompt-new-ticket.md
+        line: '> `git add` an image.'
         match: whole
         join: tight
-      - from: '> **Look at every image, video and voice recording** that the ticket, the PR or'
+      - source: references/prompt-new-ticket.md
+        from: '> **Look at every image, video and voice recording** that the ticket, the PR or'
         to: '> point `VITE_BASE_URL` at it.'
-      - from: '> **You do not review your own work and you do not fix a review.**'
+      - source: references/prompt-new-ticket.md
+        from: '> **You do not review your own work and you do not fix a review.**'
         to: '> changed, and stop the dev server.'
 
   - path: briefs/review.md
@@ -529,9 +576,11 @@ units:
       prompt: the bullets are what the prompt must say, not text to paste.
       Extracted from watchloop's SKILL.md; `FLOW.md` defines the settings it uses.
     chunks:
-      - from: '### The prompts for finishing a draft (2b and 2c)'
+      - source: references/prompts-finish-and-research.md
+        from: '### The prompts for finishing a draft (2b and 2c)'
         to: 'survives the session and holds 150–200 MB the capacity gate never sees.'
-      - from: '**needs-review** — the main one.'
+      - source: references/prompts-finish-and-research.md
+        from: '**needs-review** — the main one.'
         to: 'say **do not run the review again**. One fix pass, one commit, one `fix` entry.'
 
   - path: briefs/finish-draft.md
@@ -544,13 +593,17 @@ units:
       prompt: the bullets are what each prompt must say, not text to paste.
       Extracted from watchloop's SKILL.md; `FLOW.md` defines the settings it uses.
     chunks:
-      - from: '### The prompts for finishing a draft (2b and 2c)'
+      - source: references/prompts-finish-and-research.md
+        from: '### The prompts for finishing a draft (2b and 2c)'
         to: 'survives the session and holds 150–200 MB the capacity gate never sees.'
-      - from: '**needs-split** — a reviewer said it cannot be reviewed'
+      - source: references/prompts-finish-and-research.md
+        from: '**needs-split** — a reviewer said it cannot be reviewed'
         to: '* It writes a `restack` entry on the top layer''s PR: what it rebased, every conflict, the numbers.'
-      - from: '**needs-mergeable** — the branch cannot merge, or CI is red.'
+      - source: references/prompts-finish-and-research.md
+        from: '**needs-mergeable** — the branch cannot merge, or CI is red.'
         to: '* Run the `AGENT_GUIDE` checks before each push.'
-      - from: '**needs-screenshot** — the narrowest'
+      - source: references/prompts-finish-and-research.md
+        from: '**needs-screenshot** — the narrowest'
         to: '`git add` an image** — the diff must not grow by a single file.'
 
   # Added for portability, not in the reference: SKILL.md
@@ -600,8 +653,9 @@ units:
 
 # --- The runtime parts of SKILL.md ------------------------------------------
 #
-# Everything in SKILL.md that is not in a unit: the gate and the tick, Slack,
-# Intercom, the inbox, the sweep, scheduled jobs, spawning, usage, the modes,
+# Everything in SKILL.md and its references that is not in a unit: the gate
+# and the tick, Slack, Intercom, the inbox, the sweep, scheduled jobs,
+# spawning, usage, the modes, the index of the references and their titles,
 # and the runtime halves of mixed paragraphs. One chunk per section, so a rule
 # added between two sections, or next to a core chunk, must be classed.
 
@@ -610,74 +664,134 @@ runtime:
         to: 'description: Nightly orchestrator that turns tracker tickets into reviewed PRs unattended. Wakes wit'
       - line: '# watchloop — unattended nightly'
       - from: 'the merge list orders that'
-        to: 'small break of the base branch build (2s, "A broken build on the base branch").'
-      - from: '## Project settings'
+        to: '`references/merge-and-production.md`).'
+      - source: references/settings.md
+        from: '## Project settings'
         to: 'and every tick read it:'
-      - line: '| `LO_SPAWN_TICKET_RE`  |'
-      - from: '| `LO_RAM_PER_AGENT`    |'
+      - source: references/settings.md
+        line: '| `LO_SPAWN_TICKET_RE`  |'
+      - source: references/settings.md
+        from: '| `LO_RAM_PER_AGENT`    |'
         to: '| `LO_LOAD_FACTOR`      |'
-      - from: '| `LO_FEEDBACK_READS`   |'
+      - source: references/settings.md
+        from: '| `LO_FEEDBACK_READS`   |'
         to: '| `LO_GH_LOGIN`         |'
-      - from: '| `LO_SLACK`            |'
+      - source: references/settings.md
+        from: '| `LO_SLACK`            |'
         to: '| `LO_PERMISSIONS` | `PERMISSIONS_FILE` | the shared permissions file (default `<LO_REPO>/.agents/pe'
-      - from: '### Permissions'
-        to: 'means that the file is missing: fall back to the `.env` lists.'
-      - from: '`~/.claude/watchloop/<PREFIX>-{queue,work}.json`'
-        to: '`floor(free_ram / RAM_PER_AGENT_GB)`, bounded by `MAX_AGENTS - busy`.'
       - from: '## Modes'
         to: '| `stop`        | Stop the loop. Spawn nothing.               |'
       - from: '## Mode: start the loop'
         to: 'Do not gate on the clock.'
       - from: '## Mode: one tick'
         to: 'Five steps. Stop at the first that says stop, and report why.'
-      - from: '### Step 1 — capacity'
-        to: 'state file. A plain run while a waiter is alive swallows that waiter''s next wake.'
-      - from: '- `TODO-CANDIDATES` is pre-filtered'
-        to: 'the gate skips Linear and says so in `notes`.'
       - from: '3. **Run a due scheduled job**'
         to: 'draft does not.'
-      - from: '#### 2s — Answer Slack'
-        to: 'order from a person in `SLACK_PROD_EMAILS` (below).'
-      - from: '**A broken build on the base branch.** This is a standing order'
+      - source: references/merge-and-production.md
+        from: '**A broken build on the base branch.** This is a standing order'
         to: 'ready for review, and asks for a merge order.'
-      - from: '**A draft is allowed, because a draft sends nothing.**'
-        to: 'once; that tick sets the thread to `answered` and acks again.'
-      - from: '#### 2t — Research every Intercom'
+      - source: references/intercom-inbox-sweep.md
+        from: '#### 2t — Research every Intercom'
         to: 'we can then easily ok or send ourselves."'
-      - from: '#### 2i — Tell one person'
+      - source: references/intercom-inbox-sweep.md
+        from: '#### 2i — Tell one person'
         to: '**End with `gate.sh --inbox-ack`**, after the cache is written.'
-      - from: '#### 2m — Sweep mail, messages'
+      - source: references/intercom-inbox-sweep.md
+        from: '#### 2m — Sweep mail, messages'
         to: 'A sweep that finds nothing is one short turn: say so in one line.'
-      - from: '#### 2r — Run the due scheduled'
+      - source: references/spawning.md
+        from: '#### 2r — Run the due scheduled'
         to: 'merged. A job that needs a tool it lacks gets it through a PR to its file.'
-      - from: '`still UNKNOWN: m` counts'
-        to: '26 Nov 2026 that hid 38 conflicting PRs for days.'
-      - from: '`WORK_CACHE` holds what each'
+      - source: references/drafts.md
+        from: '`WORK_CACHE` holds what each'
         to: '--json number,title,body,files,reviews,comments,commits'
-      - from: '`QUEUE_CACHE`:'
+      - source: references/tickets.md
+        from: '`QUEUE_CACHE`:'
         match: whole
         to: 'you take them and write the file back **before** spawning.'
       - from: '### Step 4 — spawn'
         to: '~/.claude/skills/watchloop/lo-spawn.sh <PR#|TICKET|label> <kind> <prompt-file>'
-      - from: '**When it fails with `no deny list`, no agent starts**'
-        to: 'read with `media-digest slack:<id>` only: a URL would be a fetch.'
       - from: 'Two `cca` rules bite here:'
         to: '`~/.claude/skills/multiclaude/SKILL.md`.'
       - from: '### Step 5 — report and end'
         to: 'A post that fails gets no `--done`, so the next tick tries again.'
       - from: '**Then arm the next waiter**'
         to: 'files — so it is always safe to interrupt.'
-      - line: '> Do not run `npm install`'
-      - from: '> **No Claude in Chrome tools?**'
+      - source: references/prompt-new-ticket.md
+        line: '> Do not run `npm install`'
+      - source: references/prompt-new-ticket.md
+        from: '> **No Claude in Chrome tools?**'
         to: '> window, never call `resize_window`.'
-      - from: '**slack research** (2s) —'
+      - source: references/prompts-finish-and-research.md
+        from: '**slack research** (2s) —'
         to: '* Post with `lo-research.sh reply` and read the thread back before you stop.'
-      - from: '## Mode: status'
+      - source: references/status-and-stop.md
+        from: '## Mode: status'
         to: 'Rebuild nothing.'
-      - from: '## Mode: stop'
+      - source: references/status-and-stop.md
+        from: '## Mode: stop'
         to: '`gh pr list --state open --base <BASE_BRANCH> --json number,title,isDraft,body`.'
       - from: '## What goes wrong'
         to: 'Failure modes seen on real runs are in [`TROUBLESHOOTING.md`](./TROUBLESHOOTING.md).'
+      - from: '## References: read on demand'
+        to: '| [`references/status-and-stop.md`](references/status-and-stop.md)'
+      - from: '- **Every tick spawns every'
+        to: 'state file. A plain run while'
+      - from: '- `TODO-CANDIDATES` is pre-filtered'
+        to: '26 Nov 2026 that hid 38 conflicting'
+      - from: '**When it fails with `no'
+        to: 'spawn on the next tick.'
+      - from: '## Hard rules'
+        to: 'A request that touches one'
+      - source: references/drafts.md
+        from: '# De-gate, conflicts, drafts,'
+        to: 'run as usual.'
+      - source: references/drafts.md
+        from: '`still UNKNOWN: m` counts'
+        to: 'stays above 0 for an hour'
+      - source: references/intercom-inbox-sweep.md
+        from: '# Intercom, the inbox and'
+        to: 'Part of the watchloop skill.'
+      - source: references/merge-and-production.md
+        from: '# Merges, and a broken build'
+        to: 'Hard rules hold for every'
+      - source: references/merge-and-production.md
+        from: '## A production order: the'
+        to: 'undo are.'
+      - source: references/pr-comments.md
+        from: '# Comments on the loop''s'
+        to: 'Part of the watchloop skill.'
+      - source: references/prompt-new-ticket.md
+        from: '# The prompt of a new agent'
+        to: 'Part of the watchloop skill.'
+      - source: references/prompts-finish-and-research.md
+        from: '# The prompts for finishing a draft,'
+        to: 'Part of the watchloop skill.'
+      - source: references/settings.md
+        from: '# Settings, permissions and'
+        to: 'Part of the watchloop skill.'
+      - source: references/settings.md
+        from: '### Permissions'
+        to: 'A secret goes to nobody.'
+      - source: references/settings.md
+        from: '`~/.claude/watchloop/<PREFIX>-{queue,work}.json`'
+        to: '`floor(ram / RAM_PER_AGENT_GB)`,'
+      - source: references/settings.md
+        from: '- `agent-codemode` must be'
+        to: 'the gate skips Linear and'
+      - source: references/slack.md
+        from: '# Answer Slack (2s)'
+        to: 'once; that tick sets the'
+      - source: references/spawning.md
+        from: '# Spawning agents, allowlists'
+        to: 'read with `media-digest slack:<id>`'
+      - source: references/status-and-stop.md
+        from: '# Mode: status and Mode:'
+        to: 'Part of the watchloop skill.'
+      - source: references/tickets.md
+        from: '# Start a new ticket (2d)'
+        to: 'Part of the watchloop skill.'
+
 
 # --- Terms --------------------------------------------------------------------
 #
@@ -781,6 +895,14 @@ terms:
 # least once in its units.
 
 neutral:
+  # ticket-intake holds the paragraph the claim points to, so the pointer
+  # to the reference file that holds it in the runtime is dropped.
+  - units:
+      - skills/ticket-intake/SKILL.md
+    find: |-
+      (see "Every ticket has a project" in
+         `references/pr-comments.md`).
+    replace: (see "Every ticket has a project").
   # FLOW.md
   - units:
       - FLOW.md
@@ -863,7 +985,7 @@ neutral:
       The agent prompt below
         assumes it. Without one you get an unattended Opus agent on
         `--dangerously-skip-permissions` with almost no instructions. (A research
-        agent runs on an allowlist; see Step 4.)
+        agent runs on an allowlist; see `references/spawning.md`.)
     replace: |-
       The agent briefs in
         `briefs/` assume it. Without one, an unattended agent works with almost
@@ -1675,6 +1797,7 @@ forbid_names_from:
   - lo-usage.sh
   - lo-weekly.sh
   - media-digest
+  - references
   - tests
   - watch-remote.sh
   - watch-ticket

@@ -123,7 +123,7 @@ def check_source(ref):
     except extract.SpecError as e:
         fail("tools/extract-core: %s" % e)
         return
-    names = sorted(extract.read_sources(spec), key=lambda n: (n != extract.MAIN, n))
+    names = sorted(extract.read_sources(spec), key=extract.source_order)
     for name in names:
         known = subprocess.run(["git", "-C", ROOT, "cat-file", "-e", "%s:%s" % (ref, name)],
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -177,12 +177,14 @@ def check_extract():
 
 
 def check_coverage(ranges, classes):
-    print("(c) coverage: every content line of %s is core or runtime, not both" % extract.MAIN)
+    print("(c) coverage: every content line of %s is core or runtime, not both"
+          % extract.mains_label())
     print("  source lines in %s/, by unit:" % out_name())
     for path, rs in ranges.items():
         print("    %-38s %s" % (path, extract.describe(rs)))
     n_all, n_core, n_rt = len(classes["content"]), len(classes["core"]), len(classes["runtime"])
-    print("  %s content lines: %d = %d core + %d runtime" % (extract.MAIN, n_all, n_core, n_rt))
+    print("  %s content lines: %d = %d core + %d runtime"
+          % (extract.mains_label(), n_all, n_core, n_rt))
     if n_core + n_rt != n_all:
         fail("the classes do not add up")
     else:

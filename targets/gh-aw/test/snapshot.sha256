@@ -1,5 +1,5 @@
 2075863b4a3f0e0099361589cee93e6a22210d9a14811fc9477e50e7b906e59a  .github/watchloop/README.md
-69a4bd0901e58ec84b1ec460199f1c6ee0de4f761db170ec150c8c66853b22d4  .github/watchloop/classify-draft.sh
+979da61c1d539dbf5439fd5473ad3a43fb269b7697c1089f6467747e39ec0cbe  .github/watchloop/classify-draft.sh
 69d2d08d4e69c5cfda833f5f0db6aea57b35a763e66ba22906319b8b529307c0  .github/watchloop/lo-log.sh
 87fc4d864718abb0d34e59e8dce3428b071806064f712f6a71609e3cb926ddaa  .github/watchloop/pr-gate.sh
 08a87e6431c926ea356962afa05d86801bebe3ebe961d3eb63d5b746accce83b  .github/watchloop/settings.env

@@ -11,7 +11,7 @@ LO_BASE=dev LO_OWNER=night LO_REQUIRED_CHECK="Test (shard" LO_LOG_AUTHORS=acme-d
 {"state":"needs-fix","held":false,"head":"9f2c1e7a…","reasons":"review entry without a fix entry after it"}
 ```
 
-It applies the draft gates of `SKILL.md` 2c to one PR, plus the one part of 2a
+It applies the draft gates of `references/drafts.md` 2c to one PR, plus the one part of 2a
 that has to come first: a person's comment that nobody answered. **`ready`
 means "the local loop would promote this".** It agrees with the reference on
 `main`, where the fix stack (#35 to #42) landed. The script's header holds
@@ -52,7 +52,7 @@ pinned too: see the gh-aw notes.
 | state | action |
 | --- | --- |
 | `skip` | Nothing. The PR is not a draft of this loop: closed, merged, promoted, unmarked, from a fork, opened by a login not in `LO_LOG_AUTHORS`, or a release PR. |
-| `needs-human` | Nothing automatic: tell a person. `held` is true. Three causes, each named in `reasons`: **"log comment edited by X"**: someone outside `LO_LOG_AUTHORS` edited the loop's log, now or earlier in its edit history, so its entries cannot be trusted. A person deletes that comment; the loop starts a new log, and the PR is reviewed again. **"CI still red after two CI-fix tries at <sha>"** or **"… says no code fix clears it"**: as `SKILL.md` 2b, the log holds two `ci` entries at this head, or one whose summary starts `no code fix:`, and a required check is still red. A person clears the check (a deployment, an approval, a CLA); the next push makes a new head, which gets its two tries again. **"split into #<n>, …: a person closes this PR"**: a `split` entry whose summary starts `Layers: #<n>, #<n>` (none of them this PR's own number) records a finished split. It comes before every other gate and holds whatever entries follow it (a rework, a new review asking for a split). A target's agents close no PR, so the original stays open; a person closes it, and it is never sent to the split again (added for portability) |
+| `needs-human` | Nothing automatic: tell a person. `held` is true. Three causes, each named in `reasons`: **"log comment edited by X"**: someone outside `LO_LOG_AUTHORS` edited the loop's log, now or earlier in its edit history, so its entries cannot be trusted. A person deletes that comment; the loop starts a new log, and the PR is reviewed again. **"CI still red after two CI-fix tries at <sha>"** or **"… says no code fix clears it"**: as `references/drafts.md` 2b, the log holds two `ci` entries at this head, or one whose summary starts `no code fix:`, and a required check is still red. A person clears the check (a deployment, an approval, a CLA); the next push makes a new head, which gets its two tries again. **"split into #<n>, …: a person closes this PR"**: a `split` entry whose summary starts `Layers: #<n>, #<n>` (none of them this PR's own number) records a finished split. It comes before every other gate and holds whatever entries follow it (a rework, a new review asking for a split). A target's agents close no PR, so the original stays open; a person closes it, and it is never sent to the split again (added for portability) |
 | `needs-answer` | 2a: re-draft if needed, write a `human` entry with `--ack <id>` for each id in `reasons`, then act on the comment (rework, ticket, or answer). |
 | `waiting` | Nothing. Check again on the next event or the next sweep. `reasons` says what it waits for: a stack layer below it, `mergeable` UNKNOWN, or CI. Some CI waits need a person, and `reasons` says so: a failure nothing requires, ACTION_REQUIRED, a CANCELLED run, a proof check that only SKIPPED. |
 | `needs-mergeable` | The needs-mergeable prompt: merge the base in (never rebase), or fix the required check that `reasons` names. Write a `merge` entry after a conflict fix and a `ci` entry after a CI fix; when no code change can clear the check, push nothing and write a `ci` entry that starts `no code fix:`. Only `ci` entries count as tries: after two at one head (or one `no code fix:`), a red is `needs-human`, not another agent. `reasons` says "one CI-fix try at this head so far" after the first. |
@@ -361,8 +361,8 @@ branch's rules name it.
 
 | | rule | decides |
 | --- | --- | --- |
-| red | A required run COMPLETED as FAILURE, TIMED_OUT or STARTUP_FAILURE, or a required status FAILURE or ERROR. It counts at once, while other runs still go, as in the reference gate.sh. After two `ci` entries at the same head, or one that starts `no code fix:`, it is `needs-human` (`SKILL.md` 2b). | `needs-mergeable` |
-| green | `SKILL.md` 2c: all of these hold. | `ready` |
+| red | A required run COMPLETED as FAILURE, TIMED_OUT or STARTUP_FAILURE, or a required status FAILURE or ERROR. It counts at once, while other runs still go, as in the reference gate.sh. After two `ci` entries at the same head, or one that starts `no code fix:`, it is `needs-human` (`references/drafts.md` 2b). | `needs-mergeable` |
+| green | `references/drafts.md` 2c: all of these hold. | `ready` |
 | | • Every judged run is COMPLETED with SUCCESS, NEUTRAL or SKIPPED. | |
 | | • Every commit status is SUCCESS. | |
 | | • The rollup is not PENDING or EXPECTED, and not FAILURE or ERROR unless a judged run or a status explains it ("rollup FAILURE that no judged run explains"). | |

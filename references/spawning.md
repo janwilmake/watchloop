@@ -1,0 +1,148 @@
+# Spawning agents, allowlists and scheduled jobs (Step 4, 2r)
+
+Part of the watchloop skill. `SKILL.md` beside this folder is the core, and its
+Step 4 says how every coding agent starts.
+
+**In auto mode, allow the script once.** Claude Code's auto-mode classifier
+refuses a skipped-permissions spawn that the user did not ask for in the chat
+("Create Unsafe Agents"), and the loop's spawns are exactly that. One allow rule
+in `~/.claude/settings.json` lets the guarded script through without allowing
+`cca` in general: `"permissions": {"allow": ["Bash(<home>/.claude/skills/watchloop/lo-spawn.sh *)"]}`.
+A person adds it; the orchestrator never edits its own permissions. A session
+started with `--dangerously-skip-permissions` needs no rule.
+
+The flags `lo-spawn.sh` passes:
+
+```bash
+cca "<prompt + standing rules + resource brief>" --effort "$(lo-usage.sh effort <kind>)" \
+  --dangerously-skip-permissions \
+  --disallowedTools="$(~/.claude/skills/watchloop/lo-research.sh deny)" \
+  --non-interactive --model opus --session-id "$sid"
+```
+
+Every flag is load-bearing: nobody is awake to answer a prompt;
+`--disallowedTools=` takes WebFetch, WebSearch, every send that reaches a
+customer or posts in public, and every MCP server outside `LO_MCP_ALLOW` away
+from an agent that reads a ticket a customer's words may have written (the `=`
+is not optional: without it the flag eats the prompt). The sends are denied by
+tool name under any server (`mcp__*__*send*`), the other servers under the
+names this host gives them, read from `claude mcp list`: Claude Code matches a
+rule against the tool name case for case, and one host calls a server
+"claude.ai fastmail" where another says "claude.ai Fastmail". With no list of
+servers, `lo-spawn.sh` starts no agent;
+`--non-interactive` is what returns the slot to the pool; Opus for judgment;
+`--effort` sets how hard the agent thinks, per kind, so no prompt has to ask
+for effort in words. The resource brief, from `lo-usage.sh brief <kind>`, tells
+the agent when it started, its soft deadline, the plan's usage from the last
+tick, whether to finish quickly or use the time to verify, and how long `cca`
+keeps the session open (`CCA_GRACE` after a turn ends with nothing running,
+up to `CCA_MAX_BUSY` while its own background work runs). Research agents get
+the same brief and effort from `lo-research.sh`. Both start no agent with a
+`cca` whose watchdog ends a session in the middle of a turn (multiclaude
+before its turn hooks): no prompt asks an agent to stay in the foreground any
+more. Defaults per kind:
+
+| kind | soft deadline | effort | pace |
+| --- | --- | --- | --- |
+| `new` | 90 min | xhigh | verify |
+| `review`, `adopt-review` | 60 min | xhigh | verify |
+| `fix`, `rework`, `merge`, `restack`, `runbook` | 45 min | high | verify |
+| `followups` | 30 min | medium | quick |
+| `2s`, `2t`, `2i` | 20 min | high | verify |
+
+`--session-id` and the tag are what put the agent's cost on its ticket in the
+usage ledger; `lo-usage.sh` looks up the ticket's Linear project itself. Work on
+an existing PR passes the ticket from its branch. A research agent (2s, 2t, 2i) is
+tagged by `lo-research.sh` itself, with `-` as the ticket, so its cost shows as
+"watchloop (slack research)". A failed tag never blocks the spawn.
+
+**Work aimed at an existing PR gets a dispatch marker**, which `lo-spawn.sh`
+writes for a numeric target (2a, 2b, 2c — a fresh ticket has no PR yet, and a
+marker named after a ticket id breaks the gate): `~/.claude/watchloop/dispatched/<PR#>`
+holds the slot `cca` took. The gate holds the PR while that slot's lock lives,
+then empties the marker itself (an empty marker holds nothing) — no cleanup. A marker outlives its agent's work
+when the slot is reused, so before typing into a running agent's screen, check
+its clone's branch (`git -C ~/.claude/agents/agent-N branch --show-current`).
+
+**An allowlist instead of skipped permissions.** `cca --allowlist <settings.json>`
+runs an agent with only the tools the file allows, in `dontAsk` mode: a call
+outside the list is refused at once, never asked, so the agent cannot stall.
+Build the file with
+`~/.claude/skills/watchloop/lo-allowlist.sh <out.json> --allow RULE… --deny RULE…`
+and pass `--allowlist <out.json>` in place of `--dangerously-skip-permissions`.
+Scheduled jobs (2r) always run this way, and so does every research agent.
+
+**A research agent (2s, 2t, 2i) never gets skipped permissions.** Its prompt
+carries text from outside the team, so the allowlist, not the prompt, is what
+limits it. One command, unsandboxed, from any directory, with the prompt on
+stdin:
+
+```bash
+~/.claude/skills/watchloop/lo-research.sh run --channel <C…|D…> --thread <ts> \
+  --kind <2s|2t|2i> [--data] [--intercom] <<'PROMPT'
+<the research prompt, below>
+PROMPT
+```
+
+It builds the allowlist, tags the session, and starts the agent. It prints the
+slot as `cca` does: record it in `SLACK_CACHE`. `lo-research.sh rules [--data]
+[--intercom]` prints the rules. What each kind gets:
+
+| | 2s, no `--data` | 2s or 2i with `--data` | 2t (`--intercom --data`) |
+| --- | --- | --- | --- |
+| the repo copy and `/tmp`: Read, Grep, Glob, read-only `git` and `gh`, and a plain read-only command such as `ls` or `cat`, which Claude Code allows inside the Read paths by itself | yes | yes | yes |
+| Linear, Slack and Hyre staging: the read tools | yes | yes | yes |
+| Hyre production and Axiom: the read tools | no | yes | yes |
+| The production database: `lo-research.sh prod-read`, one guarded SELECT in a read-only transaction | no | yes | yes |
+| Intercom: the read tools | no | no | yes |
+| a post: `lo-research.sh reply` into the one thread it answers | yes | yes | yes |
+| WebFetch, WebSearch, a browser, `curl`; any other send or write; `.env` and credential files | no | no | no |
+
+`--data` goes with an asker whose mode allows customer data; the agent then
+has the tools, where before it had only a line in its prompt. The thread is
+fixed in the allow rule of `reply`, so the agent cannot post anywhere else, and
+`reply` refuses `LO_INTERCOM_CHANNEL` whatever the rule says. A Slack file is
+read with `media-digest slack:<id>` only: a URL would be a fetch.
+
+**A coding agent keeps skipped permissions, without the deny list's tools.** It
+needs `npm`, `git push`, `gh` and a browser for its screenshots, and no
+allowlist names those safely yet. It still loses WebFetch, WebSearch and the
+customer-facing sends and the MCP servers it has no use for
+(`--disallowedTools=` above). `curl` and the browser stay,
+so this narrows the agent; it does not close it.
+
+#### 2r — Run the due scheduled jobs
+
+A scheduled job is a file `SCHEDULES_DIR/<name>.md` in the repo: YAML front
+matter with `schedule` (cron), `timezone`, `late`, `model`, `permissions`
+(`allow` and `deny`, in Claude Code rule syntax) and `outputs`, and the prompt
+as the body. `lo-schedule.sh` reads the files from `origin/<BASE_BRANCH>`, never
+from the working tree, so a job changes only through a merged PR. The gate asks
+it every probe and prints `SCHEDULES-DUE` with the jobs whose run time has come
+and whose `late` window is still open.
+
+For each entry, while slots last, run **one** command, unsandboxed, from any
+directory:
+
+```bash
+~/.claude/skills/watchloop/lo-schedule.sh run <name>
+```
+
+It does the whole dispatch in shell: it checks again that the job is due, writes
+the run as started (so no later check starts it again), builds an allowlist
+settings file from the job's `permissions`, tags the session in the usage ledger
+(`--kind 2r`), and starts one `cca` agent with `--non-interactive --allowlist`
+in place of `--dangerously-skip-permissions`. The prompt is the job's body with
+a fixed opening; never write one of your own. Its last command is
+`lo-schedule.sh done <name> "<one line>"`, the one rule the loop adds to the
+allowlist.
+
+A run whose `late` window closed before a slot was free is not started: the job
+waits for its next run time. A job file that does not parse never runs; its
+error shows on the gate's `notes` line. `lo-schedule.sh list` shows each job,
+its next run, and how its last run ended. `lo-schedule.sh run <name> --force`
+starts a run now, outside the schedule. Use it only on a person's order.
+
+**Never start a scheduled job with `--dangerously-skip-permissions`**, and
+never widen its rules: the allowlist is what a person reviewed when the job was
+merged. A job that needs a tool it lacks gets it through a PR to its file.

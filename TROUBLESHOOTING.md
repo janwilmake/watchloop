@@ -1,7 +1,7 @@
 # watchloop — what goes wrong
 
 Operational failure modes seen on real runs — the morning-debugging companion
-to `SKILL.md`. The tick itself does not read this.
+to `SKILL.md` and its `references/`. The tick itself does not read this.
 
 - **A retry loop that reports success without doing the work.** Never write
   `gh ... | tail -1 && break`, or any retry whose condition is a *pipeline's*

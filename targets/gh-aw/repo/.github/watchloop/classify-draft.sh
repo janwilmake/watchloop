@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# classify-draft.sh — the draft gates of SKILL.md 2c as one deterministic check.
+# classify-draft.sh — the draft gates of references/drafts.md 2c as one deterministic check.
 #
 #   checks/classify-draft.sh <owner/repo> <pr>
 #
@@ -23,7 +23,7 @@
 # whatever the state, and empty exactly when no feedback is unanswered. The
 # unknown verdict (exit 2 or 3) has no asks or ids.
 #
-# `ready` means "the local loop would promote this": it follows SKILL.md 2c
+# `ready` means "the local loop would promote this": it follows references/drafts.md 2c
 # strictly. state, the first that applies, in this order:
 #   skip              not a draft of this loop: closed or merged, promoted, no
 #                     marker in the body, from a fork, opened by a login that
@@ -37,7 +37,7 @@
 #                       deletes that comment: the loop starts a new log, and
 #                       the PR is reviewed again;
 #                     - a required check is red and has had its CI-fix tries
-#                       at this head (SKILL.md 2b): two `ci` entries whose sha=
+#                       at this head (references/drafts.md 2b): two `ci` entries whose sha=
 #                       is the head, or one whose summary starts "no code
 #                       fix:". A person looks; a push makes a new head, which
 #                       gets its two tries again.
@@ -45,7 +45,7 @@
 #                       starts "Layers: #<n>" (see "Added for portability"
 #                       below). A person closes it.
 #   needs-answer      a person's comment or review on the PR has no ack:<id> in
-#                     an entry of the log (gate.sh's FEEDBACK, SKILL.md 2a, which
+#                     an entry of the log (gate.sh's FEEDBACK, references/pr-comments.md 2a, which
 #                     the tick handles before 2c)
 #   waiting           the base is an unpromoted draft (a stack is promoted
 #                     bottom-up)
@@ -76,7 +76,7 @@
 #   red       (needs-mergeable) a required run COMPLETED as FAILURE, TIMED_OUT
 #             or STARTUP_FAILURE, or a required status FAILURE or ERROR, at
 #             once, while other runs still go (as the reference gate.sh).
-#   green     (promote) SKILL.md 2c: every judged run COMPLETED with SUCCESS,
+#   green     (promote) references/drafts.md 2c: every judged run COMPLETED with SUCCESS,
 #             NEUTRAL or SKIPPED, every commit status SUCCESS, the rollup not
 #             PENDING or EXPECTED, nor FAILURE or ERROR unless a judged run or
 #             a status explains it, every check suite on the head COMPLETED (a
@@ -697,7 +697,7 @@ cap jq -c --argjson rules "$RULES" \
   | unanswered($es) as $asks
   | ci_verdict([ .contexts[] | select(.__typename == "StatusContext") ]; .suites; .suitesMore; .rollup; .protected) as $ci
   | .headRefOid as $h
-  # SKILL.md 2b: at most two CI-fix agents per head. The `ci` entries at the
+  # references/drafts.md 2b: at most two CI-fix agents per head. The `ci` entries at the
   # head: two, or one that starts "no code fix:", and a red is for a person.
   | [ $es[] | select(.k == "ci" and .sha != "" and (.sha as $s | $h | startswith($s))) ] as $citries
   | ([ $citries[] | select(.sum | test("^no code fix:"; "i")) ] | length > 0) as $nocodefix

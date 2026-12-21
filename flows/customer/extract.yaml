@@ -561,6 +561,7 @@ forbid_names_from:
   - lo-usage.sh
   - lo-weekly.sh
   - media-digest
+  - references
   - tests
   - watch-remote.sh
   - watch-ticket

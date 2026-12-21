@@ -52,7 +52,7 @@ esac
 
 prompt=$(cat "$real")
 [ -n "$prompt" ] || die "empty prompt"
-# The prompts in SKILL.md name the scripts as ~/.claude/skills/watchloop/…;
+# The prompts in references/ name the scripts as ~/.claude/skills/watchloop/…;
 # the skill may be installed under another name, so name the folder it is in.
 installed='~/.claude/skills/watchloop/'
 prompt=${prompt//"$installed"/"$here"/}
