@@ -59,12 +59,17 @@ get() { cat "$1/$2" 2>/dev/null || true; }
 # unsafe <worktree> [run]: why it must stay, or nothing when it may go. A git
 # command that fails is a reason too.
 unsafe() {
-  local dirty ahead left out="" sum f n=0
+  local dirty ahead left out="" sum f n=0 sha from tip
   dirty=$(git -C "$1" status --porcelain --untracked-files=all 2>/dev/null) || { echo "git cannot read it"; return; }
-  # HEAD, and each commit the agent switched away from: one made on no branch
-  # is held by nothing else once the worktree and its reflog are gone. What it
-  # amended or rebased is not work it left.
-  left=$(git -C "$1" reflog show --format='%H %gs' HEAD 2>/dev/null | awk 'was { print $1; was = 0 } $2 == "checkout:" { was = 1 }') || left=""
+  # HEAD, and what the agent switched away from: a commit made on no branch is
+  # held by nothing else once the worktree and its reflog are gone. A branch
+  # counts as it is now, since the agent can have come back to amend or rebase
+  # it, and not at all while it is where it was before the agent.
+  left=""
+  while read -r sha from; do
+    tip=$(git -C "$1" rev-parse -q --verify "refs/heads/$from" 2>/dev/null) || tip=$sha
+    grep -qxF -- "$tip refs/heads/$from" "${2:-/nonexistent}/tips" 2>/dev/null || left="$left $tip"
+  done < <(git -C "$1" reflog show --format='%H %gs' HEAD 2>/dev/null | awk 'was != "" { print $1, was; was = "" } $2 == "checkout:" { was = $5 }' | sort -u)
   # shellcheck disable=SC2086
   ahead=$(git -C "$1" rev-list HEAD $left --not --remotes 2>/dev/null) || { echo "git cannot read its commits"; return; }
   [ -z "$dirty" ] || out="$(wc -l <<<"$dirty" | tr -d ' ') changed or new file(s)"
@@ -84,7 +89,7 @@ forget() {
   rmdir "$1/claimed" 2>/dev/null || true
   rmdir "$1" 2>/dev/null || true
 }
-# started_by <name>: the processes that carry this agent's mark in their
+# started_by <run folder>: the processes that carry this agent's mark in their
 # environment: what it left running, such as a dev server, and never an editor
 # a person opened on its folder. macOS hides the environment of its own
 # programs (/bin/sh, /bin/sleep), so those are left alone.
@@ -126,7 +131,7 @@ sweep() {
     wt=$(get "$run" worktree); id=$(get "$run" id); repo=$(get "$run" repo)
     [ -n "$wt" ] && [ -d "$wt" ] || { forget "$run"; continue; }
     # What the agent left running.
-    pids=$(started_by "$name")
+    pids=$(started_by "$run")
     # shellcheck disable=SC2086
     [ -z "$pids" ] || { kill $pids 2>/dev/null || true; sleep 1; echo "reaped $name"; }
     # The links to node_modules are ours, and git counts them as new files.
@@ -283,6 +288,7 @@ printf '%s' "$deny" > "$run/deny"
 [ -z "$allowlist" ] || jq -c . "$allowlist" > "$run/allowlist.json"
 printf '%s\n' "$repo" > "$run/repo"
 git -C "$repo" for-each-ref --format='%(refname:short)' refs/heads > "$run/branches"
+git -C "$repo" for-each-ref --format='%(objectname) %(refname)' refs/heads > "$run/tips"
 
 # Share the cores between the agents' test runners, as `cca` does.
 cores=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)

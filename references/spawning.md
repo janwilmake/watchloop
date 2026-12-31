@@ -123,9 +123,10 @@ flags, the same `~/.claude/agents/agent-N.lock`, and the same end of a session
 - **Files git ignores** (`.env` and the like) are copied from `LO_REPO`;
   `node_modules` is a link to it.
 - **Branches and stashes are shared with `LO_REPO`**, where people work, so the
-  agent's git runs through `lo-orca-git-hook.sh`: it refuses to move or delete a
-  branch the agent did not make while that holds commits on no remote, and any
-  change of the stash. The repository's own hooks still run. This stops an
+  agent's git runs through `lo-orca-git-hook.sh`: it refuses to delete a branch
+  the agent did not make while that holds commits on no remote, or to move it
+  off them, and any change of the stash. A tool that stashes by itself, such as
+  lint-staged in a pre-commit hook, therefore fails there. The repository's own hooks still run. This stops an
   accident, not an agent that sets out to get around it.
 - **Each probe of the gate removes the finished worktrees**, only when nothing is
   uncommitted, every commit is on the remote and no copied file such as `.env`
