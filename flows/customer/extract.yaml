@@ -554,6 +554,7 @@ forbid_names_from:
   - lo-allowlist.sh
   - lo-log.sh
   - lo-orca-agent.sh
+  - lo-orca-git-hook.sh
   - lo-orca-spawn.sh
   - lo-problem.sh
   - lo-prod-read.cjs
