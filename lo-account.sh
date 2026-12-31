@@ -55,6 +55,7 @@ if [ -e "$here/.env" ]; then
   ! grep -qE '^[[:space:]]*(export[[:space:]]+)?LO_ACCOUNTS=' "$here/.env" 2>/dev/null || [ -n "${LO_ACCOUNTS+x}" ] || env_bad="$here/.env stopped before LO_ACCOUNTS"
 fi
 FILE=${LO_ACCOUNTS:-$here/accounts.json}
+[[ "$FILE" = /* ]] || FILE=$PWD/$FILE   # some checks run in another folder
 DPA_HOME=${LO_DPA_HOME:-$HOME/.hyre-dpa}
 STATE="$HOME/.claude/watchloop/accounts"
 AC="${AGENT_CODEMODE:-$(command -v agent-codemode 2>/dev/null || echo "$HOME/.local/node/bin/agent-codemode")}"
@@ -111,10 +112,10 @@ env_code() {
   for v in $(compgen -e); do
     [[ "$v" =~ $OVERRIDES || "$v" = CLAUDECODE || "$v" == CLAUDE_CODE_* ]] && echo "unset $v"
   done
-  d=$(dir "$1")
+  d=$(dir "$1") && [ -n "$d" ] || die "account $1 has no config folder"
   if [ "$d" = "$HOME/.claude" ]; then echo "unset CLAUDE_CONFIG_DIR"; else printf 'export CLAUDE_CONFIG_DIR=%q\n' "$d"; fi
 }
-on_account() { local n=$1; shift; (eval "$(env_code "$n")"; exec perl -e 'alarm shift; exec @ARGV or exit 127' "${LO_ACCOUNT_TIMEOUT:-60}" "$@" </dev/null); }
+on_account() { local n=$1; shift; (code=$(env_code "$n") || exit 1; eval "$code"; exec perl -e 'alarm shift; exec @ARGV or exit 127' "${LO_ACCOUNT_TIMEOUT:-60}" "$@" </dev/null); }
 
 # signed_in <name> <auth status JSON>: nothing, or why the login is not the expected one.
 signed_in() {
