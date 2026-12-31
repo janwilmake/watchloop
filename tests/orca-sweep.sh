@@ -15,7 +15,9 @@ sweep; check "said once" test -z "$OUT"
 
 # --- it is not ended while it works ---
 for p in again sent-on; do
-  fresh $p; spawn LO_BACKEND=orca; until_ok 40 free
+  # The second stretch starts 1 s after the first and takes 9 s. A slow machine
+  # stretches that 1 s, so the grace is well above it, and well below the 9 s.
+  fresh $p; spawn LO_BACKEND=orca CCA_GRACE=5; until_ok 120 free
   check "$p: not ended in its second stretch of work" grep -q second-over "$PLAN.job"
   sweep
 done
