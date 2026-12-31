@@ -59,6 +59,9 @@ reset; echo "claude.ai Linear: x - ! Needs authentication" > "$(A two)/mcp.txt";
 reset; sed -i.b 's/5%/99%/' "$(A tri)/usage.txt"; choose --kind new --ticket ENG-42; check "no-DPA work may move to a DPA account" eval 'gives two && says "no-dpa"'
 reset; echo '{"accounts":{"dpa":{}}}' > "$LO_ACCOUNTS"; choose --kind new; check "settings that do not parse start nothing" says "not valid"
 
+reset; echo "x: x - ! Needs authentication" > "$HOME/.claude/mcp.txt"; OUT=$(cd "$R" && LO_REPO=$REPO LO_ACCOUNTS=accounts.json bash "$skill/lo-account.sh" choose --kind runbook --pr 7 --ticket ENG-50 2>&1)
+check "a relative LO_ACCOUNTS reads the logins of the right account" gives two
+
 # --- the spawn ---
 reset; spawn LO_BACKEND=orca ANTHROPIC_API_KEY=other
 check "the spawn names the account" test "$OUT" = "ENG-42 new slot=1 account=tri"
