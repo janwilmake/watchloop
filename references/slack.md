@@ -173,6 +173,8 @@ description follows the `AGENT_GUIDE` rules for a ticket an agent writes: the
 thread's human messages quoted verbatim first, the Slack permalink as the
 source, then the scope the approver chose, taken from the proposal in the
 thread. A name that belongs to a customer or a candidate becomes the role.
+Then run `lo-account.sh origin <ticket> slack`: with Claude accounts set up, the
+ticket's agents then run on a DPA account. Without accounts it does nothing.
 
 **Tell the person who opened the thread.** When a ticket comes from a thread
 in a channel (an order in the thread, or a ticket a person on
