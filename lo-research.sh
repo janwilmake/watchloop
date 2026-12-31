@@ -44,7 +44,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 [ -f "$here/.env" ] && set -a && . "$here/.env" && set +a
 REPO="${LO_REPO:-$PWD}"
 BASE="${LO_BASE:-dev}"
-CCA="${LO_CCA:-cca}"
+# LO_BACKEND=orca: an Orca worktree and terminal in place of cca, same flags.
+case "${LO_BACKEND:-cca}" in
+  cca) CCA="${LO_CCA:-cca}" ;;
+  orca) CCA="$here/lo-orca-spawn.sh" ;;
+  *) echo "lo-research: LO_BACKEND is cca or orca, not '$LO_BACKEND'" >&2; exit 1 ;;
+esac
 CLAUDE="${LO_CLAUDE:-claude}"
 AC="${AGENT_CODEMODE:-$(command -v agent-codemode 2>/dev/null || echo "$HOME/.local/node/bin/agent-codemode")}"
 # A fixed place, not $TMPDIR: the agent's shell can have a TMPDIR of its own,
@@ -150,7 +155,13 @@ rules() {
 # no server (a changed output format would read as none), the last list serves;
 # with none at all, nothing is spawned.
 servers() {
-  local cache="$HOME/.claude/watchloop/mcp-servers" out names to
+  local cache="$HOME/.claude/watchloop/mcp-servers" account="$HOME/.claude.json" out names to
+  # An Orca agent runs on the config folder of the session that spawns it, one
+  # per Claude account, so each folder has a list of its own.
+  if [ "${LO_BACKEND:-cca}" = orca ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+    cache="$cache-$(printf '%s' "$CLAUDE_CONFIG_DIR" | cksum | cut -d' ' -f1)"
+    account="$CLAUDE_CONFIG_DIR/.claude.json"
+  fi
   if [ -n "$(find "$cache" -mmin -"${LO_MCP_TTL:-10}" -size +0 2>/dev/null)" ]; then cat "$cache"; return; fi
   to=$(command -v timeout || true)
   # "<name>: <url or command> - <status>"; a plugin's name holds colons, but no ": ".
@@ -162,7 +173,7 @@ servers() {
     # and a session may get that connector in its place, so every connector
     # this account ever connected is added.
     { printf '%s\n' "$names"
-      jq -r '.claudeAiMcpEverConnected // [] | .[]' "$HOME/.claude.json" 2>/dev/null || true
+      jq -r '.claudeAiMcpEverConnected // [] | .[]' "$account" 2>/dev/null || true
     } | awk '!seen[$0]++' > "$cache.$$"
     mv "$cache.$$" "$cache"
   elif [ -s "$cache" ]; then
@@ -343,6 +354,6 @@ $("$here/lo-usage.sh" brief "$kind")"
     grep -q UserPromptSubmit "$(command -v "$CCA")" 2>/dev/null \
       || { echo "lo-research: $CCA ends a session in the middle of a turn; update multiclaude" >&2; exit 1; }
     "$here/lo-usage.sh" tag "$sid" - --kind "$kind" >/dev/null 2>&1 || true
-    (cd "$REPO" && "$CCA" "$prompt" --non-interactive --allowlist "$settings" --model opus --effort "$effort" --session-id "$sid") ;;
+    (cd "$REPO" && LO_SPAWN_LABEL="slack-$kind" "$CCA" "$prompt" --non-interactive --allowlist "$settings" --model opus --effort "$effort" --session-id "$sid") ;;
   *) sed -n '2,26p' "$0" >&2; exit 1 ;;
 esac

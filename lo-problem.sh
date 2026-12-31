@@ -94,6 +94,8 @@ case "$mode" in
     # `‹` and `›`.
     text=$(printf '%s' "$text" | tr '\n\r\t' '   ' | tr -d '\000-\037' | cut -c1-300 | sed 's/</‹/g; s/>/›/g')
     [ -n "${text// /}" ] || { echo "lo-problem: empty report" >&2; exit 2; }
+    # The Orca wrapper names the slot; its worktree's path is not the slot's.
+    if [ -z "$slot" ] && [[ "${LO_SLOT:-}" =~ ^[0-9]+$ ]]; then slot=$LO_SLOT; fi
     if [ -z "$slot" ]; then
       [[ "$(pwd -P)/" =~ /\.claude/agents/agent-([0-9]+)/ ]] && slot=${BASH_REMATCH[1]}
     fi

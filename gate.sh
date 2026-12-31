@@ -15,6 +15,7 @@
 #                      exit is what wakes the model, so a quiet night costs no
 #                      turns at all instead of one every 5 minutes.
 #   gate.sh --permissions  print the permissions file as merged on origin/BASE.
+#   gate.sh --slot-dir N   print the folder the agent in slot N works in.
 #
 # Why a state hash: 94 consecutive ticks one night printed the same numbers and
 # changed nothing. The model only needs to wake when the *world* changed, not
@@ -244,6 +245,11 @@ SLSTATE=~/.claude/watchloop/gate-slack-state
 SLACK_SHOWN=~/.claude/watchloop/gate-slack-shown.json
 # The same for the FEEDBACK line: what the model was last shown.
 FSTATE=~/.claude/watchloop/gate-feedback-state
+# The messages missed before the watch was switched on (LO_SLACK_CATCHUP_SINCE):
+# when the model last saw the line. It wakes for it again at once after
+# progress, else this many seconds later.
+SLACK_CATCHUP_SHOWN=~/.claude/watchloop/gate-slack-catchup-shown
+SLACK_CATCHUP_REWAKE=1800
 SLACK_ERR=""
 SLACK_SIGS='{}'
 SLACK_NEWKEYS='[]'   # thread keys the auto-watch added or dropped on this read
@@ -615,6 +621,19 @@ if [ "$1" = "--permissions" ]; then
   permissions_show; exit $?
 fi
 
+# slot_dir <slot> <pid of its lock>: the folder that slot's agent works in: the
+# worktree of the Orca agent that runs as that pid, else the clone of `cca`.
+slot_dir() {
+  local r
+  for r in ~/.claude/launchers/orca/agent-"$1"-*/; do
+    [ "$(cat "${r}pid" 2>/dev/null)" = "$2" ] && [ -s "${r}worktree" ] && { cat "${r}worktree"; return; }
+  done
+  printf '%s' ~/.claude/agents/agent-"$1"
+}
+if [ "$1" = "--slot-dir" ]; then
+  slot_dir "$2" "$(cat ~/.claude/agents/agent-"$2".lock 2>/dev/null)"; echo; exit 0
+fi
+
 MODE=once
 PEEK=0
 [ "$1" = "--peek" ] && PEEK=1
@@ -928,6 +947,22 @@ slack_check() {
     '[ $l[] | (if .thread then "\(.channel)/\(.thread)" else .channel end) as $k | [$k, $n[$k]] ]' \
     2>/dev/null | hash16)
   prevslack=$(cat "$SLSTATE" 2>/dev/null)
+  catchup=""; catchup_due=no
+  if [ "$SLACK_ON" = 1 ] && [ -n "${LO_SLACK_CATCHUP_SINCE:-}" ]; then
+    catchup=$("$SELF/lo-slack-catchup.sh" line $([ "$PEEK" = 1 ] && echo --peek) 2>/dev/null) \
+      || catchup='{"error":"lo-slack-catchup.sh failed"}'
+    local shown; shown=$(cat "$SLACK_CATCHUP_SHOWN" 2>/dev/null)
+    # A list that is still being read, without an error, is not work yet.
+    [ -n "$catchup" ] && printf '%s' "$catchup" | jq -e '.listed or .error' >/dev/null \
+      && [ $(( $(date +%s) - ${shown:-0} )) -ge "$SLACK_CATCHUP_REWAKE" ] \
+      && catchup_due=yes
+  fi
+}
+# Printed with every SLACK line: it says which messages are old.
+catchup_line() {
+  [ -n "$catchup" ] || return 0
+  echo "SLACK-CATCHUP: $catchup"
+  [ "$PEEK" = 1 ] || date +%s > "$SLACK_CATCHUP_SHOWN"
 }
 
 # --- agents that left nothing behind ---
@@ -1022,6 +1057,15 @@ probe() {
     fi
   fi
 
+  # --- Orca agents that ended (LO_BACKEND=orca) ---
+  # Reaps what they left running and removes their worktrees; a worktree with
+  # changes or commits nobody pushed is kept and named here once. It runs while
+  # any is left, whatever the backend is now.
+  if [ "$PEEK" != 1 ] && [ -n "$(ls -A ~/.claude/launchers/orca 2>/dev/null)" ]; then
+    swept=$("$SELF/lo-orca-spawn.sh" --sweep 2>/dev/null | paste -sd';' - | sed 's/;/; /g')
+    [ -z "$swept" ] || notes="$notes${notes:+; }$swept"
+  fi
+
   # --- reap leaked dev servers from dead slots ---
   for n in $(seq 1 "$SLOT_SCAN"); do
     p=$(cat ~/.claude/agents/agent-$n.lock 2>/dev/null)
@@ -1050,7 +1094,7 @@ probe() {
     p=$(cat ~/.claude/agents/agent-$n.lock 2>/dev/null)
     if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
       busy=$((busy+1))
-      b=$(git -C ~/.claude/agents/agent-$n branch --show-current 2>/dev/null)
+      b=$(git -C "$(slot_dir "$n" "$p")" branch --show-current 2>/dev/null)
       [ -n "$b" ] && live_branches="$live_branches$b
 "
     fi
@@ -1862,6 +1906,7 @@ probe() {
   [ "$n_feedback" -gt 0 ] && [ "$fbsig" != "$prevfb" ] && work=yes
   # Slack wakes once per change. The tick clears it with --slack-ack.
   [ "$n_slack" -gt 0 ] && [ "$slacksig" != "$prevslack" ] && work=yes
+  [ "$catchup_due" = yes ] && work=yes
   [ "$n_inbox" -gt 0 ] && [ "$inboxsig" != "$previnbox" ] && work=yes
   # A due job is agent work: it waits for a slot, and wakes once per change.
   [ "$slots" -gt 0 ] && [ "$n_sched" -gt 0 ] && [ "$schedsig" != "$prevsched" ] && work=yes
@@ -1970,6 +2015,7 @@ probe() {
   { [ "$n_conflicts" -gt 0 ] || [ "$n_unknown" -gt 0 ]; } \
     && echo "CONFLICTS: $n_conflicts $conflicts (still UNKNOWN: $n_unknown)"
   [ "$n_feedback" -gt 0 ]   && echo "FEEDBACK: $feedback"
+  catchup_line
   [ "$n_slack" -gt 0 ]      && echo "SLACK: $slack"
   if [ "$n_slack" -gt 0 ] && [ "$PEEK" != 1 ]; then
     printf '%s' "$slack" | jq -c '[ .[] | if .thread then "\(.channel)/\(.thread)" else .channel end ]' > "$SLACK_SHOWN"
@@ -2061,6 +2107,7 @@ while :; do
     if [ "$n_slack" -gt 0 ] && [ "$slacksig" != "$prevslack" ]; then
       printf '%s' "$slacksig" > "$SLSTATE"
       printf '%s' "$slack" | jq -c '[ .[] | if .thread then "\(.channel)/\(.thread)" else .channel end ]' > "$SLACK_SHOWN"
+      catchup_line
       echo "SLACK: $slack"
       [ -n "$notes" ] && echo "notes: $notes"
       echo "--- woke for Slack after $(dur $(( $(date +%s) - started ))); the board was not read ---"

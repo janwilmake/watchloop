@@ -47,6 +47,10 @@ check "grouped: outside the window, nothing" eval '[ -z "$(bash "$skill/lo-probl
 check "a report can ping nobody in Slack: < and > are neutralised" \
   jqs '.[-1].text == "ping ‹!channel› and ‹@U123ABC›"' "$store"
 
+# An Orca agent works outside ~/.claude/agents: its wrapper names the slot.
+: > "$store"; (cd "$T" && LO_SLOT=5 HOME=$H bash "$skill/lo-problem.sh" tool "from a worktree" >/dev/null)
+check "LO_SLOT names the slot of an agent in Orca" jqs '.[-1].slot == 5' "$store"
+
 # --- the gate: agents that left nothing ---
 # spawn <slot> <record> [old]: a spawn record in the HOME the next run_gate takes.
 spawn() {

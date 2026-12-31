@@ -11,7 +11,7 @@ session has. It fetches the ticket itself: pass the identifier and
 it already has overrides what it correctly knew.
 
 > Work ticket **`<TICKET_PREFIX>-###`** end to end, unattended — read it in
-> Linear. You boot in a `cp -Rc` copy of the working checkout, which may be on
+> Linear. You boot in a throwaway copy of the checkout, which may be on
 > another branch and carry uncommitted files, so cut from a clean base:
 > `git fetch origin && git checkout -f -B <gitBranchName> origin/<BASE_BRANCH>`.
 > That `-f` is the one place you discard uncommitted changes despite CLAUDE.md —

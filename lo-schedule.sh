@@ -48,7 +48,12 @@ BASE="${LO_BASE:-dev}"
 dir="$HOME/.claude/watchloop"
 mkdir -p "$dir/schedules"
 STATE="$dir/${LO_PREFIX:-LO}-schedules.json"
-CCA="${LO_CCA:-cca}"
+# LO_BACKEND=orca: an Orca worktree and terminal in place of cca, same flags.
+case "${LO_BACKEND:-cca}" in
+  cca) CCA="${LO_CCA:-cca}" ;;
+  orca) CCA="$here/lo-orca-spawn.sh" ;;
+  *) echo "lo-schedule: LO_BACKEND is cca or orca, not '$LO_BACKEND'" >&2; exit 1 ;;
+esac
 LOCK="$dir/schedules/.lock"
 
 core() {
@@ -463,11 +468,11 @@ case "$mode" in
       --argjson f "$(jq .forced <<<"$job")" \
       '{slot: $s, sid: $sid, dispatched: $t, forced: $f, status: "dispatched", agent: null, note: null, finished: null}')"
     "$here/lo-usage.sh" tag "$sid" - --kind 2r >/dev/null 2>&1 || true
-    if ! out=$(cd "$REPO" && "$CCA" "$(jq -r .prompt <<<"$job")" --non-interactive \
+    if ! out=$(cd "$REPO" && LO_SPAWN_LABEL="$name" "$CCA" "$(jq -r .prompt <<<"$job")" --non-interactive \
                  --allowlist "$settings" --model "$(jq -r .model <<<"$job")" --session-id "$sid" 2>&1); then
       # Nothing started, so the run is not spent: put the old entry back.
       core record "$name" "$before"
-      echo "lo-schedule: cca failed for $name: $out" >&2
+      echo "lo-schedule: ${CCA##*/} failed for $name: $out" >&2
       exit 1
     fi
     agent=$(printf '%s' "$out" | grep -oE '^agent-[0-9]+' | head -1)

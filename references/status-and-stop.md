@@ -10,7 +10,7 @@ Report, and change nothing.
 for n in $(seq 1 "${LO_SLOT_SCAN:-8}"); do
   p=$(cat ~/.claude/agents/agent-$n.lock 2>/dev/null)
   if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
-    echo "agent-$n busy (pid $p) $(git -C ~/.claude/agents/agent-$n branch --show-current 2>/dev/null)"
+    echo "agent-$n busy (pid $p) $(git -C "$(~/.claude/skills/watchloop/gate.sh --slot-dir $n)" branch --show-current 2>/dev/null)"
   fi
 done
 gh pr list --state open --base <BASE_BRANCH> --json number,title,headRefName,isDraft

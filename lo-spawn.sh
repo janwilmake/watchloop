@@ -30,7 +30,13 @@ scratch_root=${LO_SPAWN_PROMPT_ROOT:-/tmp/claude-$(id -u)}
 # LO_PREFIX is XXX, as in gate.sh: a placeholder that no real ticket carries.
 prefix_re=$(printf '%s' "${LO_PREFIX:-XXX}" | sed 's/[][\.*^$+?(){}|]/\\&/g')
 ticket_re=${LO_SPAWN_TICKET_RE:-$prefix_re-[0-9]+}
-cca_bin=${CCA_BIN:-$(command -v cca || echo "$HOME/.local/bin/cca")}
+# What starts the agent: `cca` (a clone and a Terminal window), or an Orca
+# worktree and terminal. Both take the same flags.
+case "${LO_BACKEND:-cca}" in
+  cca) cca_bin=${CCA_BIN:-$(command -v cca || echo "$HOME/.local/bin/cca")} ;;
+  orca) cca_bin=$here/lo-orca-spawn.sh ;;
+  *) die "LO_BACKEND is cca or orca, not '$LO_BACKEND'" ;;
+esac
 
 case "$kind" in
   new|review|adopt-review|fix|rework|merge|restack|runbook|followups) ;;
@@ -121,14 +127,20 @@ elif [[ "$target" =~ ^($ticket_re)$ ]]; then
 fi
 
 cd "$repo"
-out=$(CCA_SLOTS="${LO_MAX_AGENTS:-16}" timeout 90 "$cca_bin" "$prompt$guard
+# macOS has no `timeout` of its own; lo-orca-spawn.sh bounds each step itself.
+limit=(timeout 90)
+[ "${LO_BACKEND:-cca}" = cca ] || command -v timeout >/dev/null 2>&1 || limit=()
+out=$(CCA_SLOTS="${LO_MAX_AGENTS:-16}" LO_SPAWN_LABEL="$target" ${limit[@]+"${limit[@]}"} "$cca_bin" "$prompt$guard
 
 $brief" --effort "$effort" \
   --dangerously-skip-permissions \
   --disallowedTools="$deny" \
   --non-interactive --model opus --session-id "$sid" 2>&1 | tail -1) || true
 
-slot=$(grep -o 'agent-[0-9]*' <<<"$out" | grep -o '[0-9]*$' || true)
+# An error of the Orca backend can name a worktree, agent-N-…: only its own
+# success line counts.
+[ "${LO_BACKEND:-cca}" = cca ] || grep -qE '^agent-[0-9]+ -> ' <<<"$out" || die "no slot: $out"
+slot=$(sed 's/ -> .*//' <<<"$out" | grep -o 'agent-[0-9]*' | grep -o '[0-9]*$' || true)
 [ -n "$slot" ] || die "no slot: $out"
 # What the slot was sent to, for the gate: an agent that exits leaving no PR
 # and no log entry, or whose session stops writing, is recorded with

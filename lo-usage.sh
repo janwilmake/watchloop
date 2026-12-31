@@ -264,7 +264,9 @@ if todo:
 
 def attribute(sid, s):
     tag, ticket = tags.get(sid, {}), tickets[sid]
-    agent = (s["cwd"] or "").startswith(agents_dir)
+    # A clone of cca, or a worktree of lo-orca-spawn.sh: agent-<slot>-<label>-<time>.
+    agent = ((s["cwd"] or "").startswith(agents_dir)
+             or bool(re.search(r"/agent-\d+-[a-z0-9-]+-\d{10}(/|$)", s["cwd"] or "")))
     research = tag.get("kind") in ("2s", "2i") or "slack_read_thread" in (s["prompt"] or "")
     if not ticket and s.get("loop"):
         project = "watchloop (loop)"

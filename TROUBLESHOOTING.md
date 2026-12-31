@@ -47,6 +47,12 @@ to `SKILL.md` and its `references/`. The tick itself does not read this.
 - **All 8 slots busy.** Agents keep their slot when they leave uncommitted work
   or unpushed commits. Read `git -C ~/.claude/agents/agent-N status` before
   closing a window — that is the run's output sitting there.
+- **Orca: `kept worktree …` in the gate's notes.** An agent ended with
+  uncommitted files or commits that are on no remote, so its worktree stayed.
+  Open it in Orca, push or discard the work yourself, and remove it there.
+- **Orca: every spawn fails.** The line after `lo-orca-spawn:` says why. Most
+  often Orca is not running, or nobody accepted Claude Code's trust question in
+  `LO_REPO` yet: run `claude` there once.
 - **A ticket stuck in `CLAIMED_STATUS` with no PR.** The status moved but the
   agent never got there — a failed spawn, or a window someone closed. Nothing
   recovers it automatically. Move it back to `READY_STATUS` and the next tick

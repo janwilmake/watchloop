@@ -783,6 +783,9 @@ runtime:
         from: '# Answer Slack (2s)'
         to: 'once; that tick sets the'
       - source: references/spawning.md
+        from: '**Agents in Orca.** With'
+        to: '`--force`.'
+      - source: references/spawning.md
         from: '# Spawning agents, allowlists'
         to: 'read with `media-digest slack:<id>`'
       - source: references/status-and-stop.md
@@ -1228,7 +1231,7 @@ neutral:
       - skills/draft-means-something/SKILL.md
     find: |-
       **Skip it if a live agent holds its branch** — `~/.claude/agents/agent-N.lock`
-         plus `git -C ~/.claude/agents/agent-N branch --show-current`.
+         plus `git -C "$(gate.sh --slot-dir N)" branch --show-current`.
     replace: '**Skip it if a live agent holds its branch.**'
   - units:
       - skills/draft-means-something/SKILL.md
@@ -1438,7 +1441,7 @@ neutral:
   - units:
       - briefs/implement.md
     find: |-
-      Linear. You boot in a `cp -Rc` copy of the working checkout, which may be on
+      Linear. You boot in a throwaway copy of the checkout, which may be on
       > another branch and carry uncommitted files, so cut from a clean base:
     replace: |-
       Linear. Your checkout may be on another branch and carry uncommitted

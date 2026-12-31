@@ -20,6 +20,8 @@ and every tick read it:
 | `LO_ALLOW_BACKLOG`    | `ALLOW_BACKLOG`     | `1` to fall to `Backlog` when `Todo` is empty (default `0`) |
 | `LO_OWNER`            | `OWNER`             | tag identifying this instance on the forge; required when two orchestrators share one repo |
 | `LO_RAM_PER_AGENT`    | `RAM_PER_AGENT_GB`  | GB per agent (default `2.5`; raise it for a stack running Docker or a local DB) |
+| `LO_BACKEND`          | —                   | what starts an agent: `cca` (default), or `orca` for an Orca worktree and terminal. Any other value starts nothing. See "Agents in Orca" in `references/spawning.md` |
+| `LO_ORCA_BIN`         | —                   | the Orca CLI (default: `orca`, on Linux `orca-ide`) |
 | `LO_MAX_AGENTS`       | `MAX_AGENTS_CAP`    | ceiling on concurrent agents; `0` = unlimited (default `0`) |
 | `LO_SLOT_SCAN`        | `SLOT_SCAN`         | agent slots to probe for liveness (default: what RAM allows, floor 8) |
 | `LO_PR_LIMIT`         | `PR_LIMIT`          | most open PRs the gate reads (default `400`); `GATE-WARN` when it binds |
@@ -40,6 +42,7 @@ and every tick read it:
 | `LO_SLACK_TICKET_EMAILS` | `SLACK_TICKET_EMAILS` | Slack account emails that may order a ticket. Empty means nobody |
 | `LO_SLACK_DATA_EMAILS` | `SLACK_DATA_EMAILS` | Slack account emails that may ask for customer data, production included. Empty means nobody |
 | `LO_SLACK_MERGE_EMAILS` | `SLACK_MERGE_EMAILS` | Slack account emails that may order a merge into the base branch. Empty means nobody |
+| `LO_SLACK_CATCHUP_SINCE` | — | UTC time, e.g. `2026-01-31T09:00:00Z`: go once through the Slack messages people wrote since then, before the watch was on (2s, "Catch up once"). Empty = off (default) |
 | `LO_SLACK_AUTOWATCH_DAYS` | — | days a person's top-level channel message stays watched as a thread (default `3`; `0` = off) |
 | `LO_SLACK_FULL_EVERY` | — | seconds between full Slack reads, one call per channel and open thread (default `1800`); between them one search per probe |
 | `LO_SLACK_PEEK_EVERY` | — | seconds between Slack searches while the waiter sleeps (default `5`) |
