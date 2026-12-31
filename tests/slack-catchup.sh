@@ -58,6 +58,7 @@ check "the search starts at the start moment" grep -q '"after":"1798025220"' "$A
 check "a thread, a channel and a DM are listed; bots, own and unwatched are not" \
   is '[.next[] | [.channel, .thread, .n]] == [["C1", null, 2], ["C1", "1798000000.000100", 1], ["D1", null, 1]]'
 check "listed, with the end moment" is '.listed and .left == 3 and (.until | tonumber) > 1798025220'
+check "which lies two minutes back: the search shows a message late" is '(now - (.until | tonumber)) | . >= 119 and . < 170'
 : > "$AC_CALLS"; cu line; check "the list is made once" test ! -s "$AC_CALLS"
 
 cu done C2;      check "a conversation that is not listed is refused" state '.done == []'
@@ -107,4 +108,10 @@ again 58000 40; check "and then again" on SLACK-CATCHUP '.left == 1'
 cu done C1
 gate LO_SLACK_CATCHUP_SINCE=2026-12-23T11:27:00Z
 check "finished: the gate is quiet" test -z "$(line SLACK-CATCHUP)"
+# --- reading and posting are two settings ---
+D=/tmp/lo-research-$(id -u)/test-$$; mkdir -p "$D"; echo hello > "$D/a.md"; : > "$AC_CALLS"
+rep() { OUT=$(env LO_REPO="$T" AGENT_CODEMODE="$T/bin/fake-ac" "$@" bash "$skill/lo-research.sh" reply C012345678 1791729000.000200 "$D" a.md 2>&1); }
+rep LO_SLACK=1; check "LO_SLACK=1 alone posts nothing" eval 'grep -q "not posted" <<<"$OUT" && [ ! -s "$AC_CALLS" ]'
+rep LO_SLACK=1 LO_SLACK_POST=1; check "with LO_SLACK_POST=1 it posts" grep -q slack_send_message "$AC_CALLS"
+unlink "$D/a.md"; rmdir "$D"
 finish

@@ -635,7 +635,7 @@ if [ "$1" = "--slot-dir" ]; then
 fi
 
 # With accounts on this host, the tick runs on the one the settings name.
-if [ -x "$SELF/lo-account.sh" ] && ! wrong=$("$SELF/lo-account.sh" orchestrator 2>&1); then
+if ! wrong=$("$SELF/lo-account.sh" orchestrator 2>&1); then
   echo "WRONG-ACCOUNT: ${wrong#lo-account: }"; exit 3
 fi
 
@@ -972,6 +972,8 @@ slack_check() {
   fi
 }
 # Printed with every SLACK line: it says which messages are old.
+# Reading Slack and posting in it are two settings.
+post_line() { [ "${LO_SLACK_POST:-0}" = 1 ] || { [ "$n_slack" = 0 ] && [ -z "$catchup" ]; } || echo "SLACK-POST: off. Read, and post nothing: no message, no reaction, no draft"; }
 catchup_line() {
   [ -n "$catchup" ] || return 0
   echo "SLACK-CATCHUP: $catchup"
@@ -2042,6 +2044,7 @@ probe() {
   [ "$n_feedback" -gt 0 ]   && echo "FEEDBACK: $feedback"
   catchup_line
   [ "$n_slack" -gt 0 ]      && echo "SLACK: $slack"
+  post_line
   if [ "$n_slack" -gt 0 ] && [ "$PEEK" != 1 ]; then
     printf '%s' "$slack" | jq -c '[ .[] | if .thread then "\(.channel)/\(.thread)" else .channel end ]' > "$SLACK_SHOWN"
   fi
@@ -2134,6 +2137,7 @@ while :; do
       printf '%s' "$slack" | jq -c '[ .[] | if .thread then "\(.channel)/\(.thread)" else .channel end ]' > "$SLACK_SHOWN"
       catchup_line
       echo "SLACK: $slack"
+      post_line
       [ -n "$notes" ] && echo "notes: $notes"
       echo "--- woke for Slack after $(dur $(( $(date +%s) - started ))); the board was not read ---"
       exit 0

@@ -225,7 +225,11 @@ fi
 if [ -n "$account" ]; then
   why=$("$here/lo-account.sh" check "$account" 2>&1) || die "${why#lo-account: }"
   code=$("$here/lo-account.sh" env "$account") && eval "$code" || die "no environment for account $account"
-elif "$here/lo-account.sh" on; then die "this host has accounts, and no --account was given"; fi
+else
+  on=0; "$here/lo-account.sh" on || on=$?
+  [ "$on" != 0 ] || die "this host has accounts, and no --account was given"
+  [ "$on" = 10 ] || die "nobody knows which accounts this host has (lo-account.sh: $on), so no agent"
+fi
 
 repo=$(git rev-parse --show-toplevel 2>/dev/null) || die "$PWD is not a git checkout"
 repo=$(cd "$repo" && pwd -P)
@@ -308,7 +312,10 @@ printf '%s\n' "$repo" > "$run/repo"
 git -C "$repo" for-each-ref --format='%(refname:short)' refs/heads > "$run/branches"
 git -C "$repo" for-each-ref --format='%(objectname) %(refname)' refs/heads > "$run/tips"
 # No agent pushes to these: the base branch and the repository's default one.
-{ echo "refs/heads/$BASE"; git -C "$repo" symbolic-ref -q refs/remotes/origin/HEAD | sed 's|^refs/remotes/origin/|refs/heads/|' || true; } | sort -u > "$run/protected"
+# A checkout without origin/HEAD asks the remote; no answer: both usual names.
+main_ref=$(git -C "$repo" symbolic-ref -q refs/remotes/origin/HEAD | sed 's|^refs/remotes/origin/|refs/heads/|') || main_ref=""
+[ -n "$main_ref" ] || main_ref=$(limit 20 git -C "$repo" ls-remote --symref origin HEAD 2>/dev/null </dev/null | sed -n 's/^ref: \(refs\/heads\/[^[:space:]]*\)[[:space:]]*HEAD$/\1/p') || main_ref=""
+printf '%s\n' "refs/heads/$BASE" ${main_ref:-refs/heads/main refs/heads/master} | sort -u > "$run/protected"
 
 # Share the cores between the agents' test runners, as `cca` does.
 cores=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)

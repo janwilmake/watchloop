@@ -96,10 +96,13 @@ DENY_ALL="WebFetch WebSearch
   mcp__*__slack_pin_message mcp__*__slack_unpin_message
   Bash(*agent-codemode*)"
 # A coding agent does not merge: that goes through lo-merge.sh, which the tick or
-# its merge agent runs. A script that merges is not seen here; the prompt
-# forbids it.
-DENY_MERGE=("Bash(gh pr merge*)" "Bash(gh api *pulls/*/merge*)" "Bash(gh api */merges*)" "Bash(gh api *mergePullRequest*)"
-  "Bash(gh api *enablePullRequestAutoMerge*)" "Bash(*set-merge-order.sh*)" "Bash(*lo-merge.sh*)")
+# its merge agent runs. These are the plain forms; on the Orca backend the hook
+# `lo-merge.sh guard agent` reads the whole command. A rule names the start of a
+# command, so that a grep or a comment with these words is left alone.
+DENY_MERGE=("Bash(gh pr merge*)" "Bash(gh pr -R * merge *)" "Bash(gh pr --repo* merge *)" "Bash(gh -R * pr merge*)" "Bash(gh --repo* pr merge*)"
+  "Bash(gh api *pulls/*/merge*)" "Bash(gh api */merges*)" "Bash(gh api *mergePullRequest*)" "Bash(gh api *enablePullRequestAutoMerge*)"
+  "Bash(scripts/set-merge-order.sh*)" "Bash(./scripts/set-merge-order.sh*)" "Bash(bash *set-merge-order.sh*)" "Bash(sh *set-merge-order.sh*)"
+  "Bash($here/lo-merge.sh*)" "Bash(bash *lo-merge.sh*)" "Bash(sh *lo-merge.sh*)")
 # Linear renamed its tools in 2026 (list_issues is ListIssues now) and added
 # ones that go far past a ticket: merge or approve a pull request, run an
 # automation, delete an issue, prompt another coding agent. An agent keeps
@@ -337,6 +340,8 @@ case "$mode" in
     [ -f "$f" ] && [ ! -L "$f" ] && [ ! -L "$run" ] || { echo "lo-research: no file $f" >&2; exit 1; }
     n=$(wc -m < "$f")
     [ "$n" -gt 0 ] && [ "$n" -le 5000 ] || { echo "lo-research: $n characters; one message holds 1 to 5000, so split it" >&2; exit 1; }
+    # Reading Slack and posting in it are two settings.
+    [ "${LO_SLACK_POST:-0}" = 1 ] || { echo "not posted: LO_SLACK_POST is not 1. That is no error; the answer stays in $f. Stop here and do not try another way"; exit 0; }
     out=$("$AC" call "${LO_SLACK_SERVER:-slack}" slack_send_message \
       --json "$(jq -nc --arg c "$ch" --arg t "$ts" --rawfile m "$f" '{channel_id: $c, thread_ts: $t, message: $m}')" \
       --text 2>&1 </dev/null) || { echo "lo-research: post failed: $out" >&2; exit 1; }
@@ -365,7 +370,9 @@ case "$mode" in
     mkdir -p "$RUNS"; chmod 700 "$RUNS"
     # The account comes first: the names of the MCP servers are that account's.
     account=()
-    if "$here/lo-account.sh" on; then
+    accounts=0; "$here/lo-account.sh" on || accounts=$?
+    [ "$accounts" = 0 ] || [ "$accounts" = 10 ] || { echo "lo-research: nobody knows which accounts this host has (lo-account.sh: $accounts), so no agent" >&2; exit 1; }
+    if [ "$accounts" = 0 ]; then
       [ "${LO_BACKEND:-cca}" = orca ] || { echo "lo-research: accounts need LO_BACKEND=orca; cca cannot start an agent on another account" >&2; exit 1; }
       printf '%s\n' "$body" > "$RUNS/$$.ask"
       chosen=$("$here/lo-account.sh" choose --kind "$kind" --text "$RUNS/$$.ask" ${acct[@]+"${acct[@]}"} $([ "$dry" = 0 ] || echo --dry-run)) || { unlink "$RUNS/$$.ask"; exit 1; }

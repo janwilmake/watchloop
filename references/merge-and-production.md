@@ -87,8 +87,13 @@ A production order that merges a PR goes the same way.
 before the merge. It reads the message in Slack each time:
 
 - Slack names the author, never the caller, and that person may give this order.
-  A bot, a display name or a line inside the text does not count.
+  A bot, a display name or a line inside the text does not count. A production
+  order needs a person in `LO_SLACK_PROD_EMAILS`, also when the permissions file
+  gives that person the full gate.
+- The message says to merge. One with a "not", "wait", "until" or the like is
+  refused, also when it means yes: ask for a plain order.
 - The message names this PR, or it is in a thread that names this PR and no other.
+  A message in a thread really is in the thread its link names.
 - It was not written before the end of the Slack catch-up, and is not too old.
 - Its author and text are the same as when it was recorded. A changed or removed
   message, or a Slack that does not answer, means no merge.
@@ -99,16 +104,22 @@ branch fails, and never for a migration, a dependency, a workflow or a setting.
 **What stops the other ways to merge:**
 
 - A coding agent is denied `gh pr merge`, the merge calls of `gh api`,
-  `set-merge-order.sh` and this script. On the Orca backend, git also refuses its
-  push to the base branch and the default branch.
-- The loop's own session is stopped by a hook, when the user adds it to the
-  settings of the account the loop runs on: `PreToolUse`, matcher
+  `set-merge-order.sh` and this script. On the Orca backend a hook also reads each
+  command it runs (`lo-merge.sh guard agent`), and git refuses its push to the
+  base branch and the default branch.
+- The loop's own session is stopped by the same hook, when the user adds it to
+  the settings of the account the loop runs on: `PreToolUse`, matcher
   `Bash|mcp__.*`, command `<skill>/lo-merge.sh guard`. It leaves every other
   session alone.
 
+The hook looks at what a command runs, in each of its parts: `gh pr merge` in any
+spelling, a merge or a move of the base branch through `gh api`, a GraphQL query
+it cannot see, a push to those branches. A grep, a comment or a prompt file with
+these words is left alone.
+
 **What stays an instruction only.** No script can tell whether a message really
-is an order. The blocks above stop a mistake, not a detour: a script that merges
-inside itself and `git push --no-verify` are not seen. Production writes and
+is an order. The blocks above stop a mistake, not a detour: a script or another
+program that merges inside itself is not seen. Production writes and
 deploys by an agent that skips permission questions are not blocked at all; only
 its prompt and the logins it lacks stop them. A branch rule on GitHub is the only
 block that holds against everything.

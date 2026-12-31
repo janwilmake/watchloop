@@ -26,6 +26,9 @@ PREFIX="${LO_PREFIX:-XXX}"
 AC="${AGENT_CODEMODE:-$(command -v agent-codemode 2>/dev/null || echo "$HOME/.local/node/bin/agent-codemode")}"
 SERVER="${LO_SLACK_SERVER:-slack}"
 PAGES="${LO_SLACK_CATCHUP_PAGES:-10}"          # search calls per run; Slack allows about 20 a minute
+# Slack's search shows a message only after a while. The end moment lies this
+# many seconds back; what came later is new for the normal watch.
+LAG=120
 DIR=~/.claude/watchloop
 STATE=$DIR/${PREFIX}-slack-catchup.json
 RECORD=$DIR/${PREFIX}-slack.json               # the tick's own Slack record
@@ -77,7 +80,7 @@ finish() {
   if [ -s "$RECORD" ]; then
     new=$(jq --arg u "$(jq -r .until "$STATE").000000" '
       def lift: if (. // "0" | tonumber) < ($u | tonumber) then $u else . end;
-      .since |= lift | .channels = ((.channels // {}) | map_values(lift))
+      .since = $u | .channels = ((.channels // {}) | map_values(lift))
       | .threads = [ (.threads // [])[] | if .handled then .handled |= lift else . end ]' "$RECORD") \
       && [ -n "$new" ] && printf '%s\n' "$new" > "$RECORD.tmp" && mv "$RECORD.tmp" "$RECORD" \
       || fail "cannot write $RECORD"
@@ -115,7 +118,7 @@ esac
 peek=${2:-}
 if [ "$known" != "$since" ]; then
   [ "$peek" = --peek ] && fail "the list is not made yet"
-  jq -nc --argjson s "$since" --argjson u "$(date +%s)" \
+  jq -nc --argjson s "$since" --argjson u "$(( $(date +%s) - LAG ))" \
     '{since: $s, until: $u, from: $s, cursor: "", rows: [], done: [], listed: false, finished: false}' > "$STATE"
 fi
 [ "$(jq -r .finished "$STATE")" = true ] && exit 0

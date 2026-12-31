@@ -132,7 +132,9 @@ elif [[ "$target" =~ ^($ticket_re)$ ]]; then ticket=$target; fi
 # The account, before the limits: the deny list names the MCP servers that this
 # account sees. The variables it sets hold for everything below.
 account=()
-if "$here/lo-account.sh" on 2>/dev/null; then
+accounts=0; "$here/lo-account.sh" on || accounts=$?
+[ "$accounts" = 0 ] || [ "$accounts" = 10 ] || die "nobody knows which accounts this host has (lo-account.sh: $accounts), so no agent"
+if [ "$accounts" = 0 ]; then
   [ "${LO_BACKEND:-cca}" = orca ] || die "accounts need LO_BACKEND=orca; cca cannot start an agent on another account"
   chosen=$("$here/lo-account.sh" choose --kind "$kind" --text "$real" ${ticket:+--ticket "$ticket"} \
     $([[ "$target" =~ ^[0-9]+$ ]] && echo "--pr $target") ${asked[@]+"${asked[@]}"}) || die "no account, so no agent"

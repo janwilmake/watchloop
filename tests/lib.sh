@@ -29,7 +29,7 @@ export FIX=$T/fix GH_CALLS=$T/gh-calls HOME=$T/home0
 skill=$T/skill
 mkdir -p "$FIX" "$T/bin" "$HOME" "$skill"
 runs=0
-cp "$root"/*.sh "$skill/"
+cp "$root"/*.sh "$root"/*.py "$skill/"
 [ ! -e "$skill/.env" ] || { echo "a .env reached the sandbox" >&2; exit 1; }
 # A link, not a copy, so the run always uses this checkout's stub. -n and -f
 # point a link that is there already at it again (find above skips links).

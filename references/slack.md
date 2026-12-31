@@ -49,6 +49,13 @@ it still replies in the thread with one line and a link.
   agent holds it, in `slot`), `answered`, or `closed`. Close a thread after 14
   days without a reply. The gate watches every thread that is not `closed`.
 
+**Reading and posting are two settings.** A `SLACK-POST: off` line, or
+`LO_SLACK_POST` that is not `1`, means: read, and post nothing. No message, no
+reaction, no draft. Do the rest of the work, and put what you would have
+answered in the tick's report, with the thread's link. `lo-research.sh reply`
+posts nothing then, and the hook of `lo-merge.sh guard` refuses the tick's own
+Slack writes when the user installed it.
+
 **Catch up once.** A `SLACK-CATCHUP` line means the loop was off for a while
 (`LO_SLACK_CATCHUP_SINCE`) and people wrote meanwhile. `next` names the
 conversations, the oldest first: a channel, or a thread in it, with the number
@@ -68,6 +75,8 @@ here:
   `pending_prod_orders` moves there. List them in the tick's
   report for the session's user to confirm, and do not reply. Only a new message
   counts: from the session's user here, or from a person who may give that order.
+  A merge needs a new message in Slack, which `lo-merge.sh` reads; the session's
+  user can also merge it on GitHub.
 - **Anything else that is still open** follows the rules below, as a new
   message would.
 - A thread that `SLACK_CACHE` calls `researching` from before `until` has no
@@ -78,6 +87,11 @@ here:
 When nothing is left, the script moves the values of `SLACK_CACHE` that are older
 to `until`, and the line is gone for good. An `error` in the line means the list
 is not complete: tell the user, and take nothing for finished.
+
+**When `SLACK_CACHE` is missing while this line shows**, create it with `since`
+set to `until`, and do not run `gate.sh --slack-ack all`: `until` lies two
+minutes back, because Slack's search shows a message late, and what came after it
+is new.
 
 **A message from before `until` stays old for good**, also when the line is gone.
 `lo-slack-catchup.sh old <ts>` exits 0 for one; ask it before you carry out any

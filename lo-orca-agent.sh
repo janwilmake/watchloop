@@ -53,15 +53,18 @@ esac
 # hooks and the allowlist go into one file.
 # On a named account the session checks its own login before each prompt, and a
 # turn that ends on a limit or a dead login is reported.
-inside='[]' failed='[]'
+inside='[]' failed='[]' merge='[]'
+# A coding agent does not merge. Its deny list stops the plain forms; this reads
+# the command. One on an allowlist has nothing else to merge with.
+[ "$mode" != deny ] || merge=$(hook "$(printf '%q guard agent || exit 2' "$here/lo-merge.sh")")
 if [ -n "${account:-}" ]; then
-  inside=$(hook "$(printf '%q inside %q %q' "$here/lo-account.sh" "$account" "$run")")
+  inside=$(hook "$(printf '%q inside %q %q || exit 2' "$here/lo-account.sh" "$account" "$run")")
   failed=$(hook "$(printf '%q failed %q' "$here/lo-account.sh" "$account")")
 fi
 jq -n --argjson a "$base" --argjson s "$(hook "$(printf 'touch %q' "$TURN")")" \
   --argjson e "$(hook "$(printf 'touch %q; rm -f %q' "$MARK" "$TURN")")" \
-  --argjson i "$inside" --argjson f "$failed" '
-  {UserPromptSubmit: ($i + $s), PreToolUse: $s, Stop: $e, StopFailure: ($f + $e)} as $h
+  --argjson i "$inside" --argjson f "$failed" --argjson m "$merge" '
+  {UserPromptSubmit: ($i + $s), PreToolUse: ($s + $m), Stop: $e, StopFailure: ($f + $e)} as $h
   | $a | reduce ($h | keys[]) as $k (.; .hooks[$k] = ((.hooks[$k] // []) + $h[$k]))' > "$run/settings.json" \
   && [ -s "$run/settings.json" ] || refuse "no settings file"
 args+=(--settings "$run/settings.json")
@@ -102,10 +105,12 @@ done < <(git -C "$repo" ls-files -z --others --ignored --exclude-standard --dire
 if [ -n "${account:-}" ]; then
   local_=.claude/settings.local.json
   git ls-files --error-unmatch "$local_" >/dev/null 2>&1 && refuse "$local_ is in git, so nothing can guard a session opened again"
-  guard='[]'
-  if [ "$mode" = allowlist ]; then guard=$(hook "$(printf '%q guard only %q' "$here/lo-account.sh" "$run")")
-  elif "$here/lo-account.sh" dpa "$account"; then guard=$(hook "$(printf '%q guard dpa' "$here/lo-account.sh")"); fi
-  ! "$here/lo-account.sh" dpa "$account" || "$here/lo-account.sh" keep "$sid" || refuse "the session could not be recorded"
+  guard='[]' dpa=0
+  "$here/lo-account.sh" dpa "$account" || dpa=$?
+  [ "$dpa" = 0 ] || [ "$dpa" = 10 ] || refuse "nobody knows whether account $account has a DPA"
+  if [ "$mode" = allowlist ]; then guard=$(hook "$(printf '%q guard only %q || exit 2' "$here/lo-account.sh" "$run")")
+  elif [ "$dpa" = 0 ]; then guard=$(hook "$(printf '%q guard dpa || exit 2' "$here/lo-account.sh")"); fi
+  [ "$dpa" = 10 ] || "$here/lo-account.sh" keep "$sid" || refuse "the session could not be recorded"
   mkdir -p .claude; [ -s "$local_" ] || echo '{}' > "$local_"
   jq --argjson g "$guard" --arg deny "$(cat "$run/deny" 2>/dev/null)" --argjson b "$base" '
     .permissions.deny = ((.permissions.deny // []) + (if $deny == "" then ($b.permissions.deny // []) else ($deny | split(",")) end) | unique)

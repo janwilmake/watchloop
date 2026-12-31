@@ -42,6 +42,7 @@ check "the repository's own hook still runs" grep -q own-hook "$T/own"
 check "amend" as_agent -c user.name=t -c user.email=t@t.invalid commit -q --amend -m o2
 check "push" as_agent push -q -u origin own
 check "not to the base branch" eval '! as_agent push -q origin HEAD:dev && git_says "no agent pushes to dev"'
+check "nor to main or master, when nobody says what the default branch is" eval '! as_agent push -q origin HEAD:main && ! as_agent push -q origin HEAD:master'
 check "switch away and delete" eval 'as_agent checkout -q --detach && as_agent branch -q -D own'
 echo x >> "$W/.gitignore"; check "no stash is made" not as_agent stash push -q
 check "nor dropped" eval '! as_agent stash drop -q && [ "$(git rev-parse refs/stash)" = "$stash" ]'
@@ -72,7 +73,9 @@ git -C "$W" checkout -q -b m2 origin/dev; echo 2 > "$W/f"; git -C "$W" add f; gi
 sweep; check "half a merge: kept as it is" eval 'says "middle of a merge" && git -C "$W" rev-parse -q --verify MERGE_HEAD >/dev/null'
 
 # --- only its own processes ---
-fresh; spawn LO_BACKEND=orca; W=$(wt); until_ok 30 free; n=$(dirname "$(ls "$O"/agent-1-*/slot)")
+git push -q origin dev:trunk; git --git-dir="$R/remote.git" symbolic-ref HEAD refs/heads/trunk
+fresh; spawn LO_BACKEND=orca; W=$(wt); check "the default branch is asked from the remote" grep -qx refs/heads/trunk "$O"/agent-1-*/protected
+until_ok 30 free; n=$(dirname "$(ls "$O"/agent-1-*/slot)")
 perl -e 'sleep 60' "$W/file" & editor=$!
 # macOS hides the environment of its own programs; node, a real dev server, shows it.
 if [ -d /proc/self ]; then LO_ORCA_RUN=$n perl -e 'sleep 60' & server=$!; LO_ORCA_RUN=/other$n perl -e 'sleep 60' & other=$!

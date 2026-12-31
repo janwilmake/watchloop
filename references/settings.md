@@ -25,7 +25,7 @@ and every tick read it:
 | `LO_ACCOUNTS`         | —                   | the file with the Claude accounts agents may run on (default `accounts.json` beside the scripts; no file = the account of the session). See "Claude accounts" in `references/spawning.md` |
 | `LO_ACCOUNT_MAX_PCT`  | —                   | an account that used this percentage of its limit takes no work (default `95`) |
 | `LO_DPA_HOME`         | —                   | the folder of the DPA guard, with the organizations under a DPA (default `~/.hyre-dpa`) |
-| `LO_CUSTOMER_TICKET_RE` | —                 | what marks a customer's own ticket, as a regular expression on the ticket's text; empty = a customer request, an inbox source, or a `Source:` line that is not none or internal |
+| `LO_CUSTOMER_TICKET_RE` | —                 | what marks a customer's own ticket, as a regular expression on the ticket's text; empty = a customer request, a source outside our own tools (Slack, email, Intercom and the like), or a `Source:` line that is not none or internal. An expression that is not valid stops every start |
 | `LO_MERGE_ORDER_HOURS` | —                  | how long a recorded merge order holds (default `72`) |
 | `LO_MAX_AGENTS`       | `MAX_AGENTS_CAP`    | ceiling on concurrent agents; `0` = unlimited (default `0`) |
 | `LO_SPAWN_ONLY`       | none                | for a trial: an extended regular expression; an agent starts only for a target that matches it as a whole: a ticket id, a PR number, the name of a scheduled job, or `slack-2s`, `slack-2t`, `slack-2i` for research. Empty = every target |
@@ -48,6 +48,7 @@ and every tick read it:
 | `LO_SLACK_TICKET_EMAILS` | `SLACK_TICKET_EMAILS` | Slack account emails that may order a ticket. Empty means nobody |
 | `LO_SLACK_DATA_EMAILS` | `SLACK_DATA_EMAILS` | Slack account emails that may ask for customer data, production included. Empty means nobody |
 | `LO_SLACK_MERGE_EMAILS` | `SLACK_MERGE_EMAILS` | Slack account emails that may order a merge into the base branch. Empty means nobody |
+| `LO_SLACK_POST` | — | `1` lets the loop post in Slack. Anything else (the default): with `LO_SLACK=1` it reads and posts nothing |
 | `LO_SLACK_CATCHUP_SINCE` | — | UTC time, e.g. `2026-01-31T09:00:00Z`: go once through the Slack messages people wrote since then, before the watch was on (2s, "Catch up once"). Empty = off (default) |
 | `LO_SLACK_AUTOWATCH_DAYS` | — | days a person's top-level channel message stays watched as a thread (default `3`; `0` = off) |
 | `LO_SLACK_FULL_EVERY` | — | seconds between full Slack reads, one call per channel and open thread (default `1800`); between them one search per probe |
@@ -55,7 +56,7 @@ and every tick read it:
 | `LO_SLACK_SERVER`     | `SLACK_SERVER`      | name of the Claude Code MCP server the Slack watch reads (default `slack`) |
 | `LO_SLACK_INTERVAL`   | `SLACK_INTERVAL`    | seconds between real Slack reads (default `300`) |
 | `LO_SLACK_ADMIN_EMAILS` | `SLACK_ADMIN_EMAILS` | Slack account emails that may change the loop itself from a DM. Empty means nobody |
-| `LO_SLACK_PROD_EMAILS` | `SLACK_PROD_EMAILS` | Slack account emails whose explicit order may cover a merge into the default branch or a production write. Empty means nobody. Set only from the Claude Code session |
+| `LO_SLACK_PROD_EMAILS` | `SLACK_PROD_EMAILS` | Slack account emails whose explicit order may cover a merge into the default branch or a production write. Empty means nobody. A production merge needs a person in this list beside a permissions file too. Set only from the Claude Code session |
 | `LO_INBOX_EMAIL`      | `INBOX_EMAIL`       | the Hyre mailbox to watch (default empty: the inbox watch is off). Needs a Claude Code MCP server named `hyre` and the Slack watch |
 | `LO_INBOX_USER_ID`    | `INBOX_USER_ID`     | that person's Hyre user id; adds their meetings and calls to the watch |
 | `LO_INBOX_SLACK_USER` | `INBOX_SLACK_USER`  | the Slack user id that gets the DM |

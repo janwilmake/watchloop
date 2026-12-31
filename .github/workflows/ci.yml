@@ -103,12 +103,11 @@ jobs:
       # Fakes for Orca, Claude Code and Slack; side by side, as each waits a lot.
       - name: The Orca backend and the Slack catch-up
         run: |
-          pids=()
-          for t in orca-backend orca-sweep slack-catchup accounts; do
-            bash "tests/$t.sh" > "$RUNNER_TEMP/$t.log" 2>&1 & pids+=($!)
-          done
-          rc=0; for p in "${pids[@]}"; do wait "$p" || rc=1; done
-          cat "$RUNNER_TEMP"/{orca-backend,orca-sweep,slack-catchup,accounts}.log
+          # Four at once: they wait more than they work.
+          rc=0
+          printf '%s\n' orca-backend orca-sweep slack-catchup accounts account-checks account-sessions merging \
+            | xargs -P4 -I{} sh -c 'bash "tests/{}.sh" > "$RUNNER_TEMP/{}.log" 2>&1' || rc=1
+          cat "$RUNNER_TEMP"/{orca-backend,orca-sweep,slack-catchup,accounts,account-checks,account-sessions,merging}.log
           exit "$rc"
       - name: The build runtime's shell scripts parse
         run: |
