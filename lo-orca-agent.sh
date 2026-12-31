@@ -99,7 +99,11 @@ unset ORCA_PANE_KEY ORCA_AGENT_PANE
 
 # Its git commands go through lo-orca-git-hook.sh: the branches and the stash
 # are shared with the main checkout. No garbage collection of that repository.
+# Where that repository is, and where its own hooks are. A relative path, such
+# as husky's, is one in each worktree, and git runs a hook at the top of it.
 mkdir -p "$run/hooks"
+git rev-parse --path-format=absolute --git-common-dir > "$run/common" 2>/dev/null || refuse "git does not know this worktree"
+git config --type=path core.hooksPath > "$run/own-hooks" 2>/dev/null || echo "$(cat "$run/common")/hooks" > "$run/own-hooks"
 for h in applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit \
   pre-rebase post-checkout post-merge pre-push post-rewrite reference-transaction; do
   ln -sf "$here/lo-orca-git-hook.sh" "$run/hooks/$h" || refuse "no git hooks"
@@ -127,7 +131,8 @@ busy() {
   local t
   for t in "$sessions"/*/{"$sid","$low"}.jsonl; do
     [ -f "$t" ] || continue
-    grep '"subtype":"turn_duration"' "$t" | tail -1 | grep -o '"pendingBackgroundAgentCount":[1-9][0-9]*' | sed 's/.*:/background agents: /'
+    # A count nobody lowers, of a subagent that died, holds no slot for ever.
+    writes && grep '"subtype":"turn_duration"' "$t" | tail -1 | grep -o '"pendingBackgroundAgentCount":[1-9][0-9]*' | sed 's/.*:/background agents: /'
     break
   done
   return 0

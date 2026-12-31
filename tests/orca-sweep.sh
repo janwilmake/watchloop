@@ -31,6 +31,9 @@ check "and the agent hears why" git_says "on no remote"
 check "nor deleted" not as_agent branch -q -D person
 check "nor renamed" not as_agent branch -q -M person other
 check "it is as it was" test "$(git rev-parse person)" = "$mine"
+git init -q "$R/scratch"; as_agent -C "$R/scratch" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m s
+check "a branch of that name in another repository" as_agent -C "$R/scratch" branch -q person
+check "opens nothing here" not as_agent branch -q -D person
 check "a pushed one may move" as_agent checkout -q -f -B pushed origin/dev
 as_agent checkout -q -b own origin/dev; echo 1 > "$W/o"; git -C "$W" add o
 check "the agent's own branch works: commit" as_agent -c user.name=t -c user.email=t@t.invalid commit -q -m o
@@ -40,6 +43,10 @@ check "push" as_agent push -q -u origin own
 check "switch away and delete" eval 'as_agent checkout -q --detach && as_agent branch -q -D own'
 echo x >> "$W/.gitignore"; check "no stash is made" not as_agent stash push -q
 check "nor dropped" eval '! as_agent stash drop -q && [ "$(git rev-parse refs/stash)" = "$stash" ]'
+as_agent checkout -q -f; git branch -q person2 person; as_agent checkout -q person2; echo 2 > "$W/more"; git -C "$W" add more
+check "a new commit on top of a person's branch is fine" as_agent -c user.name=t -c user.email=t@t.invalid commit -q -m more
+as_agent checkout -q --detach; check "but not a step back" not as_agent branch -q -f person2 "$mine"
+git push -q origin person2
 as_agent checkout -q -f; git config --unset core.hooksPath
 until_ok 30 free; sweep; check "amended commits do not keep a worktree" eval 'says "removed worktree"'
 check "a person is not held to this" git branch -q -D person
@@ -48,6 +55,13 @@ check "a person is not held to this" git branch -q -D person
 fresh; spawn LO_BACKEND=orca; W=$(wt); until_ok 30 free
 echo 1 > "$W/d"; git -C "$W" add d; git -C "$W" commit -qm d; git -C "$W" checkout -q -b clean origin/dev
 sweep; check "a commit on no branch, then a switch: kept" eval 'says "1 commit(s) not pushed" && [ -d "$W" ]'
+fresh; spawn LO_BACKEND=orca; W=$(wt); until_ok 30 free
+git -C "$W" checkout -q -b back origin/dev; echo 1 > "$W/k"; git -C "$W" add k; git -C "$W" commit -qm k; git -C "$W" checkout -q --detach origin/dev
+git -C "$W" checkout -q back; git -C "$W" commit -q --amend -m k2; git -C "$W" push -q -u origin back
+sweep; check "a branch left, amended later and pushed: nothing is missing" eval 'says "removed worktree" && [ ! -d "$W" ]'
+git branch -q mine2 origin/dev; git worktree add -q "$R/p" mine2; echo 1 > "$R/p/mine2"; git -C "$R/p" add mine2; git -C "$R/p" commit -qm mine2; git worktree remove "$R/p"
+fresh; spawn LO_BACKEND=orca; W=$(wt); until_ok 30 free; git -C "$W" checkout -q mine2; git -C "$W" checkout -q --detach origin/dev
+sweep; check "a look at a person's branch keeps nothing" eval 'says "removed worktree" && git rev-parse -q --verify mine2 >/dev/null'
 fresh; spawn LO_BACKEND=orca; W=$(wt); until_ok 30 free; echo KEY=new > "$W/.env"
 sweep; check "a changed .env: kept" eval 'says "1 changed file(s) that git ignores" && [ -d "$W" ]'
 fresh; spawn LO_BACKEND=orca; W=$(wt); until_ok 30 free
