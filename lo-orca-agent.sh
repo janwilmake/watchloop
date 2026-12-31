@@ -89,8 +89,9 @@ done < <(git -C "$repo" ls-files -z --others --ignored --exclude-standard --dire
 # The account and the MCP servers the deny list was made for are those of the
 # session that spawned this agent, so the agent gets the same config folder.
 if [ -n "$config" ]; then export CLAUDE_CONFIG_DIR="$config"; else unset CLAUDE_CONFIG_DIR; fi
-# LO_ORCA_RUN marks every process this agent starts, for the sweep.
-export LO_SLOT="$slot" TEST_WORKERS="$workers" LO_ORCA_RUN="$name"
+# LO_ORCA_RUN marks every process this agent starts, for the sweep. It is the
+# whole path: a name is unique only within one home folder.
+export LO_SLOT="$slot" TEST_WORKERS="$workers" LO_ORCA_RUN="$run"
 # Orca restarts a Claude terminal by itself, when a person selects another
 # account or changes an MCP server: `claude --resume` on the selected account,
 # without the deny list and the hooks. It can do so only for a session it knows,
