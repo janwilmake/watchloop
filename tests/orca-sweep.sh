@@ -19,6 +19,7 @@ for p in again sent-on; do
   # stretches that 1 s, so the grace is well above it, and well below the 9 s.
   fresh $p; spawn LO_BACKEND=orca CCA_GRACE=5; until_ok 120 free
   check "$p: not ended in its second stretch of work" grep -q second-over "$PLAN.job"
+  grep -q second-over "$PLAN.job" || { echo "     spawn: $OUT"; tail -n 5 "$O"/agent-1-*/{ended,refused} "$R/terminal.log" 2>/dev/null | sed 's/^/     /'; date '+     %T'; ps -A -o pid= -o etime= -o args= | grep -F "$R" | cut -c1-200 | sed 's/^/     /'; uptime; }
   sweep
 done
 
