@@ -12,6 +12,8 @@
 #     person's work away. A new commit on top of them is fine
 #   - every change of the stash, which all worktrees share
 #
+# and, for `pre-push`, a push to the base branch or the default branch.
+#
 # Only in LO_REPO: a scratch repository of a test keeps its own branches. git
 # runs this three times for each ref of a fetch, so that path starts no process.
 #
@@ -66,10 +68,21 @@ if [ "$name" = reference-transaction ]; then
     done <<<"$input"
   fi
 fi
+# A push straight to the base branch or the default one.
+if [ "$name" = pre-push ]; then
+  while IFS= read -r line; do input+=$line$'\n'; done
+  if [ "$theirs" = 1 ]; then
+    while read -r _ _ ref _; do
+      [ -n "$ref" ] && grep -qxF -- "$ref" "$run/protected" 2>/dev/null || continue
+      echo "watchloop: no agent pushes to ${ref#refs/heads/}. Push your own branch and open a pull request." >&2
+      exit 1
+    done <<<"$input"
+  fi
+fi
 # The repository's own hook, as git would find it without this folder.
 own=""
 [ "$theirs" = 0 ] || [ -z "$common" ] || read -r own 2>/dev/null < "$run/own-hooks"
 [ -n "$own" ] || own=$(env -u GIT_CONFIG_COUNT git rev-parse --git-path hooks 2>/dev/null)
 own=$own/$name
 [ -x "$own" ] || exit 0
-if [ "$name" = reference-transaction ]; then printf '%s' "$input" | "$own" "$@"; else exec "$own" "$@"; fi
+if [ -n "$input" ]; then printf '%s' "$input" | "$own" "$@"; else exec "$own" "$@"; fi

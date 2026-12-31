@@ -249,7 +249,7 @@ FSTATE=~/.claude/watchloop/gate-feedback-state
 # when the model last saw the line. It wakes for it again at once after
 # progress, else this many seconds later.
 SLACK_CATCHUP_SHOWN=~/.claude/watchloop/gate-slack-catchup-shown
-SLACK_CATCHUP_REWAKE=1800
+SLACK_CATCHUP_REWAKE=1800   # doubles with every wake that took nothing off, up to 16 hours
 SLACK_ERR=""
 SLACK_SIGS='{}'
 SLACK_NEWKEYS='[]'   # thread keys the auto-watch added or dropped on this read
@@ -639,6 +639,33 @@ if ! wrong=$("$SELF/lo-account.sh" orchestrator 2>&1); then
   echo "WRONG-ACCOUNT: ${wrong#lo-account: }"; exit 3
 fi
 
+# The sessions that run the loop, for the merge hook (`lo-merge.sh guard`).
+if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+  mkdir -p ~/.claude/watchloop
+  me=$(printf '%s' "$CLAUDE_CODE_SESSION_ID" | tr 'A-Z' 'a-z'); f=~/.claude/watchloop/loop-sessions
+  grep -qxF -- "$me" "$f" 2>/dev/null || echo "$me" >> "$f"
+fi
+
+# Reading Slack while the loop may not post there: the merge guard has to be in
+# this session's settings, or only words keep it from posting.
+if [ "$SLACK_ON" = 1 ] && [ "${LO_SLACK_POST:-0}" != 1 ]; then
+  conf=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json guarded=""
+  while IFS= read -r hook; do
+    script=${hook%%lo-merge.sh*}lo-merge.sh; script=${script#[\"\']}
+    case "$script" in "~/"*) script=$HOME/${script#"~/"} ;; '$HOME/'*) script=$HOME/${script#'$HOME/'} ;; esac
+    [ ! -x "$script" ] || guarded=1
+  done < <(jq -r 'select(.disableAllHooks != true) | .hooks.PreToolUse[]?
+    | (.matcher // "" | if . == "" or . == "*" then ".*" else . end) as $m
+    | select(["Bash", "mcp__slack__slack_send_message", "mcp__claude_ai_Slack__slack_send_message"] | all(test("^(?:" + $m + ")$")))
+    | .hooks[]? | select(.type == "command") | .command | strings
+    | select(test("lo-merge\\.sh[\"\u0027]? +guard *($|[|;&])"))' "$conf" 2>/dev/null)
+  if [ -z "$guarded" ]; then
+    SLACK_ON=0
+    echo "SLACK-ERROR: Slack is not read. LO_SLACK=1 without LO_SLACK_POST=1 needs the hook \`$SELF/lo-merge.sh guard\` in $conf: PreToolUse, matcher \`Bash|mcp__.*\`. Tell the user"
+    [ "$1" != --slack-ack ] || exit 1
+  fi
+fi
+
 MODE=once
 PEEK=0
 [ "$1" = "--peek" ] && PEEK=1
@@ -908,6 +935,29 @@ link_page() {
 # probe: measure the world once. Prints the context block and returns 0 when
 # there is work; prints nothing and returns 1 when there is not, leaving the
 # reason in $NOREASON for the caller to print or swallow.
+# slack_newer: once, after the catch-up began. The watch above took everything it
+# found for read, also a message from after the end moment. Put those back: the
+# thread is watched, and its key and that of a channel count as not read.
+slack_newer() {
+  local out keys newf
+  out=$("$SELF/lo-slack-catchup.sh" newer 2>/dev/null) || out='{"error":"lo-slack-catchup.sh failed"}'
+  keys=$(printf '%s' "$out" | jq -r '.error // empty' 2>/dev/null); [ -z "$keys" ] || notes="$notes${notes:+; }$keys"
+  keys=$(printf '%s' "$out" | jq -c '.keys // empty' 2>/dev/null); [ -n "$keys" ] || return 0
+  if [ "$keys" != '[]' ]; then
+    [ -s "$SLACK_THREADS" ] || echo '{"threads":[]}' > "$SLACK_THREADS"
+    newf=$(jq --argjson k "$keys" '(.threads // []) as $t | .threads = $t + [ $k[] | select(contains("/")) | split("/")
+      | {channel: .[0], ts: .[1]} | select(. as $a | $t | all(.channel != $a.channel or .ts != $a.ts)) | . + {status: "watching"} ]' \
+      "$SLACK_THREADS" 2>/dev/null) && [ -n "$newf" ] \
+      && printf '%s\n' "$newf" > "$SLACK_THREADS.tmp" && mv "$SLACK_THREADS.tmp" "$SLACK_THREADS" || return 0
+    slack_read_keys "$keys"
+    # One that could not be read would not show: the next probe tries again.
+    printf '%s' "$SLACK_SIGS" | jq -e --argjson k "$keys" --slurpfile t "$SLACK_THREADS" '. as $n
+      | $k | all(. as $x | $n[$x] != null or ($t[0].threads | any("\(.channel)/\(.ts)" == $x and .status == "closed")))' >/dev/null || return 0
+    slack_seen=$(printf '%s' "$slack_seen" | jq -c --argjson k "$keys" 'with_entries(select(.key as $x | $k | index($x) | not))')
+    printf '%s\n' "$slack_seen" > "$SLACK_SEEN"
+  fi
+  "$SELF/lo-slack-catchup.sh" newer taken >/dev/null 2>&1
+}
 # slack_check: set slack (the keys that moved since the tick's last ack),
 # n_slack, slacksig and prevslack. probe() runs it, and so does the waiter's
 # fast path for a Slack message.
@@ -933,6 +983,7 @@ slack_check() {
           printf '%s\n' "$slack_seen" > "$SLACK_SEEN"
         fi
         [ "$SLACK_FRESH" = 1 ] && [ -z "$SLACK_ERR" ] && touch "$SLACK_TKEYS_V1"
+        [ -z "${LO_SLACK_CATCHUP_SINCE:-}" ] || [ -n "$SLACK_ERR" ] || slack_newer
       fi
       slack=$(jq -nc --argjson n "$SLACK_SIGS" --argjson s "$slack_seen" '
         [ $n | to_entries[] | select($s[.key] != .value)
@@ -956,18 +1007,26 @@ slack_check() {
   if [ "$SLACK_ON" = 1 ] && [ -n "${LO_SLACK_CATCHUP_SINCE:-}" ]; then
     catchup=$("$SELF/lo-slack-catchup.sh" line $([ "$PEEK" = 1 ] && echo --peek) 2>/dev/null) \
       || catchup='{"error":"lo-slack-catchup.sh failed"}'
-    local shown; shown=$(cat "$SLACK_CATCHUP_SHOWN" 2>/dev/null)
+    local shown times rewake; read -r shown times 2>/dev/null < "$SLACK_CATCHUP_SHOWN"
+    rewake=$(( SLACK_CATCHUP_REWAKE << (${times:-0} > 1 ? (${times:-0} > 6 ? 5 : times - 1) : 0) ))
     # A list that is still being read, without an error, is not work yet.
     [ -n "$catchup" ] && printf '%s' "$catchup" | jq -e '.listed or .error' >/dev/null \
-      && [ $(( $(date +%s) - ${shown:-0} )) -ge "$SLACK_CATCHUP_REWAKE" ] \
+      && [ $(( $(date +%s) - ${shown:-0} )) -ge "$rewake" ] \
       && catchup_due=yes
   fi
 }
 # Printed with every SLACK line: it says which messages are old.
+# Reading Slack and posting in it are two settings.
+post_line() { [ "${LO_SLACK_POST:-0}" = 1 ] || { [ "$n_slack" = 0 ] && [ -z "$catchup" ]; } || echo "SLACK-POST: off. Read, and post nothing: no message, no reaction, no draft"; }
 catchup_line() {
   [ -n "$catchup" ] || return 0
   echo "SLACK-CATCHUP: $catchup"
-  [ "$PEEK" = 1 ] || date +%s > "$SLACK_CATCHUP_SHOWN"
+  local shown times
+  [ "$PEEK" = 1 ] && return 0
+  read -r shown times 2>/dev/null < "$SLACK_CATCHUP_SHOWN"
+  # Shown beside other work counts too, but only once per wait.
+  [ "$catchup_due" = yes ] || [ -z "${shown:-}" ] || [ "$shown" = 0 ] || return 0
+  echo "$(date +%s) $(( ${times:-0} + 1 ))" > "$SLACK_CATCHUP_SHOWN"
 }
 
 # --- agents that left nothing behind ---
@@ -2029,6 +2088,7 @@ probe() {
   [ "$n_feedback" -gt 0 ]   && echo "FEEDBACK: $feedback"
   catchup_line
   [ "$n_slack" -gt 0 ]      && echo "SLACK: $slack"
+  post_line
   if [ "$n_slack" -gt 0 ] && [ "$PEEK" != 1 ]; then
     printf '%s' "$slack" | jq -c '[ .[] | if .thread then "\(.channel)/\(.thread)" else .channel end ]' > "$SLACK_SHOWN"
   fi
@@ -2121,6 +2181,7 @@ while :; do
       printf '%s' "$slack" | jq -c '[ .[] | if .thread then "\(.channel)/\(.thread)" else .channel end ]' > "$SLACK_SHOWN"
       catchup_line
       echo "SLACK: $slack"
+      post_line
       [ -n "$notes" ] && echo "notes: $notes"
       echo "--- woke for Slack after $(dur $(( $(date +%s) - started ))); the board was not read ---"
       exit 0

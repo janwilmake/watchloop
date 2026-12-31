@@ -1,6 +1,6 @@
 #!/bin/bash
 # lo-account.sh and accounts.json: which Claude account an agent runs on, that
-# it never moves to another one silently, and the merge and after-merge agents.
+# it never moves to another one silently.
 . "$(dirname "$0")/accounts-lib.sh"
 
 # --- the choice ---
@@ -91,48 +91,5 @@ OUT=$(LO_BACKEND=orca bash "$skill/lo-research.sh" run --channel C012345678 --th
 set_=$(grep -A1 -x -- --settings "$CLAUDE_ARGS" | tail -1)
 check "Slack research: a DPA account with the loop's own Slack, not a person's connector" arg "config=$(A one)"
 check "with the read tools under that account's names" jq -e '.permissions.allow | index("mcp__claude_ai_Linear__RetrieveEntities") and index("mcp__plugin_slack_slack__slack_read_thread")' "$set_" >/dev/null
-until_ok 30 free; sweep
-
-# --- a merge order, and after it ---
-export LO_SLACK_MERGE_EMAILS="lead@example.com" LO_SLACK_PROD_EMAILS="boss@example.com" LO_PERMISSIONS=$T/none/p.md
-L=https://team.slack.com/archives/C012345678/p1791729000000200
-pr() { jq -nc '{state: "OPEN", isDraft: false, baseRefName: "dev", mergeable: "MERGEABLE", body: "b", headRefOid: "abc", files: [{path: "a.ts"}], changedFiles: 1, title: "t"} | '"$1" > "$PRV"; }
-merge() { OUT=$(bash "$skill/lo-merge.sh" "$@" 2>&1); }
-reset; pr .; merge run 7;                             check "no order: no merge" says "no order"
-merge order 7 --from someone@example.com --link $L;   check "a person off the list gives none" says "may not order"
-merge order 7 --from lead@example.com;                check "an order needs its message" says "permalink"
-merge order 7 --from Lead@example.com --link $L;      check "a person on it does" says recorded
-check "the email is not stored" not grep -riq lead@ "$HOME/.claude/watchloop/orders"
-merge run 8;                                          check "it covers no other PR" says "no order"
-for x in '.isDraft = true' '.state = "CLOSED"' '.mergeable = "CONFLICTING"' '.baseRefName = "main"' '.baseRefName = "x"' '.body = "## Blocked on\nx"' \
-  '.body = "Merge after #6"' '.files = [{path: "none/p.md"}]' '.changedFiles = 300'; do
-  pr "$x"; case "$x" in *p.md*) export LO_PERMISSIONS=none/p.md ;; *) export LO_PERMISSIONS=$T/none/p.md ;; esac
-  merge run 7; check "not merged when $x" says "not merged"
-done; export LO_PERMISSIONS=$T/none/p.md
-check "gh merged nothing so far" not grep -q '^pr merge' "$PRV.calls"
-pr .; merge run 7;                                    check "every line holds: a merge commit of the head it checked" grep -qx 'pr merge 7 --merge --match-head-commit abc' "$PRV.calls"
-merge run 7;                                          check "an order serves once" says "no order"
-pr '.baseRefName = "main"'; merge order 7 --from lead@example.com --link $L --production; check "production: not from the merge list" says "production order"
-merge order 7 --from boss@example.com --link $L --production; merge check 7; check "from the production list" says "every line holds"
-pr '.baseRefName = "main"'; merge order 7 --standing; merge check 7; check "nor a merge into production" says "production order"
-pr '.files = [{path: "db/migrations/1.sql"}]'; merge order 7 --standing; merge check 7; check "the standing order covers no migration" says "no migration"
-mkdir -p "$T/perm"; export LO_PERMISSIONS=$T/perm/p.md
-printf -- '---\ndefault: team\nmodes:\n  team: { gate: read }\n  lead: { gate: full }\ncallers:\n  a@example.com: lead\n  "*@example.com": team\n---\n## team\n' > "$LO_PERMISSIONS"
-pr .; merge order 7 --from a@example.com --link $L;   check "the permissions file: a mode with the full gate" says recorded
-merge order 7 --from lead@example.com --link $L;      check "wins over the lists" says "does not allow"
-
-echo "Merge PR #7. ENG-42" > "$T/scratch/p7"
-fresh_() { reset; pr .; merge order 7 --from a@example.com --link $L; }
-fresh_; OUT=$(LO_BACKEND=orca bash "$skill/lo-spawn.sh" 7 merge-order "$T/scratch/p7" 2>&1)
-set_=$(grep -A1 -x -- --settings "$CLAUDE_ARGS" | tail -1)
-check "a merge agent: on an allowlist, on the default account" eval 'says "account=tri" && arg dontAsk && ! arg --dangerously-skip-permissions'
-check "it may merge that one PR, through the script" \
-  jq -e --arg s "$skill" '.permissions.allow | index("Bash(\($s)/lo-merge.sh run 7)") and (map(select(test("gh pr merge|git push|gh api|^Bash$|mcp__|WebFetch"))) == [])' "$set_" >/dev/null
-until_ok 30 free; sweep
-reset; pr .; OUT=$(LO_BACKEND=orca bash "$skill/lo-spawn.sh" 7 merge-order "$T/scratch/p7" 2>&1); check "no order: no merge agent" eval 'untouched && says "no order"'
-OUT=$(LO_BACKEND=orca bash "$skill/lo-spawn.sh" 7 after-merge "$T/scratch/p7" 2>&1); check "no after-merge agent for an open PR" eval 'untouched && says "not merged"'
-pr '.state = "MERGED"'; OUT=$(LO_BACKEND=orca bash "$skill/lo-spawn.sh" 7 after-merge "$T/scratch/p7" 2>&1)
-set_=$(grep -A1 -x -- --settings "$CLAUDE_ARGS" | tail -1)
-check "after a merge: under the DPA, on an allowlist without a write" eval 'says "account=two" && jq -e ".permissions.allow | map(select(test(\"merge.sh|UpdateIssue|git push\"))) == []" "$set_" >/dev/null'
 until_ok 30 free; sweep
 finish

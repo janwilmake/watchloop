@@ -73,13 +73,60 @@ A merge moves the base branch, so other open PRs can start to conflict. That is
 
 The loop merges only through this script, never with `gh pr merge` by hand.
 
-1. Record the order first, with the email and the permalink of the message that
-   gives it: `lo-merge.sh order <PR#> --from <email> --link <permalink>`. Add
-   `--production` for a production order, and `--knows-block` when the person
-   knows the block. For the standing order: `lo-merge.sh order <PR#> --standing`.
+1. Read the message and decide that it is an order. Then record it with its
+   permalink: `lo-merge.sh order <PR#> --link <permalink>`. Add `--production`
+   for a production order, and `--knows-block` when the person knows the block.
+   For the standing order: `lo-merge.sh order <PR#> --standing`.
 2. `lo-merge.sh check <PR#>` prints each line of step 1 above that fails.
 3. `lo-merge.sh run <PR#>` checks again, sets the merge-order status and merges.
    An order serves one merge, and holds for `LO_MERGE_ORDER_HOURS`.
+
+A production order that merges a PR goes the same way.
+
+**What the script checks itself**, when it records the order and again right
+before the merge. It reads the message in Slack each time:
+
+- Slack names the author, never the caller, and that person may give this order.
+  A bot, a display name or a line inside the text does not count. A production
+  order needs a person in `LO_SLACK_PROD_EMAILS`, also when the permissions file
+  gives that person the full gate.
+- The message says to merge. One with a "not", "wait", "until" or the like is
+  refused, also when it means yes, and so is a condition ("if", "when", "once",
+  "after"), a later moment or a question mark: ask for a plain order.
+- The message names this PR, or it is in a thread that names this PR and no other.
+  A message in a thread really is in the thread its link names.
+- It was not written before the end of the Slack catch-up, and is not too old.
+- Its author and text are the same as when it was recorded. A changed or removed
+  message, or a Slack that does not answer, means no merge.
+
+The standing order goes only for the loop's own PR, while a check on the base
+branch fails, and never for a migration, a dependency, a workflow or a setting.
+
+**What stops the other ways to merge:**
+
+- A coding agent is denied `gh pr merge`, the merge calls of `gh api`,
+  `set-merge-order.sh` and this script. On the Orca backend a hook also reads each
+  command it runs (`lo-merge.sh guard agent`), and git refuses its push to the
+  base branch and the default branch.
+- The loop's own session is stopped by the same hook, when the user adds it to
+  the settings of the account the loop runs on: `PreToolUse`, matcher
+  `Bash|mcp__.*`, command `<skill>/lo-merge.sh guard`. It leaves every other
+  session alone.
+
+The hook looks at what a command runs, in each of its parts: `gh pr merge` in any
+spelling, a merge or a move of the base branch through `gh api`, a GraphQL query
+it cannot see, `gh stack merge`, a push to those branches, also after a checkout
+or through a variable in the same call. A grep, a comment, a prompt file or the
+text of a PR or a commit with these words is left alone. A command it cannot read
+that holds "merge" or "push" is refused: put the text in a file, with
+`gh pr create --body-file` or `git commit -F`.
+
+**What stays an instruction only.** No script can tell whether a message really
+is an order. The blocks above stop a mistake, not a detour: a script or another
+program that merges inside itself is not seen. Production writes and
+deploys by an agent that skips permission questions are not blocked at all; only
+its prompt and the logins it lacks stop them. A branch rule on GitHub is the only
+block that holds against everything.
 
 **An agent may do step 3 in place of the tick**, the one exception to "never an
 agent": `lo-spawn.sh <PR#> merge-order <prompt-file>`. It starts only with a

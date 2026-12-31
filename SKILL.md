@@ -88,6 +88,7 @@ FORGE-UP after 40m       # the first good read after a FORGE-DOWN, once
 REGATE: [ … ]            # promoted PRs that stopped being mergeable / went red
 CONFLICTS: n [ … ] (still UNKNOWN: m)   # every open PR that conflicts, any author, drafts too
 FEEDBACK: [ … ]          # unanswered comments on the loop's PRs
+SLACK-ERROR: …           # Slack is not read: a hook is missing. Tell the user
 SLACK-CATCHUP: { … }     # messages from before the watch was on: "Catch up once" in references/slack.md, first
 SLACK: [ … ]             # Slack channels and open threads that moved since the last ack
 INBOX: [ … ]             # which of emails, meetings, calls has a new row for the watched person

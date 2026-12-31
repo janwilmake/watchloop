@@ -311,6 +311,11 @@ printf '%s' "$deny" > "$run/deny"
 printf '%s\n' "$repo" > "$run/repo"
 git -C "$repo" for-each-ref --format='%(refname:short)' refs/heads > "$run/branches"
 git -C "$repo" for-each-ref --format='%(objectname) %(refname)' refs/heads > "$run/tips"
+# No agent pushes to these: the base branch and the repository's default one.
+# A checkout without origin/HEAD asks the remote; no answer: both usual names.
+main_ref=$(git -C "$repo" symbolic-ref -q refs/remotes/origin/HEAD | sed 's|^refs/remotes/origin/|refs/heads/|') || main_ref=""
+[ -n "$main_ref" ] || main_ref=$(limit 20 git -C "$repo" ls-remote --symref origin HEAD 2>/dev/null </dev/null | sed -n 's/^ref: \(refs\/heads\/[^[:space:]]*\)[[:space:]]*HEAD$/\1/p') || main_ref=""
+printf '%s\n' "refs/heads/$BASE" ${main_ref:-refs/heads/main refs/heads/master} | sort -u > "$run/protected"
 
 # Share the cores between the agents' test runners, as `cca` does.
 cores=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)

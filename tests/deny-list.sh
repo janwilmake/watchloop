@@ -113,6 +113,11 @@ for t in ats_write crm_write search_write tasks_write drafts create_agent update
 done
 check "servers says production is read only" grep -qx 'read  hyre-direct' \
   <<<"$(cd "$T/repo" && env LO_REPO="$T/repo" bash "$T/skill/lo-research.sh" servers)"
+cmd_denied() { local r; while IFS= read -r r; do case "$r" in Bash\(*) r=${r#Bash(}; r=${r%)}; [[ "$1" == $r ]] && return 0 ;; esac; done < <(tr ',' '\n' <<<"$D"); return 1; }
+for c in 'gh pr merge 7 --merge' 'gh pr merge' 'gh pr -R o/r merge 7' 'gh -R o/r pr merge 7' 'gh stack merge 7 --yes' 'gh api -X PUT repos/o/r/pulls/7/merge' 'gh api graphql -f query=mutation{mergePullRequest(x)}' 'scripts/set-merge-order.sh 7 me' "$T/skill/lo-merge.sh run 7"; do
+  check "a coding agent cannot run: $c" cmd_denied "$c"; done
+for c in 'gh pr view 7 --json mergeable,mergeStateStatus' 'grep -rn "gh pr merge" .' 'cat scripts/set-merge-order.sh' 'gh pr -R o/r view 7 --json mergeable' 'git merge origin/dev' 'gh pr list --state merged' 'gh api repos/o/r/pulls/7/comments'; do
+  check "but it can run: $c" not cmd_denied "$c"; done
 check "agent-codemode, which calls every server from a shell, is denied" grep -qF 'Bash(*agent-codemode*)' <<<"$D"
 check "a whole server is denied under its own spelling" grep -q 'mcp__claude_ai_Open_Polsia__\*' <<<"$D"
 check "no server is denied under a spelling the host does not have" not grep -qi 'mcp__claude_ai_Fastmail__\*' <<<"$(tr , '\n' <<<"$D" | grep -v 'mcp__claude_ai_fastmail__')"

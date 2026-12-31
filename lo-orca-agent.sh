@@ -53,15 +53,18 @@ esac
 # hooks and the allowlist go into one file.
 # On a named account the session checks its own login before each prompt, and a
 # turn that ends on a limit or a dead login is reported.
-inside='[]' failed='[]'
+inside='[]' failed='[]' merge='[]'
+# A coding agent does not merge. Its deny list stops the plain forms; this reads
+# the command. One on an allowlist has nothing else to merge with.
+[ "$mode" != deny ] || merge=$(hook "$(printf '%q guard agent || exit 2' "$here/lo-merge.sh")")
 if [ -n "${account:-}" ]; then
   inside=$(hook "$(printf '%q inside %q %q || exit 2' "$here/lo-account.sh" "$account" "$run")")
   failed=$(hook "$(printf '%q failed %q' "$here/lo-account.sh" "$account")")
 fi
 jq -n --argjson a "$base" --argjson s "$(hook "$(printf 'touch %q' "$TURN")")" \
   --argjson e "$(hook "$(printf 'touch %q; rm -f %q' "$MARK" "$TURN")")" \
-  --argjson i "$inside" --argjson f "$failed" '
-  {UserPromptSubmit: ($i + $s), PreToolUse: $s, Stop: $e, StopFailure: ($f + $e)} as $h
+  --argjson i "$inside" --argjson f "$failed" --argjson m "$merge" '
+  {UserPromptSubmit: ($i + $s), PreToolUse: ($s + $m), Stop: $e, StopFailure: ($f + $e)} as $h
   | $a | reduce ($h | keys[]) as $k (.; .hooks[$k] = ((.hooks[$k] // []) + $h[$k]))' > "$run/settings.json" \
   && [ -s "$run/settings.json" ] || refuse "no settings file"
 args+=(--settings "$run/settings.json")

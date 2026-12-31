@@ -1808,6 +1808,7 @@ forbid_names_from:
   - lo-account.sh
   - lo-allowlist.sh
   - lo-log.sh
+  - lo-merge-guard.py
   - lo-merge.sh
   - lo-orca-agent.sh
   - lo-orca-git-hook.sh

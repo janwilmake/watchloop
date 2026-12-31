@@ -6,8 +6,13 @@ ONE=00000000-0000-0000-0000-000000000001 TWO=00000000-0000-0000-0000-00000000000
 export LO_ACCOUNTS=$R/accounts.json LO_DPA_HOME=$R/dpa AGENT_CODEMODE=$T/bin/ac TICKET=$T/ticket PRV=$T/pr
 mkdir -p "$LO_DPA_HOME/bin"
 cat > "$T/bin/ac" <<'SH'
-#!/bin/sh
-# $TICKET.<id> is one ticket, $TICKET every other.
+#!/bin/bash
+# call <server> <tool> --json <args>: Slack's search and thread, else a ticket:
+# $TICKET.<id>, or $TICKET for every other.
+case "$3" in
+  slack_search*) jq -Rsc '{results: .}' < "$TICKET.slack"; exit ;;
+  slack_read_thread) jq -Rsc '{messages: .}' < "$TICKET.thread"; exit ;;
+esac
 id=$(printf '%s' "$*" | grep -oE 'ENG-[0-9]+' | head -1)
 f=$TICKET; [ ! -s "$TICKET.$id" ] || f=$TICKET.$id
 [ -s "$f" ] && cat "$f"
@@ -22,6 +27,8 @@ case "$1 $2" in
   "pr view") f=$PRV; [ -s "$PRV.$3" ] && f=$PRV.$3; [ -s "$f" ] || exit 1; out < "$f" ;;
   "repo view") echo '{"defaultBranchRef":{"name":"main"},"nameWithOwner":"o/r"}' | out ;;
   "pr merge") echo merged ;;
+  "api user") echo loop ;;
+  "api repos"*) cat "$PRV.red" 2>/dev/null || echo 0 ;;
 esac
 SH
 cat > "$LO_DPA_HOME/bin/guard-dpa-organizations.sh" <<'SH'
