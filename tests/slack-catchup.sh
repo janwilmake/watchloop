@@ -10,8 +10,14 @@ cat > "$T/bin/fake-ac" <<'SH'
 #!/bin/bash
 # call <server> <tool> --json <args> --text
 printf '%s %s\n' "$3" "$5" >> "$AC_CALLS"
-[ "$3" = slack_search_public_and_private ] || { echo '{}'; exit 0; }
+case "$3" in
+  slack_read_thread) jq -nc --arg t "$(cat "$FIX/thread" 2>/dev/null)" '{messages: $t}'; exit ;;
+  slack_search_public_and_private) ;;
+  *) echo '{}'; exit 0 ;;
+esac
 page=$(printf '%s' "$5" | jq -r '.cursor // "p1"')
+# A search from the end moment on has pages of its own, when a test made them.
+[ ! -s "$FIX/slack-new-$page.json" ] || [ "$(printf '%s' "$5" | jq -r '.after // "0"')" -lt "$(cat "$FIX/new-from")" ] || page=new-$page
 cat "$FIX/slack-$page.json" 2>/dev/null
 SH
 chmod +x "$T/bin/fake-ac"
@@ -32,8 +38,11 @@ new_home() {
   jq -nc '{since: "1791876775.000000", self: "ULOOP", channels: {C1: "1798021891.000100"},
            threads: [{channel: "C1", ts: "1798000000.000100", status: "answered", handled: "1798000000.000100"}],
            pending_prod_orders: [1]}' > "$W/T-slack.json"
-  : > "$AC_CALLS"
+  : > "$AC_CALLS"; guard_hook
 }
+# guard_hook [matcher] [command]: the merge guard in the settings of the session
+guard_hook() { jq -nc --arg m "${1:-Bash|mcp__.*}" --arg c "${2:-$skill/lo-merge.sh guard}" \
+  '{hooks: {PreToolUse: [{matcher: $m, hooks: [{type: "command", command: $c}]}]}}' > "$HOME/.claude/settings.json"; }
 cu() { OUT=$(env LO_PREFIX=T LO_SLACK=1 LO_SLACK_CATCHUP_SINCE=2026-12-23T11:27:00Z AGENT_CODEMODE="$T/bin/fake-ac" \
          ${CU_ENV:-} bash "$skill/lo-slack-catchup.sh" "$@" 2>&1); }
 is() { printf '%s' "$OUT" | jq -e "$1" >/dev/null; }
@@ -108,6 +117,40 @@ again 58000 40; check "and then again" on SLACK-CATCHUP '.left == 1'
 cu done C1
 gate LO_SLACK_CATCHUP_SINCE=2026-12-23T11:27:00Z
 check "finished: the gate is quiet" test -z "$(line SLACK-CATCHUP)"
+
+# A reply that came right before the first run, in an older thread nobody
+# watches: the search finds it, and the first watch shows it.
+SINCE=LO_SLACK_CATCHUP_SINCE=2026-12-23T11:27:00Z
+new_home; msg $((S+10)).000100 C1 U1 | page p1 "$END"; gate $SINCE
+U=$(jq .until "$W/T-slack-catchup.json"); echo "$U" > "$FIX/new-from"; echo "a reply" > "$FIX/thread"
+{ msg $((U+60)).000100 C1 U2 1790000000.000100; msg $((U+61)).000100 C1 ULOOP 1790000001.000100; msg $((U+62)).000100 C1 U00 1790000002.000100
+  msg $((U+63)).000100 C9 U2 1790000003.000100; } | page new-p1 'For the next page of results use cursor `new-p2`'
+msg $((U+64)).000100 D1 U2 | page new-p2 "$END"
+gate $SINCE; check "right after the first run the search is not complete yet" eval '! line SLACK | grep -q 1790000000'
+jq '.until -= 300' "$W/T-slack-catchup.json" > "$T/s" && cp "$T/s" "$W/T-slack-catchup.json"; echo $((U-300)) > "$FIX/new-from"
+KEEP=$(cat "$W/T-slack-catchup.json"); GATE_ARG=--peek gate $SINCE; check "a peek takes nothing over" test "$(cat "$W/T-slack-catchup.json")" = "$KEEP"
+: > "$FIX/slack-new-p2.json"; gate $SINCE; check "a search that fails is tried again" state '.taken != true'
+msg $((U+64)).000100 D1 U2 | page new-p2 "$END"
+gate $SINCE; check "then every newer message of a person is shown, its thread too" on SLACK 'map([.channel, .thread]) | index([["C1", "1790000000.000100"]])'
+check "and only those: no own, no bot, no channel it does not watch" on SLACK 'map(.thread // empty) | map(select(startswith("17900000"))) == ["1790000000.000100"]'
+GATE_ARG=--slack-ack gate $SINCE
+gate $SINCE; check "and is shown once" eval '! line SLACK | grep -q 1790000000'
+unlink "$FIX/slack-new-p1.json"; unlink "$FIX/slack-new-p2.json"
+
+# Without the hook only words keep the loop from posting: no Slack at all.
+off() { check "$1" eval 'grep -q "^SLACK-ERROR: .*lo-merge.sh guard" <<<"$OUT" && [ "$(grep -c "^SLACK" <<<"$OUT")" = 1 ] && ! grep -q slack_ "$AC_CALLS"'; }
+new_home; unlink "$HOME/.claude/settings.json"; gate $SINCE; off "no settings: no Slack work, and one error"
+GATE_ARG=--peek gate $SINCE;                                   off "also on a peek"
+guard_hook Bash; gate $SINCE;                         off "a hook that does not see the Slack tools"
+guard_hook 'mcp__.*'; gate $SINCE;                    off "or not the shell"
+guard_hook '.*' "$skill/lo-merge.sh guard agent"; gate $SINCE; off "the hook of a coding agent"
+guard_hook '.*' "/nowhere/lo-merge.sh guard"; gate $SINCE; off "a script that is not there"
+guard_hook; jq '.disableAllHooks = true' "$HOME/.claude/settings.json" > "$T/s"; cp "$T/s" "$HOME/.claude/settings.json"; gate $SINCE; off "hooks that are switched off"
+echo '{' > "$HOME/.claude/settings.json"; gate $SINCE; off "settings that cannot be read"
+gate $SINCE LO_SLACK_POST=1; check "a loop that may post needs no hook" eval '! grep -q SLACK-ERROR <<<"$OUT" && grep -q slack_ "$AC_CALLS"'
+mkdir -p "$T/conf"; guard_hook '*'; mv "$HOME/.claude/settings.json" "$T/conf/"; gate $SINCE CLAUDE_CONFIG_DIR="$T/conf"; check "the settings are those of the session's own folder" eval '! grep -q SLACK-ERROR <<<"$OUT" && grep -q slack_ "$AC_CALLS"'
+gate LO_SLACK=0; check "Slack off: no error" eval '! grep -q SLACK-ERROR <<<"$OUT"'
+
 # --- reading and posting are two settings ---
 D=/tmp/lo-research-$(id -u)/test-$$; mkdir -p "$D"; echo hello > "$D/a.md"; : > "$AC_CALLS"
 rep() { OUT=$(env LO_REPO="$T" AGENT_CODEMODE="$T/bin/fake-ac" "$@" bash "$skill/lo-research.sh" reply C012345678 1791729000.000200 "$D" a.md 2>&1); }

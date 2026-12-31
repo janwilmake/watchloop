@@ -54,7 +54,8 @@ it still replies in the thread with one line and a link.
 reaction, no draft. Do the rest of the work, and put what you would have
 answered in the tick's report, with the thread's link. `lo-research.sh reply`
 posts nothing then, and the hook of `lo-merge.sh guard` refuses the tick's own
-Slack writes when the user installed it.
+Slack writes. Without that hook in the settings of the session the gate reads no
+Slack at all and prints `SLACK-ERROR: …`: tell the user, and do the other work.
 
 **Catch up once.** A `SLACK-CATCHUP` line means the loop was off for a while
 (`LO_SLACK_CATCHUP_SINCE`) and people wrote meanwhile. `next` names the
@@ -83,6 +84,10 @@ here:
   agent any more, whatever its slot says.
 - Then take it off: `lo-slack-catchup.sh done <channel>[/<thread ts>] …`. A
   conversation that needs an agent while no slot is free stays on the list.
+
+A few minutes after the first run the gate searches once for what people wrote
+after `until`, and puts each of those conversations on the `SLACK` line. A reply
+in an old thread that nobody watched is there too.
 
 When nothing is left, the script moves the values of `SLACK_CACHE` that are older
 to `until`, and the line is gone for good. An `error` in the line means the list
