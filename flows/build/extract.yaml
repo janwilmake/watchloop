@@ -1792,10 +1792,13 @@ forbid_names_from:
   - hero.svg
   - lo-allowlist.sh
   - lo-log.sh
+  - lo-orca-agent.sh
+  - lo-orca-spawn.sh
   - lo-problem.sh
   - lo-prod-read.cjs
   - lo-research.sh
   - lo-schedule.sh
+  - lo-slack-catchup.sh
   - lo-spawn.sh
   - lo-usage.sh
   - lo-weekly.sh

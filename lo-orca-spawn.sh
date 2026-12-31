@@ -69,7 +69,8 @@ unsafe() {
 # forget <run>: drop its state, once its worktree is gone.
 forget() {
   local f
-  for f in "$1"/*; do [ ! -f "$f" ] || unlink "$f"; done
+  # The marks in /tmp are left only by an agent that was killed.
+  for f in "$1"/* "/tmp/lo-orca-$(id -u)-$(basename "$1")".{stop,turn}; do [ ! -f "$f" ] || unlink "$f"; done
   rmdir "$1/claimed" 2>/dev/null || true
   rmdir "$1" 2>/dev/null || true
 }
