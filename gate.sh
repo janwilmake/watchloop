@@ -249,7 +249,7 @@ FSTATE=~/.claude/watchloop/gate-feedback-state
 # when the model last saw the line. It wakes for it again at once after
 # progress, else this many seconds later.
 SLACK_CATCHUP_SHOWN=~/.claude/watchloop/gate-slack-catchup-shown
-SLACK_CATCHUP_REWAKE=1800
+SLACK_CATCHUP_REWAKE=1800   # doubles with every wake that took nothing off, up to 16 hours
 SLACK_ERR=""
 SLACK_SIGS='{}'
 SLACK_NEWKEYS='[]'   # thread keys the auto-watch added or dropped on this read
@@ -639,6 +639,13 @@ if [ -x "$SELF/lo-account.sh" ] && ! wrong=$("$SELF/lo-account.sh" orchestrator 
   echo "WRONG-ACCOUNT: ${wrong#lo-account: }"; exit 3
 fi
 
+# The sessions that run the loop, for the merge hook (`lo-merge.sh guard`).
+if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+  mkdir -p ~/.claude/watchloop
+  me=$(printf '%s' "$CLAUDE_CODE_SESSION_ID" | tr 'A-Z' 'a-z'); f=~/.claude/watchloop/loop-sessions
+  grep -qxF -- "$me" "$f" 2>/dev/null || echo "$me" >> "$f"
+fi
+
 MODE=once
 PEEK=0
 [ "$1" = "--peek" ] && PEEK=1
@@ -956,10 +963,11 @@ slack_check() {
   if [ "$SLACK_ON" = 1 ] && [ -n "${LO_SLACK_CATCHUP_SINCE:-}" ]; then
     catchup=$("$SELF/lo-slack-catchup.sh" line $([ "$PEEK" = 1 ] && echo --peek) 2>/dev/null) \
       || catchup='{"error":"lo-slack-catchup.sh failed"}'
-    local shown; shown=$(cat "$SLACK_CATCHUP_SHOWN" 2>/dev/null)
+    local shown times rewake; read -r shown times 2>/dev/null < "$SLACK_CATCHUP_SHOWN"
+    rewake=$(( SLACK_CATCHUP_REWAKE << (${times:-0} > 1 ? (${times:-0} > 6 ? 5 : times - 1) : 0) ))
     # A list that is still being read, without an error, is not work yet.
     [ -n "$catchup" ] && printf '%s' "$catchup" | jq -e '.listed or .error' >/dev/null \
-      && [ $(( $(date +%s) - ${shown:-0} )) -ge "$SLACK_CATCHUP_REWAKE" ] \
+      && [ $(( $(date +%s) - ${shown:-0} )) -ge "$rewake" ] \
       && catchup_due=yes
   fi
 }
@@ -967,7 +975,12 @@ slack_check() {
 catchup_line() {
   [ -n "$catchup" ] || return 0
   echo "SLACK-CATCHUP: $catchup"
-  [ "$PEEK" = 1 ] || date +%s > "$SLACK_CATCHUP_SHOWN"
+  local shown times
+  [ "$PEEK" = 1 ] && return 0
+  read -r shown times 2>/dev/null < "$SLACK_CATCHUP_SHOWN"
+  # Shown beside other work counts too, but only once per wait.
+  [ "$catchup_due" = yes ] || [ -z "${shown:-}" ] || [ "$shown" = 0 ] || return 0
+  echo "$(date +%s) $(( ${times:-0} + 1 ))" > "$SLACK_CATCHUP_SHOWN"
 }
 
 # --- agents that left nothing behind ---

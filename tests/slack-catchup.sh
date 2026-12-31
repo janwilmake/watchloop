@@ -76,6 +76,16 @@ cu line; check "a failed page: an error, not a full list" is '(.listed | not) an
 : > "$AC_CALLS"; cu line
 check "the next run goes on from the newest message" grep -q "\"after\":\"$((S+50))\"" "$AC_CALLS"
 check "and lists nothing twice" is '.listed and [.next[].n] == [1, 1, 1]'
+# A list that is not complete shows no conversation, and none comes off.
+new_home; : > "$FIX/slack-p2.json"; msg $((S+10)).000100 C1 U1 | page p1 'For the next page of results use cursor `p2`'; cu line
+check "not complete: no conversation is shown" is '(has("next") | not) and .left == 1'
+cu done C1; check "and none can be taken off" eval 'state ".done == []" && printf "%s" "$OUT" | grep -q "not complete"'
+# A message that started a thread is part of that thread.
+new_home; { msg $((S+10)).000100 C1 U1; msg $((S+20)).000100 C1 U1 $((S+10)).000100; msg $((S+30)).000100 C1 U2; } | page p1 "$END"; cu line
+check "a message and its replies are one conversation" is "[.next[] | [.thread, .n]] == [[\"$((S+10)).000100\", 2], [null, 1]]"
+cu old $((S+10)).000100; r=$?; cu done C1 C1/$((S+10)).000100
+check "after the end, a message from before it is still old" eval '[ "$r" = 0 ] && cu old $((S+10)).000100'
+check "a new one is not" eval '! cu old $(( $(date +%s) + 60 )).000100'
 new_home; echo '' | page p1 "$END"; cu line
 check "nothing missed: finished at once" test -z "$OUT"
 check "nothing missed: state says so" state '.finished'
@@ -86,9 +96,14 @@ new_home; msg $((S+10)).000100 C1 U1 | page p1 "$END"
 gate; check "no setting: no line" test -z "$(line SLACK-CATCHUP)"
 gate LO_SLACK_CATCHUP_SINCE=2026-12-23T11:27:00Z
 check "the gate prints the line" on SLACK-CATCHUP '.left == 1'
-check "and remembers that it did" test "$(cat "$W/gate-slack-catchup-shown")" -gt 0
+check "and remembers that it did" test "$(cut -d" " -f1 "$W/gate-slack-catchup-shown")" -gt 0
 gate LO_SLACK_CATCHUP_SINCE=2026-12-23T11:27:00Z
 check "shown and untouched: not work again at once" test -z "$(line SLACK-CATCHUP)"
+again() { echo "$(( $(date +%s) - $1 )) $2" > "$W/gate-slack-catchup-shown"; gate LO_SLACK_CATCHUP_SINCE=2026-12-23T11:27:00Z; }
+again 2000 1; check "half an hour later it wakes again" on SLACK-CATCHUP '.left == 1'
+again 2000 2; check "the next time only after an hour" test -z "$(line SLACK-CATCHUP)"
+again 50000 40; check "16 hours at most" test -z "$(line SLACK-CATCHUP)"
+again 58000 40; check "and then again" on SLACK-CATCHUP '.left == 1'
 cu done C1
 gate LO_SLACK_CATCHUP_SINCE=2026-12-23T11:27:00Z
 check "finished: the gate is quiet" test -z "$(line SLACK-CATCHUP)"

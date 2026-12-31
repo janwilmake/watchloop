@@ -6,6 +6,9 @@
 #                                       runs this and prints SLACK-CATCHUP.
 #   lo-slack-catchup.sh done <channel>[/<thread ts>] …
 #                                       these conversations are handled
+#   lo-slack-catchup.sh old <ts>        exit 0: a message from before the end
+#                                       moment, so an order in it is never
+#                                       carried out. This holds for good.
 #
 # LO_SLACK_CATCHUP_SINCE is the start moment, and LO_SLACK=1 must be set too.
 # The end moment is the first run. Between the two, one paged search lists
@@ -29,6 +32,15 @@ RECORD=$DIR/${PREFIX}-slack.json               # the tick's own Slack record
 CHANLIST=$DIR/gate-slack-channels              # the channels the gate watches
 SHOWN=$DIR/gate-slack-catchup-shown            # when the model last saw the line
 
+if [ "${1:-}" = old ]; then
+  [[ "${2:-}" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "usage: lo-slack-catchup.sh old <ts>" >&2; exit 2; }
+  # No state: there was no catch-up. One that cannot be read may hide an end
+  # moment, so everything counts as old then.
+  [ -s "$STATE" ] || exit 1
+  jq -e --arg t "$2" '($t | tonumber) > .until + 1' "$STATE" >/dev/null 2>&1 && exit 1
+  exit 0
+fi
+
 [ "${LO_SLACK:-0}" = 1 ] && [ -n "${LO_SLACK_CATCHUP_SINCE:-}" ] || exit 0
 mkdir -p "$DIR"
 
@@ -44,12 +56,15 @@ save() {   # save <jq filter> [jq args...]: change the state file, or stop
     && mv "$STATE.tmp" "$STATE" || fail "cannot write $STATE"
 }
 # The conversations that are left, the oldest message first. A reply belongs to
-# its thread, any other message to its channel. The loop's own messages and
+# its thread, and so does the message that started it; any other message
+# belongs to its channel. The loop's own messages and
 # channels it does not watch do not count.
 left() {
   jq -c --rawfile cl "$CHANLIST" --arg self "$(jq -r '.self // ""' "$RECORD" 2>/dev/null)" '
     ($cl | split("\n")) as $watched | .done as $done
     | [ .rows[] | select(.by != $self and (.ch as $c | $watched | index($c))) ]
+    | ([ .[] | select(.th != "") | [.ch, .th] ] | unique) as $threads
+    | map(. as $r | if .th == "" and ($threads | index([[$r.ch, $r.ts]])) then .th = .ts else . end)
     | group_by([.ch, .th])
     | map({channel: .[0].ch} + (if .[0].th == "" then {} else {thread: .[0].th} end)
           + {n: length, first: (map(.ts) | min), last: (map(.ts) | max)})
@@ -80,6 +95,8 @@ case "${1:-}" in
   done)
     shift
     [ "$known" = "$since" ] || fail "no catch-up is open"
+    # More of the same conversation can still come in, and would be lost.
+    [ "$(jq -r .listed "$STATE")" = true ] || fail "the list is not complete yet; take nothing off"
     [ $# -gt 0 ] || fail "name the conversations: done <channel>[/<thread ts>] …"
     keys=$(left | jq -c '[ .[] | .channel + (if .thread then "/" + .thread else "" end) ]')
     for k in "$@"; do
@@ -92,7 +109,7 @@ case "${1:-}" in
     echo "slack catch-up: $n conversation(s) left"
     exit 0 ;;
   line) ;;
-  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
 peek=${2:-}
@@ -145,7 +162,8 @@ if [ "$n" = 0 ] && [ "$(jq -r .listed "$STATE")" = true ]; then
   [ "$peek" = --peek ] || finish
   exit 0
 fi
-# At most 20 at a time, so one tick is not shown more than it can do.
+# At most 20 at a time, so one tick is not shown more than it can do, and none
+# before the list is complete.
 jq -c --argjson i "$items" --arg err "$err" \
-  '{since: (.since | todate), until: "\(.until).000000", listed, left: ($i | length), next: $i[:20]}
-   + (if $err == "" then {} else {error: $err} end)' "$STATE"
+  '{since: (.since | todate), until: "\(.until).000000", listed, left: ($i | length)}
+   + (if .listed then {next: $i[:20]} else {} end) + (if $err == "" then {} else {error: $err} end)' "$STATE"

@@ -79,6 +79,13 @@ When nothing is left, the script moves the values of `SLACK_CACHE` that are olde
 to `until`, and the line is gone for good. An `error` in the line means the list
 is not complete: tell the user, and take nothing for finished.
 
+**A message from before `until` stays old for good**, also when the line is gone.
+`lo-slack-catchup.sh old <ts>` exits 0 for one; ask it before you carry out any
+order to merge, to deploy or to touch production. `lo-merge.sh` asks it itself.
+The line has no `next` until the list is complete, and `done` is refused until
+then. A thread and its first message are one conversation. A line that nothing is
+taken off wakes the loop less and less often, up to 16 hours apart.
+
 For each entry on the `SLACK` line that names a thread, read that thread
 (`slack_read_thread`). For each entry that names a channel, **read its last 30
 messages without `oldest`**. A new message is one of two things:

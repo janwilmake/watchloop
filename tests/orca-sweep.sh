@@ -40,6 +40,7 @@ check "the agent's own branch works: commit" as_agent -c user.name=t -c user.ema
 check "the repository's own hook still runs" grep -q own-hook "$T/own"
 check "amend" as_agent -c user.name=t -c user.email=t@t.invalid commit -q --amend -m o2
 check "push" as_agent push -q -u origin own
+check "not to the base branch" eval '! as_agent push -q origin HEAD:dev && git_says "no agent pushes to dev"'
 check "switch away and delete" eval 'as_agent checkout -q --detach && as_agent branch -q -D own'
 echo x >> "$W/.gitignore"; check "no stash is made" not as_agent stash push -q
 check "nor dropped" eval '! as_agent stash drop -q && [ "$(git rev-parse refs/stash)" = "$stash" ]'

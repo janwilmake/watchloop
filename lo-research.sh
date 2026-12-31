@@ -95,6 +95,11 @@ DENY_ALL="WebFetch WebSearch
   mcp__*__slack_add_* mcp__*__slack_create_* mcp__*__slack_update_* mcp__*__slack_complete_file_upload
   mcp__*__slack_pin_message mcp__*__slack_unpin_message
   Bash(*agent-codemode*)"
+# A coding agent does not merge: that goes through lo-merge.sh, which the tick or
+# its merge agent runs. A script that merges is not seen here; the prompt
+# forbids it.
+DENY_MERGE=("Bash(gh pr merge*)" "Bash(gh api *pulls/*/merge*)" "Bash(gh api */merges*)" "Bash(gh api *mergePullRequest*)"
+  "Bash(gh api *enablePullRequestAutoMerge*)" "Bash(*set-merge-order.sh*)" "Bash(*lo-merge.sh*)")
 # Linear renamed its tools in 2026 (list_issues is ListIssues now) and added
 # ones that go far past a ticket: merge or approve a pull request, run an
 # automation, delete an issue, prompt another coding agent. An agent keeps
@@ -252,7 +257,7 @@ case "$mode" in
   rules) rules "$@" ;;
   deny)
     list=$(servers) || exit 1
-    { printf '%s\n' $DENY_ALL
+    { printf '%s\n' $DENY_ALL "${DENY_MERGE[@]}"
       while IFS= read -r s; do
         [ -n "$s" ] || continue
         if ! allowed "$s"; then echo "$(tool_prefix "$s")__*"

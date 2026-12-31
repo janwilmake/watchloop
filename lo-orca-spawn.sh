@@ -307,6 +307,8 @@ printf '%s' "$deny" > "$run/deny"
 printf '%s\n' "$repo" > "$run/repo"
 git -C "$repo" for-each-ref --format='%(refname:short)' refs/heads > "$run/branches"
 git -C "$repo" for-each-ref --format='%(objectname) %(refname)' refs/heads > "$run/tips"
+# No agent pushes to these: the base branch and the repository's default one.
+{ echo "refs/heads/$BASE"; git -C "$repo" symbolic-ref -q refs/remotes/origin/HEAD | sed 's|^refs/remotes/origin/|refs/heads/|' || true; } | sort -u > "$run/protected"
 
 # Share the cores between the agents' test runners, as `cca` does.
 cores=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
