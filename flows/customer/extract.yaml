@@ -563,6 +563,7 @@ forbid_names_from:
   - lo-problem.sh
   - lo-prod-read.cjs
   - lo-research.sh
+  - lo-sandbox.sh
   - lo-schedule.sh
   - lo-slack-catchup.sh
   - lo-spawn.sh

@@ -148,8 +148,8 @@ hook uses (`~/.hyre-dpa/config.json`); its name proves nothing.
 
 | kind | default account |
 | --- | --- |
-| `new`, `review`, `adopt-review`, `fix`, `rework`, `merge`, `restack`, `followups`, `merge-order` | no DPA needed |
-| `runbook`, `after-merge`, research (`2s`, `2t`, `2i`), scheduled jobs (`2r`), any other kind | DPA |
+| `new`, `review`, `adopt-review`, `fix`, `rework`, `merge`, `restack`, `followups` | no DPA needed |
+| `merge-order`, `runbook`, `after-merge`, research (`2s`, `2t`, `2i`), scheduled jobs (`2r`), any other kind | DPA |
 
 - **These go to a DPA account whatever the default says, and no reason lifts it:**
   the ticket or PR ran on one before; its text or the prompt names an
@@ -188,6 +188,20 @@ hook uses (`~/.hyre-dpa/config.json`); its name proves nothing.
   session whose folder is gone, the user adds
   `<skill>/lo-account.sh guard session || exit 2` as a `UserPromptSubmit` hook in
   the settings of each account without a DPA.
+- **An agent on an account without a DPA cannot read the shared history**, or
+  anything else outside its worktree and a list of tools, caches and logins:
+  not another worktree, `~/.claude`, Orca's data, `/tmp`, or another terminal or
+  chat through `orca`. `lo-sandbox.sh` sets this in the agent's settings: Claude
+  Code's own block for the file tools and browser uploads, and its sandbox for
+  every command, with no way out of it. When the sandbox does not start, the
+  agent does not either. `LO_SANDBOX_READ` (paths with a `:` between them) opens
+  more. What such an agent does differently: it writes temp files in `$TMPDIR`,
+  not `/tmp`; `git push -u` pushes but cannot store the upstream; a remote over SSH does not work (`~/.ssh` is closed), HTTPS does; `ps` and
+  `osascript` do not run, so it opens no Chrome window of its own and resizes
+  none. It still reads the temp folder macOS gives each user
+  (`/var/folders/…/T`), what local MCP servers read for it, and whatever its
+  logins reach on the network.
+  Only on macOS, and never for an agent on an allowlist: those are refused there.
 - **The watchloop's own session** runs on a DPA account, because the tick reads
   tickets and Slack; `orchestrator` in `accounts.json` names another choice.
 - Accounts need `LO_BACKEND=orca`. `cca` cannot set one, so it refuses.

@@ -35,6 +35,20 @@ cat > "$LO_DPA_HOME/bin/guard-dpa-organizations.sh" <<'SH'
 #!/bin/sh
 grep -q 'Marked Org' && echo '{"why":"this tool call names an organization that requires a DPA"}'; exit 0
 SH
+# An agent without a DPA starts on macOS only; the tests run on Linux too.
+cat > "$T/bin/uname" <<'SH'
+#!/bin/sh
+if [ "$*" = -s ]; then echo "${FAKE_OS:-Darwin}"; else exec /usr/bin/uname "$@"; fi
+SH
+cat > "$T/bin/getconf" <<'SH'
+#!/bin/sh
+if [ "$*" = DARWIN_USER_TEMP_DIR ]; then echo "$T/usertmp/"; else exec /usr/bin/getconf "$@"; fi
+SH
+cat > "$T/bin/sandbox-exec" <<'SH'
+#!/bin/sh
+exit "${FAKE_NO_SANDBOX:-0}"
+SH
+mkdir -p "$T/usertmp"; export T; chmod +x "$T/bin/uname" "$T/bin/getconf" "$T/bin/sandbox-exec"
 chmod +x "$T/bin/ac" "$T/bin/gh" "$LO_DPA_HOME/bin/guard-dpa-organizations.sh"
 jq -nc --arg a $ONE --arg b $TWO '{dpaClaudeOrganizationUuids: [$a, $b]}' > "$LO_DPA_HOME/config.json"
 A() { echo "$R/acc $1"; }   # a space in the path, as in Orca's

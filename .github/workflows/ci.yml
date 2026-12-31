@@ -105,9 +105,9 @@ jobs:
         run: |
           # Four at once: they wait more than they work.
           rc=0
-          printf '%s\n' orca-backend orca-sweep slack-catchup accounts account-checks account-sessions merging \
+          printf '%s\n' orca-backend orca-sweep slack-catchup accounts account-checks account-sessions merging sandbox \
             | xargs -P4 -I{} sh -c 'bash "tests/{}.sh" > "$RUNNER_TEMP/{}.log" 2>&1' || rc=1
-          cat "$RUNNER_TEMP"/{orca-backend,orca-sweep,slack-catchup,accounts,account-checks,account-sessions,merging}.log
+          cat "$RUNNER_TEMP"/{orca-backend,orca-sweep,slack-catchup,accounts,account-checks,account-sessions,merging,sandbox}.log
           exit "$rc"
       - name: The build runtime's shell scripts parse
         run: |

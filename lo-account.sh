@@ -218,7 +218,7 @@ names_org() {
 }
 
 # The default per kind of work. dpa: it reads production, customer data or
-# Slack. An unknown kind is dpa too. accounts.json "defaults" overrides one.
+# Slack, or it runs on an allowlist. An unknown kind is dpa too. accounts.json "defaults" overrides one.
 default_level() {
   local v
   v=$(jq -r --arg k "$1" '.defaults[$k] // empty' "$FILE")
@@ -227,7 +227,7 @@ default_level() {
     echo "$v"; return
   fi
   case "$1" in
-    new|review|adopt-review|fix|rework|merge|restack|followups|merge-order) echo no-dpa ;;
+    new|review|adopt-review|fix|rework|merge|restack|followups) echo no-dpa ;;
     *) echo dpa ;;
   esac
 }
