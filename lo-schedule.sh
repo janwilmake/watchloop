@@ -48,7 +48,12 @@ BASE="${LO_BASE:-dev}"
 dir="$HOME/.claude/watchloop"
 mkdir -p "$dir/schedules"
 STATE="$dir/${LO_PREFIX:-LO}-schedules.json"
-CCA="${LO_CCA:-cca}"
+# LO_BACKEND=orca: an Orca worktree and terminal in place of cca, same flags.
+case "${LO_BACKEND:-cca}" in
+  cca) CCA="${LO_CCA:-cca}" ;;
+  orca) CCA="$here/lo-orca-spawn.sh" ;;
+  *) echo "lo-schedule: LO_BACKEND is cca or orca, not '$LO_BACKEND'" >&2; exit 1 ;;
+esac
 LOCK="$dir/schedules/.lock"
 
 core() {
@@ -436,6 +441,9 @@ case "$mode" in
     [ $# -ge 1 ] || { echo "usage: lo-schedule.sh run <name> [--force] [--dry-run]" >&2; exit 1; }
     name=$1; shift
     dry=0; for a in "$@"; do [ "$a" = --dry-run ] && dry=1; done
+    if [ -n "${LO_SPAWN_ONLY:-}" ] && ! [[ "$name" =~ ^($LO_SPAWN_ONLY)$ ]]; then
+      echo "lo-schedule: LO_SPAWN_ONLY allows no agent for '$name'" >&2; exit 1
+    fi
     lock
     job=$(core prepare "$name" "$@")
     settings="$dir/schedules/${LO_PREFIX:-LO}-$name.settings.json"
@@ -463,11 +471,11 @@ case "$mode" in
       --argjson f "$(jq .forced <<<"$job")" \
       '{slot: $s, sid: $sid, dispatched: $t, forced: $f, status: "dispatched", agent: null, note: null, finished: null}')"
     "$here/lo-usage.sh" tag "$sid" - --kind 2r >/dev/null 2>&1 || true
-    if ! out=$(cd "$REPO" && "$CCA" "$(jq -r .prompt <<<"$job")" --non-interactive \
+    if ! out=$(cd "$REPO" && LO_SPAWN_LABEL="$name" "$CCA" "$(jq -r .prompt <<<"$job")" --non-interactive \
                  --allowlist "$settings" --model "$(jq -r .model <<<"$job")" --session-id "$sid" 2>&1); then
       # Nothing started, so the run is not spent: put the old entry back.
       core record "$name" "$before"
-      echo "lo-schedule: cca failed for $name: $out" >&2
+      echo "lo-schedule: ${CCA##*/} failed for $name: $out" >&2
       exit 1
     fi
     agent=$(printf '%s' "$out" | grep -oE '^agent-[0-9]+' | head -1)

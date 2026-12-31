@@ -49,6 +49,36 @@ it still replies in the thread with one line and a link.
   agent holds it, in `slot`), `answered`, or `closed`. Close a thread after 14
   days without a reply. The gate watches every thread that is not `closed`.
 
+**Catch up once.** A `SLACK-CATCHUP` line means the loop was off for a while
+(`LO_SLACK_CATCHUP_SINCE`) and people wrote meanwhile. `next` names the
+conversations, the oldest first: a channel, or a thread in it, with the number
+of messages from people (`n`) and the `ts` of the `first` and `last`. Do this
+before the `SLACK` line. **As long as the line shows, a message with a `ts` up to
+`until` is old**, also when the `SLACK` line leads to it, and is handled only
+here:
+
+- Read the thread whole, or the channel from `first` to `last` (`oldest` and
+  `latest`, every page), and what came after it.
+- **Someone answered it, or it is settled** (done, withdrawn, overtaken by a
+  merged PR or a closed ticket): no reply and no 👀.
+- **An old order to merge, to deploy, or to touch production is never carried
+  out**, whoever wrote it, and neither is an entry of `pending_prod_orders` that
+  is as old. Write it to `~/.claude/watchloop/<PREFIX>-catchup-orders.md`: who, when,
+  the permalink, the words, and what it would do now; an entry of
+  `pending_prod_orders` moves there. List them in the tick's
+  report for the session's user to confirm, and do not reply. Only a new message
+  counts: from the session's user here, or from a person who may give that order.
+- **Anything else that is still open** follows the rules below, as a new
+  message would.
+- A thread that `SLACK_CACHE` calls `researching` from before `until` has no
+  agent any more, whatever its slot says.
+- Then take it off: `lo-slack-catchup.sh done <channel>[/<thread ts>] …`. A
+  conversation that needs an agent while no slot is free stays on the list.
+
+When nothing is left, the script moves the values of `SLACK_CACHE` that are older
+to `until`, and the line is gone for good. An `error` in the line means the list
+is not complete: tell the user, and take nothing for finished.
+
 For each entry on the `SLACK` line that names a thread, read that thread
 (`slack_read_thread`). For each entry that names a channel, **read its last 30
 messages without `oldest`**. A new message is one of two things:

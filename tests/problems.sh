@@ -47,6 +47,10 @@ check "grouped: outside the window, nothing" eval '[ -z "$(bash "$skill/lo-probl
 check "a report can ping nobody in Slack: < and > are neutralised" \
   jqs '.[-1].text == "ping ‹!channel› and ‹@U123ABC›"' "$store"
 
+# An Orca agent works outside ~/.claude/agents: its wrapper names the slot.
+: > "$store"; (cd "$T" && LO_SLOT=5 HOME=$H bash "$skill/lo-problem.sh" tool "from a worktree" >/dev/null)
+check "LO_SLOT names the slot of an agent in Orca" jqs '.[-1].slot == 5' "$store"
+
 # --- the gate: agents that left nothing ---
 # spawn <slot> <record> [old]: a spawn record in the HOME the next run_gate takes.
 spawn() {
@@ -100,6 +104,12 @@ run_gate
 check "a live lock, a session silent past LO_HUNG_MIN: hung" reported 'length == 1 and .[0].kind == "hung" and .[0].pr == 7'
 KEEP_STATE=1 run_gate
 check "hung is recorded once per spawn" reported 'length == 1'
+# The same for an agent in Orca, whose account writes under another folder.
+o="$HOME/.claude/launchers/orca/agent-1-x" c="$T/other config"; mkdir -p "$o" "$c/projects/p"
+printf 'slot=1\nconfig=%q\n' "$c" > "$o/env"; : > "$c/projects/p/sid-orca.jsonl"
+printf '%s\n' "7 review sid-orca $old" > "$HOME/.claude/watchloop/spawned/1"; touch -t 202001010000 "$c/projects/p/sid-orca.jsonl"
+: > "$(gstore)"; KEEP_STATE=1 run_gate; check "hung, under another config folder" reported 'length == 1 and .[0].kind == "hung"'
+: > "$o/env"
 touch "$HOME/.claude/projects/p/sid-hung.jsonl"
 spawn_live() { printf '%s\n' "7 review sid-hung $old" > "$HOME/.claude/watchloop/spawned/1"; }
 : > "$(gstore)"; spawn_live; KEEP_STATE=1 run_gate

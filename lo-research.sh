@@ -44,7 +44,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 [ -f "$here/.env" ] && set -a && . "$here/.env" && set +a
 REPO="${LO_REPO:-$PWD}"
 BASE="${LO_BASE:-dev}"
-CCA="${LO_CCA:-cca}"
+# LO_BACKEND=orca: an Orca worktree and terminal in place of cca, same flags.
+case "${LO_BACKEND:-cca}" in
+  cca) CCA="${LO_CCA:-cca}" ;;
+  orca) CCA="$here/lo-orca-spawn.sh" ;;
+  *) echo "lo-research: LO_BACKEND is cca or orca, not '$LO_BACKEND'" >&2; exit 1 ;;
+esac
 CLAUDE="${LO_CLAUDE:-claude}"
 AC="${AGENT_CODEMODE:-$(command -v agent-codemode 2>/dev/null || echo "$HOME/.local/node/bin/agent-codemode")}"
 # A fixed place, not $TMPDIR: the agent's shell can have a TMPDIR of its own,
@@ -59,7 +64,10 @@ HYRE_READ="hyre_recruitment_dashboard find_contact find_conversation crm_read at
 LINEAR_READ="get_issue list_issues list_comments list_projects get_project list_documents
   get_document list_issue_labels list_issue_statuses get_issue_status list_teams get_team
   list_users get_user list_cycles list_milestones get_milestone get_attachment extract_images
-  search_documentation"
+  search_documentation
+  RetrieveEntities SearchEntities DescribeEntityTypes ListIssues QueryIssueActivity ListIssueLabels
+  ListProjects ListProjectUpdates QueryProjectActivity ListDocuments ListTeams ListTeamMembers
+  ListUsers GetCurrentUser ListCycles ExtractImages ViewImage ReadFile SearchDocumentation ReadSkillGuide"
 SLACK_READ="slack_read_thread slack_read_channel slack_search_public slack_search_public_and_private
   slack_search_users slack_search_channels slack_read_user_profile slack_read_file
   slack_read_canvas slack_get_reactions"
@@ -84,7 +92,23 @@ DENY_ALL="WebFetch WebSearch
   mcp__*__web mcp__*__linkedin_posts mcp__*__draft_queue mcp__*__submit_mcp_feedback
   mcp__*__createNotifier mcp__*__updateNotifier
   mcp__*__slack_add_* mcp__*__slack_create_* mcp__*__slack_update_* mcp__*__slack_complete_file_upload
+  mcp__*__slack_pin_message mcp__*__slack_unpin_message
   Bash(*agent-codemode*)"
+# Linear renamed its tools in 2026 (list_issues is ListIssues now) and added
+# ones that go far past a ticket: merge or approve a pull request, run an
+# automation, delete an issue, prompt another coding agent. An agent keeps
+# what a ticket needs: every read, CreateIssue, UpdateIssue and the uploads. A
+# rule matches the names Claude Code lists, so the old names stay beside the new.
+DENY_ALL+=" $(printf 'mcp__*__%s ' 'Add*' 'Bulk*' 'Delete*' 'Edit*' 'Enable*' 'Merge*' 'Pin*' 'Post*' \
+  'Prompt*' 'Remove*' 'Rerun*' 'Resolve*' 'Restore*' 'Retire*' 'Retry*' 'Run*' 'Save*' 'Set*' 'Share*' \
+  'Stop*' 'Submit*' 'Upsert*' CreateAutomation 'CreateDocument*' 'CreateInitiative*' CreateIssueLabel \
+  CreateIssueTemplate CreateIssueView 'CreateProject*' 'CreateTeam*' CreateUserSkill 'CreateWorkspace*' \
+  UpdateAutomation UpdateCycle 'UpdateDocument*' UpdateInboxNotification 'UpdateInitiative*' UpdateIssueLabel \
+  UpdateIssueTemplate UpdateIssueView 'UpdateProject*' 'UpdatePullRequest*' UpdateRiskAssessment 'UpdateTeam*' \
+  UpdateUserSkill 'UpdateWorkspace*' save_comment)"
+# Axiom is production's monitoring: an agent queries it and changes nothing.
+DENY_ALL+=" $(printf 'mcp__*__%s ' createDashboard createDataset createMonitor 'delete*' 'manage*' \
+  replaceDashboard setLabels updateDashboardChart updateMonitor prepareApiToken)"
 # The MCP servers a coding agent keeps. It loses every other server this host
 # has, under that server's real name (`deny` reads them), so a server added
 # later is denied until it is named here: a list of servers stays right where
@@ -150,7 +174,13 @@ rules() {
 # no server (a changed output format would read as none), the last list serves;
 # with none at all, nothing is spawned.
 servers() {
-  local cache="$HOME/.claude/watchloop/mcp-servers" out names to
+  local cache="$HOME/.claude/watchloop/mcp-servers" account="$HOME/.claude.json" out names to
+  # An Orca agent runs on the config folder of the session that spawns it, one
+  # per Claude account, so each folder has a list of its own.
+  if [ "${LO_BACKEND:-cca}" = orca ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+    cache="$cache-$(printf '%s' "$CLAUDE_CONFIG_DIR" | cksum | cut -d' ' -f1)"
+    account="$CLAUDE_CONFIG_DIR/.claude.json"
+  fi
   if [ -n "$(find "$cache" -mmin -"${LO_MCP_TTL:-10}" -size +0 2>/dev/null)" ]; then cat "$cache"; return; fi
   to=$(command -v timeout || true)
   # "<name>: <url or command> - <status>"; a plugin's name holds colons, but no ": ".
@@ -162,7 +192,7 @@ servers() {
     # and a session may get that connector in its place, so every connector
     # this account ever connected is added.
     { printf '%s\n' "$names"
-      jq -r '.claudeAiMcpEverConnected // [] | .[]' "$HOME/.claude.json" 2>/dev/null || true
+      jq -r '.claudeAiMcpEverConnected // [] | .[]' "$account" 2>/dev/null || true
     } | awk '!seen[$0]++' > "$cache.$$"
     mv "$cache.$$" "$cache"
   elif [ -s "$cache" ]; then
@@ -297,6 +327,9 @@ case "$mode" in
     done
     id_ok "$ch" && ts_ok "$ts" || { echo "lo-research: run needs --channel and --thread" >&2; exit 1; }
     case "$kind" in 2s|2t|2i) ;; *) echo "lo-research: --kind is 2s, 2t or 2i" >&2; exit 1 ;; esac
+    if [ -n "${LO_SPAWN_ONLY:-}" ] && ! [[ "slack-$kind" =~ ^($LO_SPAWN_ONLY)$ ]]; then
+      echo "lo-research: LO_SPAWN_ONLY allows no agent for 'slack-$kind'" >&2; exit 1
+    fi
     body=$(if [ -n "$pfile" ]; then cat "$pfile"; else cat; fi)
     [ -n "$body" ] || { echo "lo-research: empty prompt" >&2; exit 1; }
     mkdir -p "$RUNS"; chmod 700 "$RUNS"
@@ -343,6 +376,6 @@ $("$here/lo-usage.sh" brief "$kind")"
     grep -q UserPromptSubmit "$(command -v "$CCA")" 2>/dev/null \
       || { echo "lo-research: $CCA ends a session in the middle of a turn; update multiclaude" >&2; exit 1; }
     "$here/lo-usage.sh" tag "$sid" - --kind "$kind" >/dev/null 2>&1 || true
-    (cd "$REPO" && "$CCA" "$prompt" --non-interactive --allowlist "$settings" --model opus --effort "$effort" --session-id "$sid") ;;
+    (cd "$REPO" && LO_SPAWN_LABEL="slack-$kind" "$CCA" "$prompt" --non-interactive --allowlist "$settings" --model opus --effort "$effort" --session-id "$sid") ;;
   *) sed -n '2,26p' "$0" >&2; exit 1 ;;
 esac

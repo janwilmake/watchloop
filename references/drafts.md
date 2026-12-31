@@ -27,7 +27,7 @@ promoted. Restack when the stack is otherwise finished, not after each fix pass.
 For each PR on the `REGATE` line:
 
 1. **Skip it if a live agent holds its branch** — `~/.claude/agents/agent-N.lock`
-   plus `git -C ~/.claude/agents/agent-N branch --show-current`.
+   plus `git -C "$(gate.sh --slot-dir N)" branch --show-current`.
 2. `gh pr ready --undo <PR#>`.
 3. Record it in `WORK_CACHE` as `needs-mergeable`.
 4. **With a slot, dispatch the fix now.** Steps 1–3 need none. The agent logs a

@@ -261,10 +261,15 @@ LO_TIER2="Fallback Assignee"   # display name
 LO_ALLOW_UNASSIGNED="0"        # 1 = also take unassigned tickets (default off)
 LO_ALLOW_BACKLOG="0"           # 1 = fall to Backlog when Todo is empty (default off)
 LO_OWNER=""                    # this instance's tag; required if two share a repo
+LO_BACKEND="cca"               # or "orca": agents run in Orca worktrees and terminals
 LO_RAM_PER_AGENT="2.5"         # GB per agent (claude + vite + chrome)
 LO_MAX_AGENTS="0"              # ceiling on concurrent agents; 0 = unlimited
 LO_FEEDBACK_SINCE="2026-08-18T17:00:00Z"   # the day you installed this
 ```
+
+With `LO_BACKEND=orca` each agent gets an Orca worktree and an Orca terminal
+instead of a `cca` slot folder, with the same limits. The setup and the
+differences are in `references/spawning.md`, "Agents in Orca".
 
 `LO_RAM_PER_AGENT` is the one people get wrong: it is a divisor, not a threshold.
 Every tick spawns `free memory / LO_RAM_PER_AGENT` agents — all of them, not one,

@@ -44,6 +44,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -185,8 +186,10 @@ class Case:
                 "head": {"sha": pr["headRefOid"], "ref": pr["headRefName"], "repo": {"full_name": head_repo}},
                 "base": {"ref": pr["baseRefName"], "repo": {"full_name": REPO}}}
         comments, reviews, lines = rest_of(pr, user, assoc)
+        # The comment poll reads the PRs of the last 14 days, so this one is always of today.
+        today = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         prs = [{"number": pr["number"], "isDraft": is_draft, "isCrossRepository": pr["isCrossRepository"],
-                "state": pr["state"], "body": pr["body"], "updatedAt": "2026-12-01T00:00:00Z"}]
+                "state": pr["state"], "body": pr["body"], "updatedAt": today}]
         for name, data in (("pull", pull), ("comments", comments), ("reviews", reviews), ("prs", prs),
                            ("line-comments", lines)):
             with open(os.path.join(self.dir, name + ".json"), "w", encoding="utf-8") as f:

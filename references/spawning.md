@@ -62,7 +62,7 @@ marker named after a ticket id breaks the gate): `~/.claude/watchloop/dispatched
 holds the slot `cca` took. The gate holds the PR while that slot's lock lives,
 then empties the marker itself (an empty marker holds nothing) — no cleanup. A marker outlives its agent's work
 when the slot is reused, so before typing into a running agent's screen, check
-its clone's branch (`git -C ~/.claude/agents/agent-N branch --show-current`).
+its clone's branch (`git -C "$(gate.sh --slot-dir N)" branch --show-current`).
 
 **An allowlist instead of skipped permissions.** `cca --allowlist <settings.json>`
 runs an agent with only the tools the file allows, in `dontAsk` mode: a call
@@ -103,6 +103,36 @@ has the tools, where before it had only a line in its prompt. The thread is
 fixed in the allow rule of `reply`, so the agent cannot post anywhere else, and
 `reply` refuses `LO_INTERCOM_CHANNEL` whatever the rule says. A Slack file is
 read with `media-digest slack:<id>` only: a URL would be a fetch.
+
+**Agents in Orca.** With `LO_BACKEND=orca`, `lo-spawn.sh`, `lo-research.sh` and
+`lo-schedule.sh` start the agent through `lo-orca-spawn.sh` instead of `cca`: an
+Orca worktree on `origin/<LO_BASE>` and an Orca terminal in it, with the same
+flags, the same `~/.claude/agents/agent-N.lock`, and the same end of a session
+(`CCA_GRACE`, `CCA_MAX_BUSY`). Nothing else in a tick changes. What differs:
+
+- **It starts nothing without its limits.** An unknown flag, no deny list or
+  allowlist, a repo whose folder Claude Code does not trust yet, or Orca not
+  running: the call fails, and no agent runs.
+- **Setup, once per host:** Orca runs and knows `LO_REPO`, and a person started
+  `claude` in `LO_REPO` once and accepted the trust question.
+- **Orca does not know the session**, so it shows no working or idle mark for
+  the agent. A session it knows it restarts by itself when a person selects
+  another account or changes an MCP server, and then without the deny list.
+- **The folder** has the time in its name, so look it up:
+  `gate.sh --slot-dir N` prints the folder of slot N, for `cca` too.
+- **Files git ignores** (`.env` and the like) are copied from `LO_REPO`;
+  `node_modules` is a link to it.
+- **Branches and stashes are shared with `LO_REPO`**, where people work, so the
+  agent's git runs through `lo-orca-git-hook.sh`: it refuses to move or delete a
+  branch the agent did not make while that holds commits on no remote, and any
+  change of the stash. The repository's own hooks still run. This stops an
+  accident, not an agent that sets out to get around it.
+- **Each probe of the gate removes the finished worktrees**, only when nothing is
+  uncommitted, every commit is on the remote and no copied file such as `.env`
+  was changed. Any other is kept: the `notes`
+  line says `kept worktree …` once, and so do `lo-problem.sh new` and the
+  worktree's comment in Orca. Put it in the report. Never remove one with
+  `--force`.
 
 **A coding agent keeps skipped permissions, without the deny list's tools.** It
 needs `npm`, `git push`, `gh` and a browser for its screenshots, and no

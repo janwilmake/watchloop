@@ -44,7 +44,7 @@ Read a reference in `references/` when its trigger comes up, and read it whole.
 
 ## Mode: start the loop
 
-1. Confirm the working directory is `REPO` — `cca` clones `$PWD`.
+1. Confirm the working directory is `REPO` — the agents are cut from it.
 2. Delete any stale `QUEUE_CACHE`.
 3. Run **one tick immediately**.
 4. **Arm the waiter** — Bash tool, `run_in_background: true`,
@@ -87,6 +87,7 @@ FORGE-UP after 40m       # the first good read after a FORGE-DOWN, once
 REGATE: [ … ]            # promoted PRs that stopped being mergeable / went red
 CONFLICTS: n [ … ] (still UNKNOWN: m)   # every open PR that conflicts, any author, drafts too
 FEEDBACK: [ … ]          # unanswered comments on the loop's PRs
+SLACK-CATCHUP: { … }     # messages from before the watch was on: "Catch up once" in references/slack.md, first
 SLACK: [ … ]             # Slack channels and open threads that moved since the last ack
 INBOX: [ … ]             # which of emails, meetings, calls has a new row for the watched person
 INVALID: [ … ]           # PRs the user labelled invalid

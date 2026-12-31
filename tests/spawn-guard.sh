@@ -54,6 +54,11 @@ check "the guard says how to report a problem with the task or the environment" 
   has "$T/skill/lo-problem.sh <missing|credential|tool|instructions|other> \"<one line>\""
 check "the slot's spawn record holds the target, the kind, the session and the time" \
   grep -qE '^12 followups [0-9A-Fa-f-]+ [0-9]+$' "$HOME/.claude/watchloop/spawned/7"
+spawn 12 fix "Work on PR #12." LO_SPAWN_ONLY='ABC-1|123'
+check "LO_SPAWN_ONLY: another target gets no agent, also one that is part of an allowed one" \
+  test ! -s "$T/prompt" -a -s "$T/err"
+spawn 123 fix "Work on PR #123." LO_SPAWN_ONLY='ABC-1|123'
+check "LO_SPAWN_ONLY: an allowed target gets its agent" has "Work on PR #123."
 spawn 12 restack "Restack the stack, top layer PR #12."
 check "restack: the guard allows force-pushing the stack's own layers" has "force-push those layers and nothing else"
 check "restack: the guard no longer says never force-push" not_has "never force-push"
