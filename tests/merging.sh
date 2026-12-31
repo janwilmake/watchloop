@@ -108,7 +108,7 @@ echo "Merge PR #7. ENG-42" > "$T/scratch/p7"
 fresh_() { reset; pr .; wrote a@example.com "merge #7"; merge order 7 --link $L; }
 fresh_; OUT=$(LO_BACKEND=orca bash "$skill/lo-spawn.sh" 7 merge-order "$T/scratch/p7" 2>&1)
 set_=$(grep -A1 -x -- --settings "$CLAUDE_ARGS" | tail -1)
-check "a merge agent: on an allowlist, on the default account" eval 'says "account=tri" && arg dontAsk && ! arg --dangerously-skip-permissions'
+check "a merge agent: on an allowlist, so on a DPA account" eval 'says "account=two" && arg dontAsk && ! arg --dangerously-skip-permissions'
 check "it may merge that one PR, through the script" \
   jq -e --arg s "$skill" '.permissions.allow | index("Bash(\($s)/lo-merge.sh run 7)") and (map(select(test("gh pr merge|git push|gh api|^Bash$|mcp__|WebFetch"))) == [])' "$set_" >/dev/null
 until_ok 30 free; sweep

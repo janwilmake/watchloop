@@ -23,6 +23,9 @@ watchdog=""
 release() {
   [ -z "$watchdog" ] || kill "$watchdog" 2>/dev/null
   for f in "$MARK" "$TURN"; do [ ! -f "$f" ] || unlink "$f"; done
+  # The temp folder of an agent in the sandbox.
+  local t; t=$(cat "$run/tmp" 2>/dev/null)
+  case "$t" in */tmp/lo.??????) rm -rf -- "$t" ;; esac
   [ "$(cat "$lock" 2>/dev/null)" != "$$" ] || unlink "$lock"
 }
 trap release EXIT
@@ -111,9 +114,17 @@ if [ -n "${account:-}" ]; then
   if [ "$mode" = allowlist ]; then guard=$(hook "$(printf '%q guard only %q || exit 2' "$here/lo-account.sh" "$run")")
   elif [ "$dpa" = 0 ]; then guard=$(hook "$(printf '%q guard dpa || exit 2' "$here/lo-account.sh")"); fi
   [ "$dpa" = 10 ] || "$here/lo-account.sh" keep "$sid" || refuse "the session could not be recorded"
+  # All accounts share the session history. Without a DPA it stays closed, also
+  # for this session when it is opened again; that one has the usual temp folder.
+  limits='{}'
+  if [ "$dpa" = 10 ]; then
+    closed=$("$here/lo-sandbox.sh" "$run" "$run/settings.json" 2>"$run/sandbox.err") && [ -n "$closed" ] || refuse "$(cat "$run/sandbox.err")"
+    limits=$(jq -c --arg t "$(dirname "$(cat "$run/tmp")")" '.sandbox.filesystem.denyRead -= [$t]' "$run/limits.json") || refuse "no limits for the folder"
+  fi
   mkdir -p .claude; [ -s "$local_" ] || echo '{}' > "$local_"
-  jq --argjson g "$guard" --arg deny "$(cat "$run/deny" 2>/dev/null)" --argjson b "$base" '
-    .permissions.deny = ((.permissions.deny // []) + (if $deny == "" then ($b.permissions.deny // []) else ($deny | split(",")) end) | unique)
+  jq --argjson g "$guard" --arg deny "$(cat "$run/deny" 2>/dev/null)" --argjson b "$base" --argjson l "$limits" '
+    . * ($l | {sandbox, permissions: (.permissions // {} | del(.deny))} | del(.[] | select(. == null)))
+    | .permissions.deny = ((.permissions.deny // []) + (if $deny == "" then ($b.permissions.deny // []) else ($deny | split(",")) end) + ($l.permissions.deny // []) | unique)
     | .hooks.UserPromptSubmit = ((.hooks.UserPromptSubmit // []) + $g) | .hooks.PreToolUse = ((.hooks.PreToolUse // []) + $g)' "$local_" > "$run/local.json" \
     && [ -s "$run/local.json" ] && cp "$run/local.json" "$local_" || refuse "no local settings for the folder"
   printf '%s\t%s\n' "$(cksum < "$local_")" "$local_" >> "$run/copied"
@@ -125,6 +136,8 @@ if [ -n "$config" ]; then export CLAUDE_CONFIG_DIR="$config"; else unset CLAUDE_
 if [ -n "${account:-}" ]; then
   why=$("$here/lo-account.sh" check "$account" 2>&1) || refuse "${why#lo-account: }"
   code=$("$here/lo-account.sh" env "$account") && eval "$code" || refuse "no environment for account $account"
+  # After that one, which takes every setting of a parent session away.
+  [ "$dpa" != 10 ] || eval "$closed"
 fi
 # LO_ORCA_RUN marks every process this agent starts, for the sweep. It is the
 # whole path: a name is unique only within one home folder.

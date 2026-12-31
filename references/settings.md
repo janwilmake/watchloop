@@ -24,6 +24,7 @@ and every tick read it:
 | `LO_ORCA_BIN`         | —                   | the Orca CLI (default: `orca`, on Linux `orca-ide`) |
 | `LO_ACCOUNTS`         | —                   | the file with the Claude accounts agents may run on (default `accounts.json` beside the scripts; no file = the account of the session). See "Claude accounts" in `references/spawning.md` |
 | `LO_ACCOUNT_MAX_PCT`  | —                   | an account that used this percentage of its limit takes no work (default `95`) |
+| `LO_SANDBOX_READ`     | —                   | more paths an agent on an account without a DPA may read, with a `:` between them (macOS). See "Claude accounts" in `references/spawning.md` |
 | `LO_DPA_HOME`         | —                   | the folder of the DPA guard, with the organizations under a DPA (default `~/.hyre-dpa`) |
 | `LO_CUSTOMER_TICKET_RE` | —                 | what marks a customer's own ticket, as a regular expression on the ticket's text; empty = a customer request, a source outside our own tools (Slack, email, Intercom and the like), or a `Source:` line that is not none or internal. An expression that is not valid stops every start |
 | `LO_MERGE_ORDER_HOURS` | —                  | how long a recorded merge order holds (default `72`) |

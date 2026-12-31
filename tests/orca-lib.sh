@@ -58,7 +58,7 @@ c=${CLAUDE_CONFIG_DIR:-/nonexistent}
 [ "$1 $2" = "mcp list" ] && [ -s "$c/mcp.txt" ] && { cat "$c/mcp.txt"; exit 0; }
 [ "$1 $2" = "mcp list" ] && { echo "mail.example: https://mail.example/mcp - ok"; exit 0; }
 printf '%s\n' "$@" > "$CLAUDE_ARGS"; echo "slot=$LO_SLOT" >> "$CLAUDE_ARGS"; echo "pane=${ORCA_PANE_KEY-}${ORCA_AGENT_PANE-}" >> "$CLAUDE_ARGS"
-echo "config=${CLAUDE_CONFIG_DIR:-}" >> "$CLAUDE_ARGS"; echo "key=${ANTHROPIC_API_KEY:-}" >> "$CLAUDE_ARGS"
+echo "config=${CLAUDE_CONFIG_DIR:-}" >> "$CLAUDE_ARGS"; echo "key=${ANTHROPIC_API_KEY:-}" >> "$CLAUDE_ARGS"; echo "tmp=${CLAUDE_CODE_TMPDIR:-}" >> "$CLAUDE_ARGS"
 [ ! -s "$c/swap.json" ] || cp "$c/swap.json" "$c/status.json"
 prev=""; for a in "$@"; do [ "$prev" = --settings ] && set=$a; prev=$a; done
 hook() { jq -r --arg h "$1" '.hooks[$h][].hooks[].command' "$set" | sh; }
