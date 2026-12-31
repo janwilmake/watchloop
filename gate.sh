@@ -634,6 +634,11 @@ if [ "$1" = "--slot-dir" ]; then
   slot_dir "$2" "$(cat ~/.claude/agents/agent-"$2".lock 2>/dev/null)"; echo; exit 0
 fi
 
+# With accounts on this host, the tick runs on the one the settings name.
+if ! wrong=$("$SELF/lo-account.sh" orchestrator 2>&1); then
+  echo "WRONG-ACCOUNT: ${wrong#lo-account: }"; exit 3
+fi
+
 MODE=once
 PEEK=0
 [ "$1" = "--peek" ] && PEEK=1

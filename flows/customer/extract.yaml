@@ -547,12 +547,15 @@ forbid_names_from:
   - README.md
   - SKILL.md
   - TROUBLESHOOTING.md
+  - accounts.example.json
   - demo.gif
   - gate.sh
   - gh-attach
   - hero.svg
+  - lo-account.sh
   - lo-allowlist.sh
   - lo-log.sh
+  - lo-merge.sh
   - lo-orca-agent.sh
   - lo-orca-git-hook.sh
   - lo-orca-spawn.sh

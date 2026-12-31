@@ -8,3 +8,4 @@ tools/private-terms.local
 
 # Python byte code, from the tests of tools/ and runtime/.
 __pycache__/
+accounts.json

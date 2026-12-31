@@ -51,8 +51,15 @@ SH
 # it go on: no new prompt, only a tool call).
 cat > "$T/bin/claude" <<'SH'
 #!/bin/bash
+# An account of the accounts test: its folder holds what each command answers.
+c=${CLAUDE_CONFIG_DIR:-/nonexistent}
+[ "$1 $2" = "auth status" ] && { cat "$c/status.json" 2>/dev/null; exit; }
+[ "$1" = -p ] && { jq -nc --rawfile r "$c/usage.txt" '{result: $r}'; exit; }
+[ "$1 $2" = "mcp list" ] && [ -s "$c/mcp.txt" ] && { cat "$c/mcp.txt"; exit 0; }
 [ "$1 $2" = "mcp list" ] && { echo "mail.example: https://mail.example/mcp - ok"; exit 0; }
 printf '%s\n' "$@" > "$CLAUDE_ARGS"; echo "slot=$LO_SLOT" >> "$CLAUDE_ARGS"; echo "pane=${ORCA_PANE_KEY-}${ORCA_AGENT_PANE-}" >> "$CLAUDE_ARGS"
+echo "config=${CLAUDE_CONFIG_DIR:-}" >> "$CLAUDE_ARGS"; echo "key=${ANTHROPIC_API_KEY:-}" >> "$CLAUDE_ARGS"
+[ ! -s "$c/swap.json" ] || cp "$c/swap.json" "$c/status.json"
 prev=""; for a in "$@"; do [ "$prev" = --settings ] && set=$a; prev=$a; done
 hook() { jq -r --arg h "$1" '.hooks[$h][].hooks[].command' "$set" | sh; }
 own() { perl -e 'setpgrp(0,0); exec @ARGV' "$@" & }
@@ -60,7 +67,12 @@ own() { perl -e 'setpgrp(0,0); exec @ARGV' "$@" & }
 own /bin/sh -c 'watcher=$!; (read -r _ <&3; kill 0) 2>/dev/null; sleep 60; :'
 plan=$(cat "$PLAN"); [ "$plan" = silent ] && { sleep 60; exit; }
 env | grep '^GIT_CONFIG_' > "$PLAN.env"
-hook UserPromptSubmit; sleep 3; echo turn-over > "$PLAN.turn"
+hook UserPromptSubmit
+[ ! -s "$c/no-start" ] || exit 0
+if [ "$plan" = limit ]; then
+  jq -r '.hooks.StopFailure[].hooks[].command' "$set" | while read -r h; do echo '{"error":"rate_limit"}' | sh -c "$h"; done; sleep 60; exit
+fi
+sleep 3; echo turn-over > "$PLAN.turn"
 [ "$plan" = job ] && own /bin/sh -c "sleep 4; echo job-over > '$PLAN.job'; :"
 hook Stop
 case "$plan" in again|sent-on)

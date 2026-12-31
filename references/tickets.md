@@ -8,7 +8,7 @@ session lists `ListIssues` and not `list_issues`, use:
 | here | now |
 | --- | --- |
 | `list_issues(team, state, …)` | `ListIssues` with `view: {type: "Team", teamId, facet: "active"}` (`"backlog"` for the backlog), `filter: {status: {$is: "Todo"}}` and `limit: 50`; a page with `hasMore` needs the next one |
-| `get_issue(<id>)` | `RetrieveEntities` with `entities: [{type: "Issue", id}]` and, in `selectByType.Issue`, `description`, `status`, `assignee`, `project`, `gitBranchName` and `relations` |
+| `get_issue(<id>)` | `RetrieveEntities` with `entities: [{type: "Issue", id}]` and `selectByType: {Issue: {description: true, status: true, assignee: true, project: true, gitBranchName: true, relations: true}}` |
 | `save_issue` | `UpdateIssue`, or `CreateIssue` for a new one; both take ids, not names |
 
 #### 2d — Start a new ticket

@@ -786,6 +786,16 @@ runtime:
         from: '**Agents in Orca.** With'
         to: '`--force`.'
       - source: references/spawning.md
+        from: '**Claude accounts.** With'
+        to: 'title, in the worktree''s comment and in the line `lo-spawn.sh` prints.'
+      - from: 'Two more kinds, `merge-order` and `after-merge`, run on an allowlist'
+        to: 'report it, and never try the work on an account it refused.'
+      - source: references/merge-and-production.md
+        from: '## The merge itself: `lo-merge.sh`'
+        to: 'without a write: no merge, no push, no ticket change, no rollback.'
+      - from: '- **On `WRONG-ACCOUNT`, stop.**'
+        to: '  loop must be started on the account it names.'
+      - source: references/spawning.md
         from: '# Spawning agents, allowlists'
         to: 'read with `media-digest slack:<id>`'
       - source: references/status-and-stop.md
@@ -1790,12 +1800,15 @@ forbid_names_from:
   - README.md
   - SKILL.md
   - TROUBLESHOOTING.md
+  - accounts.example.json
   - demo.gif
   - gate.sh
   - gh-attach
   - hero.svg
+  - lo-account.sh
   - lo-allowlist.sh
   - lo-log.sh
+  - lo-merge.sh
   - lo-orca-agent.sh
   - lo-orca-git-hook.sh
   - lo-orca-spawn.sh

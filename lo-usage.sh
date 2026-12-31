@@ -2,7 +2,7 @@
 # lo-usage.sh — estimated plan usage, and the cost ledger per session and project.
 #
 #   lo-usage.sh [--json]                        windows + this week's spend by project
-#   lo-usage.sh tag <session-uuid> <ticket|-> [--kind <kind>] [--pr <n>]
+#   lo-usage.sh tag <session-uuid> <ticket|-> [--kind <kind>] [--pr <n>] [--account <name>]
 #                                               ("-": work with no ticket, e.g. --kind 2s,
 #                                               or --kind 2r for a scheduled job)
 #   lo-usage.sh effort <kind>                   the --effort level an agent of that kind gets
@@ -46,21 +46,24 @@ mkdir -p "$dir"
 if [ "${1:-}" = tag ]; then
   [ $# -ge 3 ] || { sed -n '3,6p' "$0" >&2; exit 2; }
   session=$2 ticket=$3; shift 3
-  kind="" pr=""
+  kind="" pr="" account=""
   while [ $# -gt 0 ]; do
     case $1 in
       --kind) kind=$2; shift 2 ;;
       --pr) pr=$2; shift 2 ;;
+      --account) account=$2; shift 2 ;;
       *) echo "unknown flag $1" >&2; exit 2 ;;
     esac
   done
   [[ $session =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "not a lowercase uuid: $session" >&2; exit 2; }
-  python3 -I - "$dir/tags.jsonl" "$session" "$ticket" "$kind" "$pr" <<'PY'
+  python3 -I - "$dir/tags.jsonl" "$session" "$ticket" "$kind" "$pr" "$account" <<'PY'
 import json, sys, datetime
-path, session, ticket, kind, pr = sys.argv[1:6]
+path, session, ticket, kind, pr, account = sys.argv[1:7]
 row = {"at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
        "session": session, "ticket": None if ticket == "-" else ticket.upper(), "kind": kind or None,
        "pr": int(pr) if pr else None}
+if account:
+    row["account"] = account
 with open(path, "a") as f:
     f.write(json.dumps(row) + "\n")
 PY
@@ -79,6 +82,8 @@ if [ "${1:-}" = effort ] || [ "${1:-}" = brief ]; then
     review|adopt-review) spec=60/xhigh/verify ;;
     fix|rework|merge|restack|runbook) spec=45/high/verify ;;
     followups) spec=30/medium/quick ;;
+    merge-order) spec=20/medium/quick ;;
+    after-merge) spec=45/high/verify ;;
     2s|2t|2i) spec=20/high/verify ;;
     *) echo "lo-usage: unknown kind '$kind'" >&2; exit 2 ;;
   esac
@@ -100,6 +105,11 @@ if [ "${1:-}" = effort ] || [ "${1:-}" = brief ]; then
     read -r pct resets < <(jq -r '"\(.week_pct) \(.week_resets // "")"' "$dir/now.json")
     usage="Plan usage: ${pct}% of this week's budget (an estimate${resets:+; it resets $resets})."
     awk -v p="$pct" -v t="${LO_USAGE_TIGHT_PCT:-85}" 'BEGIN { exit !(p >= t) }' && tight=1
+  fi
+  # On a named account: its real figure, from /usage.
+  if [[ "${LO_ACCOUNT_PCT:-}" =~ ^[0-9]+$ ]]; then
+    usage="Plan usage: ${LO_ACCOUNT_PCT}% of this account's limit."
+    tight=0; [ "$LO_ACCOUNT_PCT" -lt "${LO_USAGE_TIGHT_PCT:-85}" ] || tight=1
   fi
   if [ "$tight" = 1 ]; then
     pace="Pace: finish quickly, the plan is near its weekly limit. Do what the task asks, check it once, and stop."

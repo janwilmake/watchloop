@@ -5,7 +5,7 @@
 #   lo-schedule.sh list [--no-fetch]     one line per job: schedule, next run, last run and its result
 #   lo-schedule.sh report                Markdown lines for the weekly report; empty when no job ran
 #   lo-schedule.sh check <file.md>       parse a local job file: errors, the next runs, the allowlist
-#   lo-schedule.sh run <name> [--force] [--dry-run]
+#   lo-schedule.sh run <name> [--force] [--dry-run] [--account <dpa|no-dpa|name> --reason R]
 #                                        start one cca agent for the due run of <name>
 #   lo-schedule.sh done <name> "<line>"  the agent's last command: it finished, and what it did
 #
@@ -20,6 +20,7 @@
 #   timezone: Europe/Amsterdam     # IANA name; default UTC
 #   late: 6h                       # a run may start this long after its time; default 1h
 #   model: opus                    # default opus
+#   account: dpa                   # with accounts.json: dpa (default), no-dpa or an account's name
 #   permissions:                   # Claude Code rule syntax; the agent gets these and no more
 #     allow:
 #       - Read
@@ -81,7 +82,7 @@ def save_state(s):
     os.replace(state_path + ".tmp", state_path)
 
 # --- front matter: a strict subset of YAML --------------------------------
-KEYS = {"schedule", "timezone", "late", "model", "description", "permissions", "outputs"}
+KEYS = {"schedule", "timezone", "late", "model", "account", "description", "permissions", "outputs"}
 
 def unquote(v):
     v = v.strip()
@@ -400,7 +401,7 @@ elif mode == "prepare":
         slot = now
     if slot is None:
         sys.exit(f"lo-schedule: {name}: {why}")
-    print(json.dumps({"slot": iso(slot), "forced": force, "model": meta["model"],
+    print(json.dumps({"slot": iso(slot), "forced": force, "model": meta["model"], "account": meta.get("account", ""),
                       "allow": meta["permissions"]["allow"], "deny": meta["permissions"]["deny"],
                       "prompt": prompt(name, path, meta, body, slot)}))
 
@@ -440,7 +441,15 @@ case "$mode" in
   run)
     [ $# -ge 1 ] || { echo "usage: lo-schedule.sh run <name> [--force] [--dry-run]" >&2; exit 1; }
     name=$1; shift
-    dry=0; for a in "$@"; do [ "$a" = --dry-run ] && dry=1; done
+    dry=0 acct=() rest=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --account|--reason) [ $# -ge 2 ] || { echo "lo-schedule: $1 needs a value" >&2; exit 1; }; acct+=("$1" "$2"); shift 2; continue ;;
+        --dry-run) dry=1 ;;
+      esac
+      rest+=("$1"); shift
+    done
+    set -- ${rest[@]+"${rest[@]}"}
     if [ -n "${LO_SPAWN_ONLY:-}" ] && ! [[ "$name" =~ ^($LO_SPAWN_ONLY)$ ]]; then
       echo "lo-schedule: LO_SPAWN_ONLY allows no agent for '$name'" >&2; exit 1
     fi
@@ -463,6 +472,18 @@ case "$mode" in
     # would be spent on an agent that never started.
     { "$CCA" 2>&1 || true; } | grep -q -- --allowlist \
       || { echo "lo-schedule: $CCA has no --allowlist; update multiclaude" >&2; exit 1; }
+    account=()
+    accounts=0; "$here/lo-account.sh" on || accounts=$?
+    [ "$accounts" = 0 ] || [ "$accounts" = 10 ] || { echo "lo-schedule: nobody knows which accounts this host has (lo-account.sh: $accounts), so no agent" >&2; exit 1; }
+    if [ "$accounts" = 0 ]; then
+      [ "${LO_BACKEND:-cca}" = orca ] || { echo "lo-schedule: accounts need LO_BACKEND=orca; cca cannot start an agent on another account" >&2; exit 1; }
+      own=$(jq -r .account <<<"$job")
+      [ ${#acct[@]} -gt 0 ] || [ -z "$own" ] || acct=(--account "$own" --reason "the job's own file asks for it")
+      jq -r .prompt <<<"$job" > "$settings.prompt"
+      chosen=$("$here/lo-account.sh" choose --kind 2r --model "$(jq -r .model <<<"$job")" --text "$settings.prompt" ${acct[@]+"${acct[@]}"}) || exit 1
+      account=(--account "${chosen%% *}")
+    elif [ ${#acct[@]} -gt 0 ]; then echo "lo-schedule: --account needs accounts.json" >&2; exit 1
+    fi
     sid=$(uuidgen | tr A-Z a-z)
     before=$(core get "$name")
     # The claim comes first: once the slot is on record, no later check starts
@@ -470,9 +491,9 @@ case "$mode" in
     core record "$name" "$(jq -nc --arg s "$slot" --arg sid "$sid" --arg t "$(date -u +%Y-%m-%dT%H:%MZ)" \
       --argjson f "$(jq .forced <<<"$job")" \
       '{slot: $s, sid: $sid, dispatched: $t, forced: $f, status: "dispatched", agent: null, note: null, finished: null}')"
-    "$here/lo-usage.sh" tag "$sid" - --kind 2r >/dev/null 2>&1 || true
+    "$here/lo-usage.sh" tag "$sid" - --kind 2r ${account[@]+"${account[@]}"} >/dev/null 2>&1 || true
     if ! out=$(cd "$REPO" && LO_SPAWN_LABEL="$name" "$CCA" "$(jq -r .prompt <<<"$job")" --non-interactive \
-                 --allowlist "$settings" --model "$(jq -r .model <<<"$job")" --session-id "$sid" 2>&1); then
+                 --allowlist "$settings" --model "$(jq -r .model <<<"$job")" --session-id "$sid" ${account[@]+"${account[@]}"} 2>&1); then
       # Nothing started, so the run is not spent: put the old entry back.
       core record "$name" "$before"
       echo "lo-schedule: ${CCA##*/} failed for $name: $out" >&2

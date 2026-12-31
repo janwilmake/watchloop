@@ -48,6 +48,8 @@ more. Defaults per kind:
 | `review`, `adopt-review` | 60 min | xhigh | verify |
 | `fix`, `rework`, `merge`, `restack`, `runbook` | 45 min | high | verify |
 | `followups` | 30 min | medium | quick |
+| `merge-order` | 20 min | medium | quick |
+| `after-merge` | 45 min | high | verify |
 | `2s`, `2t`, `2i` | 20 min | high | verify |
 
 `--session-id` and the tag are what put the agent's cost on its ticket in the
@@ -134,6 +136,64 @@ flags, the same `~/.claude/agents/agent-N.lock`, and the same end of a session
   line says `kept worktree …` once, and so do `lo-problem.sh new` and the
   worktree's comment in Orca. Put it in the report. Never remove one with
   `--force`.
+
+**Claude accounts.** With `accounts.json` beside the scripts
+(`accounts.example.json` shows it; git ignores it), each agent runs on a named
+Claude account, and `lo-account.sh` picks it. A host that never had that file
+notices nothing. Once accounts were used, or when `LO_ACCOUNTS` names a file, a
+missing file stops every start and the loop itself.
+An account is under a DPA when its organization is in the list the DPA guard
+hook uses (`~/.hyre-dpa/config.json`); its name proves nothing.
+
+| kind | default account |
+| --- | --- |
+| `new`, `review`, `adopt-review`, `fix`, `rework`, `merge`, `restack`, `followups`, `merge-order` | no DPA needed |
+| `runbook`, `after-merge`, research (`2s`, `2t`, `2i`), scheduled jobs (`2r`), any other kind | DPA |
+
+- **These go to a DPA account whatever the default says, and no reason lifts it:**
+  the ticket or PR ran on one before; its text or the prompt names an
+  organization that requires a DPA; it cannot be read, or has an attachment, an
+  image or a linked file; the list of those organizations is missing, empty or
+  older than a day. When no organization requires a DPA, the owner says so with
+  `"organizationsConfirmedEmpty": true` in `~/.hyre-dpa/config.json`. The loop
+  never sets that.
+- **A PR has the level of every ticket in its title, body and branch.** Those
+  tickets are checked as well.
+- **These go to a DPA account too, unless you give a reason:** a customer's own
+  ticket, a PR that names no ticket, and a ticket or prompt written from a Slack
+  message. The script knows the last one by the permalink, so put it in every
+  ticket and prompt that comes from Slack.
+- **To choose another account**, add `--account <dpa|no-dpa|name> --reason "<why>"`
+  to `lo-spawn.sh`, `lo-research.sh run` or `lo-schedule.sh run`. The choice and
+  the reason are kept in `~/.claude/watchloop/accounts/choices.jsonl`. Never
+  write an organization's name in a reason; one that cannot be checked is not
+  kept. A job file can hold `account:`.
+- **Among the accounts allowed, the one with the most usage left gets the work.**
+  Work that needs no DPA moves to a DPA account when no other takes work. DPA
+  work never moves the other way: nothing starts.
+- **A named account is used or refused, never replaced.**
+- **An account takes no work** while another organization is signed in there, its
+  login expired, it used `LO_ACCOUNT_MAX_PCT` percent (of the session, the week,
+  or the week of the model the agent runs on), or it lacks an MCP login the work
+  needs (Linear for a ticket, Linear and Slack for research, or what
+  `needs` in `accounts.json` lists). `lo-problem.sh new` says so once: put it in
+  the report, and leave the login to the user.
+- **The login is checked three times**: before the start, in the terminal, and in
+  the session before its first word.
+- **A session opened again is checked too.** All accounts share the session
+  history, so a person or Orca can open an agent's session on any account. The
+  agent's folder has local settings that stop a DPA session on an account
+  without a DPA, and any session of an agent that ran on an allowlist. For a
+  session whose folder is gone, the user adds
+  `<skill>/lo-account.sh guard session || exit 2` as a `UserPromptSubmit` hook in
+  the settings of each account without a DPA.
+- **The watchloop's own session** runs on a DPA account, because the tick reads
+  tickets and Slack; `orchestrator` in `accounts.json` names another choice.
+- Accounts need `LO_BACKEND=orca`. `cca` cannot set one, so it refuses.
+
+`lo-account.sh list` shows each account: DPA or not, its usage, whether it takes
+work, its MCP logins and its running agents. The account is also in the terminal
+title, in the worktree's comment and in the line `lo-spawn.sh` prints.
 
 **A coding agent keeps skipped permissions, without the deny list's tools.** It
 needs `npm`, `git push`, `gh` and a browser for its screenshots, and no

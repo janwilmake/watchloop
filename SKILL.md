@@ -81,6 +81,7 @@ prints either a `NO` line or:
 load1=… freegb=… diskgb=… busy=… slots=N
 notes: …                 # a reap, a refused fetch, a Linear hiccup, a stale board
 world-changed: yes
+WRONG-ACCOUNT: …         # this session may not run the loop; nothing was read
 GATE-ERROR: …            # the PR board could not be read; the probe ran on anyway
 FORGE-DOWN 12m: …        # LO_GATE_ERR_WAKE failed reads in a row; again once an hour
 FORGE-UP after 40m       # the first good read after a FORGE-DOWN, once
@@ -114,6 +115,8 @@ SWEEP-DUE: last sweep 63m ago - …   # LO_SWEEP=1 and the hour is up (2m)
 - **`--- still nothing after 40m, re-arm ---`** — arm the next waiter, end the tick.
 - **A tick that only wants to look uses `--peek`** — same probe, never writes the
   state file. A plain run while a waiter is alive swallows that waiter's next wake.
+- **On `WRONG-ACCOUNT`, stop.** Tell the user the line and arm no waiter: the
+  loop must be started on the account it names.
 - **On `FORGE-DOWN`, work from Linear and Slack.** GitHub cannot be read, so
   start the `TODO-CANDIDATES` (deduped against the cached board) and answer
   Slack, but promote, re-draft and merge nothing on a `(stale Nm)` line. Run
@@ -193,6 +196,12 @@ dispatch marker for a PR. Never call `cca` directly for a coding agent.
 **When it fails with `no deny list`, no agent starts** until `claude mcp list`
 works on this host again: tell the user once, with the error, and try the next
 spawn on the next tick.
+
+Two more kinds, `merge-order` and `after-merge`, run on an allowlist
+(`references/merge-and-production.md`). With `accounts.json` the script also
+picks the Claude account; `--account <dpa|no-dpa|name> --reason "<why>"` asks for
+another one ("Claude accounts" in `references/spawning.md`). A refusal is final:
+report it, and never try the work on an account it refused.
 
 Two `cca` rules bite here: **there is no name argument**, and `node_modules` is a
 symlink into the user's checkout, so **no agent may run `npm install`**. See

@@ -23,7 +23,8 @@ one whose agent it spawned as a `died` problem; this list also shows the rest. R
 the count of open PRs carrying `INVALID_LABEL`, the output of `lo-usage.sh`
 (the week's usage and this week's spend per project), and the output of
 `lo-schedule.sh list` (each scheduled job, its next run, its last result), and
-the output of `lo-problem.sh list` (the problem reports of the last 7 days).
+the output of `lo-problem.sh list` (the problem reports of the last 7 days), and
+with `accounts.json` the output of `lo-account.sh list`.
 Rebuild nothing.
 
 ## Mode: stop
