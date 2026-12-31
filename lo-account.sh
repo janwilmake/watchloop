@@ -11,7 +11,7 @@
 #   lo-account.sh run <name> <command…>      run one command on that account
 #   lo-account.sh inside <name> <run dir>    hook: the same check from inside the agent's session
 #   lo-account.sh failed <name>              hook: a turn ended on an API error (StopFailure JSON on stdin)
-#   lo-account.sh guard <dpa|session|only> [name]
+#   lo-account.sh guard <dpa|session|only> [run folder]
 #                                            hook: may this session go on under the account it runs on now?
 #   lo-account.sh orchestrator               may the watchloop itself run in this session?
 #   lo-account.sh on                         exit 0 when accounts are set up on this host
@@ -359,7 +359,7 @@ case "$mode" in
         [ -s "$STATE/dpa-sessions" ] || exit 0
         [ -n "$sid" ] && ! grep -qxF -- "$sid" "$STATE/dpa-sessions" || now_dpa \
           || { echo "Stopped: this session worked under the DPA, and the account it runs on now has none. Open it on a DPA account." >&2; exit 2; } ;;
-      *) echo "usage: lo-account.sh guard <dpa|session|only> [name]" >&2; exit 2 ;;
+      *) echo "usage: lo-account.sh guard <dpa|session|only> [run folder]" >&2; exit 2 ;;
     esac ;;
   orchestrator)
     # The tick reads tickets and Slack itself, so a DPA account by default.

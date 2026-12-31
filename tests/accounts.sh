@@ -161,6 +161,7 @@ until_ok 30 free; sweep
 reset; OUT=$(LO_BACKEND=orca bash "$skill/lo-schedule.sh" run hello --force 2>&1); W=$(wt)
 again=$(jq -r '.hooks.PreToolUse[-1].hooks[0].command' "$W/.claude/settings.local.json")
 on two sh -c "$again";                                check "an agent on an allowlist is never opened again without it" blocked
+on two env LO_ORCA_RUN="$(dirname "$(ls "$O"/agent-1-*/slot)")" sh -c "$again"; check "but its own session is" passes
 until_ok 30 free; sweep
 
 # --- the watchloop's own session ---

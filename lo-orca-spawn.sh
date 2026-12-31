@@ -100,7 +100,7 @@ forget() {
   rmdir "$1/claimed" 2>/dev/null || true
   rmdir "$1" 2>/dev/null || true
 }
-# started_by <name>: the processes that carry this agent's mark in their
+# started_by <run folder>: the processes that carry this agent's mark in their
 # environment: what it left running, such as a dev server, and never an editor
 # a person opened on its folder. macOS hides the environment of its own
 # programs (/bin/sh, /bin/sleep), so those are left alone.
@@ -142,7 +142,7 @@ sweep() {
     wt=$(get "$run" worktree); id=$(get "$run" id); repo=$(get "$run" repo)
     [ -n "$wt" ] && [ -d "$wt" ] || { forget "$run"; continue; }
     # What the agent left running.
-    pids=$(started_by "$name")
+    pids=$(started_by "$run")
     # shellcheck disable=SC2086
     [ -z "$pids" ] || { kill $pids 2>/dev/null || true; sleep 1; echo "reaped $name"; }
     # The links to node_modules are ours, and git counts them as new files.
