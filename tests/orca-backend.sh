@@ -23,6 +23,8 @@ echo '{"permissions":{"allow":[]}}' > "$T/half.json"
 raw hi --non-interactive --session-id "$U" --allowlist "$T/half.json"; check "half an allowlist: no agent" eval 'untouched && says "not a settings file"'
 echo '{}' > "$HOME/.claude.json"
 raw hi "${ok[@]}" --disallowedTools=X;                 check "a repo Claude Code does not trust: no agent" eval 'untouched && says "does not trust"'
+jq -nc --arg r "$(dirname "$REPO")" '{projects: {($r): {hasTrustDialogAccepted: true}}}' > "$HOME/.claude.json"
+raw hi "${ok[@]}" --disallowedTools=X;                 check "only a folder above it is trusted: no agent, Claude Code would ask" eval 'untouched && says "does not trust"'
 fresh; : > "$R/orca-down"; spawn LO_BACKEND=orca
 check "Orca is not running: the spawn fails, the slot is free" eval 'says "Orca is not running" && free && [ ! -s "$CLAUDE_ARGS" ]'
 unlink "$R/orca-down"

@@ -167,11 +167,11 @@ repo=$(cd "$repo" && pwd -P)
 type -P "$ORCA" >/dev/null || die "no Orca CLI '$ORCA' (LO_ORCA_BIN names another one)"
 git -C "$repo" rev-parse -q --verify "refs/remotes/origin/$BASE" >/dev/null || die "$repo has no origin/$BASE"
 # Claude Code asks once per repository whether to trust it, for all its
-# worktrees. Nobody is there to answer, so an unasked question stops here.
+# worktrees, also when a folder above the repository is trusted. Nobody is
+# there to answer, so an unasked question stops here.
 config=${CLAUDE_CONFIG_DIR:-}
 main=$(dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)")
-jq -e --arg r "$main" '[.projects | to_entries[] | select(.value.hasTrustDialogAccepted == true) | .key as $k
-    | select($r == $k or ($r | startswith(($k | rtrimstr("/")) + "/")))] | length > 0' \
+jq -e --arg r "$main" '.projects[$r].hasTrustDialogAccepted == true' \
   "${config:-$HOME}/.claude.json" >/dev/null 2>&1 \
   || die "Claude Code does not trust $main yet: run \`claude\` there once and accept"
 
