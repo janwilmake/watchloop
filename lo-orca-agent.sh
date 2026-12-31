@@ -91,6 +91,11 @@ done < <(git -C "$repo" ls-files -z --others --ignored --exclude-standard --dire
 if [ -n "$config" ]; then export CLAUDE_CONFIG_DIR="$config"; else unset CLAUDE_CONFIG_DIR; fi
 # LO_ORCA_RUN marks every process this agent starts, for the sweep.
 export LO_SLOT="$slot" TEST_WORKERS="$workers" LO_ORCA_RUN="$name"
+# Orca restarts a Claude terminal by itself, when a person selects another
+# account or changes an MCP server: `claude --resume` on the selected account,
+# without the deny list and the hooks. It can do so only for a session it knows,
+# and its status hook names the session by these. So Orca shows no status here.
+unset ORCA_PANE_KEY ORCA_AGENT_PANE
 
 # Its git commands go through lo-orca-git-hook.sh: the branches and the stash
 # are shared with the main checkout. No garbage collection of that repository.

@@ -3,7 +3,7 @@
 # scratch repo and runs the terminal's command; a fake `claude` runs the turn
 # hooks as Claude Code does.
 . "$(dirname "$0")/lib.sh"
-export ORCA_CALLS=$T/orca-calls CLAUDE_ARGS=$T/claude-args CCA_CALLS=$T/cca-calls PLAN=$T/plan
+export ORCA_PANE_KEY=pane ORCA_AGENT_PANE=pane ORCA_CALLS=$T/orca-calls CLAUDE_ARGS=$T/claude-args CCA_CALLS=$T/cca-calls PLAN=$T/plan
 : > "$CCA_CALLS"
 
 # lib.sh leaves folders named repo* alone, and worktrees need a fresh one.
@@ -52,7 +52,7 @@ SH
 cat > "$T/bin/claude" <<'SH'
 #!/bin/bash
 [ "$1 $2" = "mcp list" ] && { echo "mail.example: https://mail.example/mcp - ok"; exit 0; }
-printf '%s\n' "$@" > "$CLAUDE_ARGS"; echo "slot=$LO_SLOT" >> "$CLAUDE_ARGS"
+printf '%s\n' "$@" > "$CLAUDE_ARGS"; echo "slot=$LO_SLOT" >> "$CLAUDE_ARGS"; echo "pane=${ORCA_PANE_KEY-}${ORCA_AGENT_PANE-}" >> "$CLAUDE_ARGS"
 prev=""; for a in "$@"; do [ "$prev" = --settings ] && set=$a; prev=$a; done
 hook() { jq -r --arg h "$1" '.hooks[$h][].hooks[].command' "$set" | sh; }
 own() { perl -e 'setpgrp(0,0); exec @ARGV' "$@" & }

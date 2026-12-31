@@ -115,6 +115,9 @@ flags, the same `~/.claude/agents/agent-N.lock`, and the same end of a session
   running: the call fails, and no agent runs.
 - **Setup, once per host:** Orca runs and knows `LO_REPO`, and a person started
   `claude` in `LO_REPO` once and accepted the trust question.
+- **Orca does not know the session**, so it shows no working or idle mark for
+  the agent. A session it knows it restarts by itself when a person selects
+  another account or changes an MCP server, and then without the deny list.
 - **The folder** has the time in its name, so look it up:
   `gate.sh --slot-dir N` prints the folder of slot N, for `cca` too.
 - **Files git ignores** (`.env` and the like) are copied from `LO_REPO`;

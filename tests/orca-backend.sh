@@ -70,6 +70,7 @@ check "with the MCP server this host has beside the kept ones" grep -q '^--disal
 sid=$(awk '{print $3}' "$HOME/.claude/watchloop/spawned/1")
 check "model, effort and session id arrive" eval 'arg opus && arg high && arg "$sid" && arg --dangerously-skip-permissions'
 check "the agent knows its slot" arg slot=1
+check "Orca cannot name the session, so it cannot restart it without the limits" arg pane=
 check "it works in a worktree on origin/dev, on no branch" \
   eval '[ "$(git -C "$W" rev-parse HEAD)" = "$(git rev-parse origin/dev)" ] && [ -z "$(git -C "$W" branch --show-current)" ]'
 check "the ignored files came along, build output did not" eval 'grep -q KEY= "$W/.env" && [ -L "$W/node_modules" ] && [ ! -e "$W/build" ]'
