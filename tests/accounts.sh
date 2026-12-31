@@ -1,53 +1,7 @@
 #!/bin/bash
 # lo-account.sh and accounts.json: which Claude account an agent runs on, that
 # it never moves to another one silently, and the merge and after-merge agents.
-. "$(dirname "$0")/orca-lib.sh"
-ONE=00000000-0000-0000-0000-000000000001 TWO=00000000-0000-0000-0000-000000000002 TRI=00000000-0000-0000-0000-000000000003
-export LO_ACCOUNTS=$R/accounts.json LO_DPA_HOME=$R/dpa AGENT_CODEMODE=$T/bin/ac TICKET=$T/ticket PRV=$T/pr
-mkdir -p "$LO_DPA_HOME/bin"
-printf '#!/bin/sh\n[ -s "$TICKET" ] || exit 1\ncat "$TICKET"\n' > "$T/bin/ac"
-unlink "$T/bin/gh"   # a link to the gh-stub of this checkout
-cat > "$T/bin/gh" <<'SH'
-#!/bin/bash
-echo "$*" >> "$PRV.calls"
-q=""; prev=""; for a in "$@"; do [ "$prev" = --jq ] && q=$a; prev=$a; done
-out() { if [ -n "$q" ]; then jq -r "$q"; else cat; fi; }
-case "$1 $2" in
-  "pr view") f=$PRV; [ -s "$PRV.$3" ] && f=$PRV.$3; [ -s "$f" ] || exit 1; out < "$f" ;;
-  "repo view") echo '{"defaultBranchRef":{"name":"main"},"nameWithOwner":"o/r"}' | out ;;
-  "pr merge") echo merged ;;
-esac
-SH
-cat > "$LO_DPA_HOME/bin/guard-dpa-organizations.sh" <<'SH'
-#!/bin/sh
-grep -q 'Marked Org' && echo '{"why":"this tool call names an organization that requires a DPA"}'; exit 0
-SH
-chmod +x "$T/bin/ac" "$T/bin/gh" "$LO_DPA_HOME/bin/guard-dpa-organizations.sh"
-jq -nc --arg a $ONE --arg b $TWO '{dpaClaudeOrganizationUuids: [$a, $b]}' > "$LO_DPA_HOME/config.json"
-A() { echo "$R/acc $1"; }   # a space in the path, as in Orca's
-account() {  # account <name> <org> <used %> <server…>
-  local d; d=$(A "$1"); mkdir -p "$d"
-  jq -nc --arg o "$2" '{loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", orgId: $o, storedLoginOrganizationUuid: $o,
-    loginExpiresAt: (now + 864000 | todate | sub("Z"; ".123Z"))}' > "$d/status.json"
-  jq -nc --arg o "$2" --arg r "$REPO" '{oauthAccount: {organizationUuid: $o}, projects: {($r): {hasTrustDialogAccepted: true}}}' > "$d/.claude.json"
-  echo '{"hooks":{"PreToolUse":[{"hooks":[{"command":"/x/guard-dpa-organizations.sh"}]}]}}' > "$d/settings.json"
-  printf 'You use your subscription\n\nCurrent session: 1%% used\nCurrent week (all models): %s%% used · resets\nCurrent week (Fable): 99%% used\n' "$3" > "$d/usage.txt"
-  printf '%s: https://x/mcp - ✔ Connected\n' "claude.ai Linear" > "$d/mcp.txt"
-  : > "$d/swap.json"; : > "$d/no-start"
-}
-reset() {
-  fresh "${1:-turn}"
-  account one $ONE 40; account two $TWO 10; account tri $TRI 5
-  jq -nc --arg a "$(A one)" --arg b "$(A two)" --arg c "$(A tri)" --arg x $ONE --arg y $TWO --arg z $TRI '{accounts: {one: {configDir: $a, organizationUuid: $x},
-    two: {configDir: $b, organizationUuid: $y}, tri: {configDir: $c, organizationUuid: $z}}}' > "$LO_ACCOUNTS"
-  jq -nc '{version: 1, organizations: [], fetchedAt: (now | floor)}' > "$LO_DPA_HOME/organizations.json"
-  printf 'entities:\n  id: 1\n  description: |\n   A button is too small.\n   Source: none (internal)\n  customerRequests: null\n' > "$TICKET"
-  echo '{"title":"t","body":"b","state":"OPEN"}' > "$PRV"; : > "$PRV.calls"; : > "$PRV.7"
-}
-acct() { OUT=$(bash "$skill/lo-account.sh" "$@" 2>&1); }
-choose() { acct choose "$@"; }
-gives() { [ "${OUT%% *}" = "$1" ]; }
-none() { gives "lo-account:"; }
+. "$(dirname "$0")/accounts-lib.sh"
 
 # --- the choice ---
 reset; choose --kind new --ticket ENG-42;             check "a new ticket: the account without a DPA" gives tri
@@ -68,7 +22,7 @@ reset; choose --kind new --ticket ENG-42 --account dpa --reason "for Marked Org"
 reset; echo 'Marked Org' > "$T/scratch/m"; choose --kind review --pr 7 --text "$T/scratch/m"; check "nor may a prompt" gives two
 reset; : > "$TICKET"; choose --kind new --ticket ENG-42; check "a ticket nobody can read: DPA" gives two
 reset; : > "$PRV"; choose --kind review --pr 7;       check "a PR nobody can read: DPA" gives two
-reset; echo '{"version":1,"organizations":[],"fetchedAt":1000}' > "$LO_DPA_HOME/organizations.json"
+reset; echo '{"version":1,"organizations":[{"id":"m"}],"fetchedAt":1000}' > "$LO_DPA_HOME/organizations.json"
 choose --kind new --ticket ENG-42;                    check "a list older than a day: DPA" gives two
 reset; unlink "$LO_DPA_HOME/organizations.json"; choose --kind new --ticket ENG-42; check "no list: DPA" gives two
 reset; sed -i.b 's/Source: none.*/Source: a customer/' "$TICKET"
@@ -98,6 +52,9 @@ reset; echo '{"oauthAccount":{"organizationUuid":"x"}}' > "$(A two)/.claude.json
 reset; echo '{"env":{"ANTHROPIC_API_KEY":"k"}}' > "$(A two)/settings.json"; acct check two; check "a settings file with a key" says "replaces the login"
 reset; echo '{}' > "$(A tri)/settings.json"; acct check tri; check "no DPA and no guard hook" says "guard hook"
 reset; sed -i.b 's/10%/97%/' "$(A two)/usage.txt"; choose --kind 2r; check "near its limit: the other one" gives one
+reset; echo 'Current week (Opus): 100% used' >> "$(A two)/usage.txt"; choose --kind 2r; check "the limit of the agents' own model counts" gives one
+reset; echo 'Current week (Sonnet only): 100% used' >> "$(A two)/usage.txt"; choose --kind 2r; check "that of another model does not" gives two
+choose --kind 2r --model claude-sonnet-5-6; check "unless the job runs on it" gives one
 reset; echo "claude.ai Linear: x - ! Needs authentication" > "$(A two)/mcp.txt"; choose --kind runbook --pr 7 --ticket ENG-50; check "no Linear login: the other one" gives one
 reset; sed -i.b 's/5%/99%/' "$(A tri)/usage.txt"; choose --kind new --ticket ENG-42; check "no-DPA work may move to a DPA account" eval 'gives two && says "no-dpa"'
 reset; echo '{"accounts":{"dpa":{}}}' > "$LO_ACCOUNTS"; choose --kind new; check "settings that do not parse start nothing" says "not valid"
@@ -132,43 +89,6 @@ set_=$(grep -A1 -x -- --settings "$CLAUDE_ARGS" | tail -1)
 check "Slack research: a DPA account with the loop's own Slack, not a person's connector" arg "config=$(A one)"
 check "with the read tools under that account's names" jq -e '.permissions.allow | index("mcp__claude_ai_Linear__RetrieveEntities") and index("mcp__plugin_slack_slack__slack_read_thread")' "$set_" >/dev/null
 until_ok 30 free; sweep
-
-# --- a session opened again ---
-on() { local n=$1; shift; OUT=$(env CLAUDE_CONFIG_DIR="$(A "$n")" "$@" 2>&1); rc=$?; }
-blocked() { [ "$rc" = 2 ] && says "Stopped"; }
-passes() { [ "$rc" = 0 ] && [ -z "$OUT" ]; }
-G=$skill/lo-account.sh
-reset; on two bash "$G" guard dpa;                    check "a DPA session on a DPA account goes on" passes
-on one bash "$G" guard dpa;                           check "also on the other one" passes
-on tri bash "$G" guard dpa;                           check "on the third it stops" blocked
-on two env ANTHROPIC_API_KEY=k bash "$G" guard dpa;   check "a key instead of the login stops it" blocked
-on none bash "$G" guard dpa;                          check "no login to be seen stops it" blocked
-bash "$G" keep "$U"
-on tri bash "$G" guard session <<<"{\"session_id\":\"$U\"}"; check "by its id, anywhere: stopped" blocked
-on two bash "$G" guard session <<<"{\"session_id\":\"$U\"}"; check "on a DPA account not" passes
-on tri bash "$G" guard session <<<'{"session_id":"other"}'; check "another session is left alone" passes
-on tri bash "$G" guard session <<<'garbage';          check "one that cannot be named is stopped" blocked
-reset; OUT=$(LO_BACKEND=orca bash "$skill/lo-spawn.sh" ENG-42 new "$T/scratch/p" --account two --reason r 2>&1); W=$(wt); F=$W/.claude/settings.local.json
-check "a DPA agent's folder keeps the denied tools" jq -e '.permissions.deny | index("WebFetch")' "$F" >/dev/null
-again=$(jq -r '.hooks.UserPromptSubmit[-1].hooks[0].command' "$F")
-on tri sh -c "$again";                                check "and stops a session opened again on the third account" blocked
-on two sh -c "$again";                                check "not on a DPA one" passes
-check "the session is on record" test -s "$HOME/.claude/watchloop/accounts/dpa-sessions"
-until_ok 30 free; sweep;                              check "the folder still goes when the work is done" test ! -d "$W"
-reset; spawn LO_BACKEND=orca; W=$(wt)
-check "without a DPA: the denied tools, no guard" jq -e '(.permissions.deny | index("WebFetch")) and .hooks.UserPromptSubmit == []' "$W/.claude/settings.local.json" >/dev/null
-until_ok 30 free; sweep
-reset; OUT=$(LO_BACKEND=orca bash "$skill/lo-schedule.sh" run hello --force 2>&1); W=$(wt)
-again=$(jq -r '.hooks.PreToolUse[-1].hooks[0].command' "$W/.claude/settings.local.json")
-on two sh -c "$again";                                check "an agent on an allowlist is never opened again without it" blocked
-on two env LO_ORCA_RUN="$(dirname "$(ls "$O"/agent-1-*/slot)")" sh -c "$again"; check "but its own session is" passes
-until_ok 30 free; sweep
-
-# --- the watchloop's own session ---
-reset; on tri bash "$skill/gate.sh" --peek;           check "the watchloop does not run on an account without a DPA" eval '[ "$rc" = 3 ] && says WRONG-ACCOUNT'
-on two env CLAUDE_CODE_SESSION_ID=AB12 bash "$G" orchestrator; check "on a DPA account it does, and its session stays there" eval 'passes && grep -qx ab12 "$HOME/.claude/watchloop/accounts/dpa-sessions"'
-jq '.orchestrator = "one"' "$LO_ACCOUNTS" > "$T/a" && cp "$T/a" "$LO_ACCOUNTS"
-on two bash "$G" orchestrator;                        check "the settings can name one account for it" says "on another one"
 
 # --- a merge order, and after it ---
 export LO_SLACK_MERGE_EMAILS="lead@example.com" LO_SLACK_PROD_EMAILS="boss@example.com" LO_PERMISSIONS=$T/none/p.md

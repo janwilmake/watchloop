@@ -360,7 +360,9 @@ case "$mode" in
     mkdir -p "$RUNS"; chmod 700 "$RUNS"
     # The account comes first: the names of the MCP servers are that account's.
     account=()
-    if "$here/lo-account.sh" on; then
+    accounts=0; "$here/lo-account.sh" on || accounts=$?
+    [ "$accounts" = 0 ] || [ "$accounts" = 10 ] || { echo "lo-research: nobody knows which accounts this host has (lo-account.sh: $accounts), so no agent" >&2; exit 1; }
+    if [ "$accounts" = 0 ]; then
       [ "${LO_BACKEND:-cca}" = orca ] || { echo "lo-research: accounts need LO_BACKEND=orca; cca cannot start an agent on another account" >&2; exit 1; }
       printf '%s\n' "$body" > "$RUNS/$$.ask"
       chosen=$("$here/lo-account.sh" choose --kind "$kind" --text "$RUNS/$$.ask" ${acct[@]+"${acct[@]}"} $([ "$dry" = 0 ] || echo --dry-run)) || { unlink "$RUNS/$$.ask"; exit 1; }

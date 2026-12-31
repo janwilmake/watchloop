@@ -55,7 +55,7 @@ esac
 # turn that ends on a limit or a dead login is reported.
 inside='[]' failed='[]'
 if [ -n "${account:-}" ]; then
-  inside=$(hook "$(printf '%q inside %q %q' "$here/lo-account.sh" "$account" "$run")")
+  inside=$(hook "$(printf '%q inside %q %q || exit 2' "$here/lo-account.sh" "$account" "$run")")
   failed=$(hook "$(printf '%q failed %q' "$here/lo-account.sh" "$account")")
 fi
 jq -n --argjson a "$base" --argjson s "$(hook "$(printf 'touch %q' "$TURN")")" \
@@ -102,10 +102,12 @@ done < <(git -C "$repo" ls-files -z --others --ignored --exclude-standard --dire
 if [ -n "${account:-}" ]; then
   local_=.claude/settings.local.json
   git ls-files --error-unmatch "$local_" >/dev/null 2>&1 && refuse "$local_ is in git, so nothing can guard a session opened again"
-  guard='[]'
-  if [ "$mode" = allowlist ]; then guard=$(hook "$(printf '%q guard only %q' "$here/lo-account.sh" "$run")")
-  elif "$here/lo-account.sh" dpa "$account"; then guard=$(hook "$(printf '%q guard dpa' "$here/lo-account.sh")"); fi
-  ! "$here/lo-account.sh" dpa "$account" || "$here/lo-account.sh" keep "$sid" || refuse "the session could not be recorded"
+  guard='[]' dpa=0
+  "$here/lo-account.sh" dpa "$account" || dpa=$?
+  [ "$dpa" = 0 ] || [ "$dpa" = 10 ] || refuse "nobody knows whether account $account has a DPA"
+  if [ "$mode" = allowlist ]; then guard=$(hook "$(printf '%q guard only %q || exit 2' "$here/lo-account.sh" "$run")")
+  elif [ "$dpa" = 0 ]; then guard=$(hook "$(printf '%q guard dpa || exit 2' "$here/lo-account.sh")"); fi
+  [ "$dpa" = 10 ] || "$here/lo-account.sh" keep "$sid" || refuse "the session could not be recorded"
   mkdir -p .claude; [ -s "$local_" ] || echo '{}' > "$local_"
   jq --argjson g "$guard" --arg deny "$(cat "$run/deny" 2>/dev/null)" --argjson b "$base" '
     .permissions.deny = ((.permissions.deny // []) + (if $deny == "" then ($b.permissions.deny // []) else ($deny | split(",")) end) | unique)

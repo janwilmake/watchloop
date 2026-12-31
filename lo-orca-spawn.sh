@@ -225,7 +225,11 @@ fi
 if [ -n "$account" ]; then
   why=$("$here/lo-account.sh" check "$account" 2>&1) || die "${why#lo-account: }"
   code=$("$here/lo-account.sh" env "$account") && eval "$code" || die "no environment for account $account"
-elif "$here/lo-account.sh" on; then die "this host has accounts, and no --account was given"; fi
+else
+  on=0; "$here/lo-account.sh" on || on=$?
+  [ "$on" != 0 ] || die "this host has accounts, and no --account was given"
+  [ "$on" = 10 ] || die "nobody knows which accounts this host has (lo-account.sh: $on), so no agent"
+fi
 
 repo=$(git rev-parse --show-toplevel 2>/dev/null) || die "$PWD is not a git checkout"
 repo=$(cd "$repo" && pwd -P)

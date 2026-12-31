@@ -635,7 +635,7 @@ if [ "$1" = "--slot-dir" ]; then
 fi
 
 # With accounts on this host, the tick runs on the one the settings name.
-if [ -x "$SELF/lo-account.sh" ] && ! wrong=$("$SELF/lo-account.sh" orchestrator 2>&1); then
+if ! wrong=$("$SELF/lo-account.sh" orchestrator 2>&1); then
   echo "WRONG-ACCOUNT: ${wrong#lo-account: }"; exit 3
 fi
 

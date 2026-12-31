@@ -473,12 +473,14 @@ case "$mode" in
     { "$CCA" 2>&1 || true; } | grep -q -- --allowlist \
       || { echo "lo-schedule: $CCA has no --allowlist; update multiclaude" >&2; exit 1; }
     account=()
-    if "$here/lo-account.sh" on; then
+    accounts=0; "$here/lo-account.sh" on || accounts=$?
+    [ "$accounts" = 0 ] || [ "$accounts" = 10 ] || { echo "lo-schedule: nobody knows which accounts this host has (lo-account.sh: $accounts), so no agent" >&2; exit 1; }
+    if [ "$accounts" = 0 ]; then
       [ "${LO_BACKEND:-cca}" = orca ] || { echo "lo-schedule: accounts need LO_BACKEND=orca; cca cannot start an agent on another account" >&2; exit 1; }
       own=$(jq -r .account <<<"$job")
       [ ${#acct[@]} -gt 0 ] || [ -z "$own" ] || acct=(--account "$own" --reason "the job's own file asks for it")
       jq -r .prompt <<<"$job" > "$settings.prompt"
-      chosen=$("$here/lo-account.sh" choose --kind 2r --text "$settings.prompt" ${acct[@]+"${acct[@]}"}) || exit 1
+      chosen=$("$here/lo-account.sh" choose --kind 2r --model "$(jq -r .model <<<"$job")" --text "$settings.prompt" ${acct[@]+"${acct[@]}"}) || exit 1
       account=(--account "${chosen%% *}")
     elif [ ${#acct[@]} -gt 0 ]; then echo "lo-schedule: --account needs accounts.json" >&2; exit 1
     fi

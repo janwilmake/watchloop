@@ -13,7 +13,7 @@ mkdir -p "$base" && T=$(cd "$base" && pwd -P) || exit 1
 find "$T" -type f -exec sh -c 'for f do : > "$f"; done' sh {} +
 export HOME=$T/home
 mkdir -p "$HOME" "$T/skill" "$T/scratch" "$T/repo" "$T/bin"
-cp "$root/lo-spawn.sh" "$root/lo-research.sh" "$T/skill/"
+cp "$root/lo-spawn.sh" "$root/lo-research.sh" "$root/lo-account.sh" "$T/skill/"
 cat > "$T/skill/lo-usage.sh" <<EOF
 #!/bin/sh
 case "\$1" in
