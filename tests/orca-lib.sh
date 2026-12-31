@@ -76,7 +76,7 @@ sleep 3; echo turn-over > "$PLAN.turn"
 [ "$plan" = job ] && own /bin/sh -c "sleep 4; echo job-over > '$PLAN.job'; :"
 hook Stop
 case "$plan" in again|sent-on)
-  sleep 1; hook "$([ "$plan" = again ] && echo UserPromptSubmit || echo PreToolUse)"; sleep 6; echo second-over > "$PLAN.job"; hook Stop ;;
+  sleep 1; hook "$([ "$plan" = again ] && echo UserPromptSubmit || echo PreToolUse)"; sleep 9; echo second-over > "$PLAN.job"; hook Stop ;;
 esac
 sleep 60 & wait
 SH
