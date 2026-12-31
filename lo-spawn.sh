@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # lo-spawn.sh — the one route the orchestrator uses to start a coding agent.
 #
-#   lo-spawn.sh <target> <kind> <prompt-file>
+#   lo-spawn.sh <target> <kind> <prompt-file> [--account <dpa|no-dpa|name> --reason "<why>"]
 #
 #   target       a PR number (2952), a ticket id (HYR2-2849), or a label (runbooks-A)
 #   kind         new | review | adopt-review | fix | rework | merge | restack | runbook | followups
+#                | merge-order | after-merge   (these two run on an allowlist)
 #   prompt-file  the agent's task, written by the orchestrator to its scratchpad
+#   --account    another Claude account than the default of the kind; lo-account.sh
+#                decides, and refuses one that this work may not run on
 #
 # The agent runs with skipped permissions in its own clone, so a user may allow
 # this one script in Claude Code's permission rules instead of every `cca` call.
@@ -16,8 +19,13 @@ set -euo pipefail
 
 die() { echo "lo-spawn: $*" >&2; exit 2; }
 
-[ $# -eq 3 ] || die "usage: lo-spawn.sh <target> <kind> <prompt-file>"
-target=$1 kind=$2 prompt_file=$3
+[ $# -ge 3 ] || die "usage: lo-spawn.sh <target> <kind> <prompt-file> [--account <dpa|no-dpa|name> --reason \"<why>\"]"
+target=$1 kind=$2 prompt_file=$3; shift 3
+asked=()
+while [ $# -gt 0 ]; do
+  case "$1" in --account|--reason) [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value" ;; *) die "unknown argument '$1'" ;; esac
+  asked+=("$1" "$2"); shift 2
+done
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck disable=SC1091
@@ -40,6 +48,7 @@ esac
 
 case "$kind" in
   new|review|adopt-review|fix|rework|merge|restack|runbook|followups) ;;
+  merge-order|after-merge) [[ "$target" =~ ^[0-9]+$ ]] || die "$kind needs a PR number" ;;
   *) die "unknown kind '$kind'" ;;
 esac
 case "$target" in
@@ -82,6 +91,12 @@ elif [[ "$target" =~ ^($ticket_re)$ ]]; then
 fi
 
 base=${LO_BASE:-dev}
+# The two agents around a merge do one thing each.
+own_rule=""
+case "$kind" in
+  merge-order) own_rule='- Merge PR #'"$target"' only with `'"$here"'/lo-merge.sh run '"$target"'`, once. When it refuses, report what it printed and stop: no other way to merge, no other PR, no push, no change to a branch or a draft state.' ;;
+  after-merge) own_rule='- You watch and report. Merge, push, deploy, roll back and change nothing. The production half of the runbook is for a person.' ;;
+esac
 # Two kinds need their own line here, or the guard forbids their task: a
 # restack rebases a stack's layers onto each other and force-pushes them, and
 # an adopted PR is a person's, whose draft state is theirs.
@@ -90,6 +105,7 @@ case "$kind" in
   adopt-review) history_rule='- Never merge a PR, never push to '"$base"' or the default branch, never force-push, never rebase a branch with an open PR. The PR you work on is a person'"'"'s: leave its draft state as you found it. Leave every PR you open a draft: only the orchestrator promotes.' ;;
   *) history_rule='- Never merge a PR, never push to '"$base"' or the default branch, never force-push, never rebase a branch with an open PR. Leave every PR you open a draft, and never change the draft state of a PR you did not open: only the orchestrator promotes.' ;;
 esac
+[ -z "$own_rule" ] || history_rule=$own_rule
 guard='
 
 ---
@@ -108,7 +124,54 @@ if [ -s "$here/spawn-guard.md" ]; then
 $(cat "$here/spawn-guard.md")"
 fi
 
-deny=$(cd "$repo" && "$here/lo-research.sh" deny) || die "no deny list, so no agent"
+sid=$(uuidgen | tr A-Z a-z)   # lo-usage.sh takes no other case
+ticket=""
+if [[ "$target" =~ ^[0-9]+$ ]]; then ticket=$(grep -oE "$ticket_re" <<<"$prompt" | head -1 || true)
+elif [[ "$target" =~ ^($ticket_re)$ ]]; then ticket=$target; fi
+
+# The account, before the limits: the deny list names the MCP servers that this
+# account sees. The variables it sets hold for everything below.
+account=()
+if "$here/lo-account.sh" on 2>/dev/null; then
+  [ "${LO_BACKEND:-cca}" = orca ] || die "accounts need LO_BACKEND=orca; cca cannot start an agent on another account"
+  chosen=$("$here/lo-account.sh" choose --kind "$kind" --text "$real" ${ticket:+--ticket "$ticket"} \
+    $([[ "$target" =~ ^[0-9]+$ ]] && echo "--pr $target") ${asked[@]+"${asked[@]}"}) || die "no account, so no agent"
+  account=(--account "${chosen%% *}")
+  LO_ACCOUNT_PCT=$("$here/lo-account.sh" pct "${chosen%% *}"); export LO_ACCOUNT_PCT
+  code=$("$here/lo-account.sh" env "${chosen%% *}") && eval "$code" || die "no environment for ${chosen%% *}"
+elif [ ${#asked[@]} -gt 0 ]; then die "--account needs accounts.json beside this script"
+fi
+
+# What the agent may do. A coding agent skips the permission prompts, without
+# the tools of the deny list. The two agents around a merge need so little that
+# they get an allowlist: anything outside it is refused.
+case "$kind" in
+  merge-order|after-merge)
+    if [ "$kind" = merge-order ]; then "$here/lo-merge.sh" check "$target" || die "the merge would be refused, so no agent"
+    else
+      [ "$(cd "$repo" && gh pr view "$target" --json state --jq .state 2>/dev/null)" = MERGED ] || die "PR #$target is not merged"
+    fi
+    run="$HOME/.claude/watchloop/runs/$sid"; mkdir -p "$run"; chmod 700 "$run"
+    rules=(--allow "Edit(/$run/**)" --allow "Bash($here/lo-log.sh $target note:*)" --allow "Bash($here/lo-problem.sh:*)"
+      --allow "Bash(gh pr view $target:*)" --allow "Bash(gh pr checks $target:*)")
+    if [ "$kind" = merge-order ]; then rules+=(--allow "Bash($here/lo-merge.sh run $target)")
+    else
+      rules+=(--allow Read --allow Grep --allow Glob --allow "Bash(gh run list:*)" --allow "Bash(gh run view:*)")
+      while read -r verb rule; do
+        case "$verb $rule" in
+          "allow mcp__"*[Ll]inear__*|"allow mcp__"*[Aa]xiom__*|"allow Bash($here/lo-research.sh git:*)") rules+=(--allow "$rule") ;;
+        esac
+      done < <(cd "$repo" && "$here/lo-research.sh" rules --data)
+    fi
+    while read -r verb rule; do [ "$verb" != deny ] || rules+=(--deny "$rule"); done < <("$here/lo-research.sh" rules)
+    "$here/lo-allowlist.sh" "$run/settings.json" "${rules[@]}"
+    limits=(--allowlist "$run/settings.json")
+    guard="$guard
+- You run on an allowlist: a call outside it is refused at once. Take that as a fact and never look for a way around it. Write files only in $run. Your report is one entry on the PR: write the detail to $run/report.md, then \`$here/lo-log.sh $target note \"<one line>\" $run/report.md\`. Name no customer in it." ;;
+  *)
+    deny=$(cd "$repo" && "$here/lo-research.sh" deny) || die "no deny list, so no agent"
+    limits=(--dangerously-skip-permissions "--disallowedTools=$deny") ;;
+esac
 
 # The prompts let an agent wait on its own background work, and the brief
 # says the session stays while a turn runs. An older cca has no turn hook and
@@ -123,12 +186,10 @@ export CCA_GRACE CCA_MAX_BUSY
 brief=$("$here/lo-usage.sh" brief "$kind") || die "no resource brief for '$kind'"
 effort=$("$here/lo-usage.sh" effort "$kind") || die "no effort level for '$kind'"
 
-sid=$(uuidgen)
 if [[ "$target" =~ ^[0-9]+$ ]]; then
-  ticket=$(grep -oE "$ticket_re" <<<"$prompt" | head -1 || true)
-  "$here/lo-usage.sh" tag "$sid" "${ticket:-none}" --kind "$kind" --pr "$target" >/dev/null 2>&1 || true
+  "$here/lo-usage.sh" tag "$sid" "${ticket:-none}" --kind "$kind" --pr "$target" ${account[@]+"${account[@]}"} >/dev/null 2>&1 || true
 elif [[ "$target" =~ ^($ticket_re)$ ]]; then
-  "$here/lo-usage.sh" tag "$sid" "$target" --kind "$kind" >/dev/null 2>&1 || true
+  "$here/lo-usage.sh" tag "$sid" "$target" --kind "$kind" ${account[@]+"${account[@]}"} >/dev/null 2>&1 || true
 fi
 
 cd "$repo"
@@ -138,9 +199,8 @@ limit=(timeout 90)
 out=$(CCA_SLOTS="${LO_MAX_AGENTS:-16}" LO_SPAWN_LABEL="$target" ${limit[@]+"${limit[@]}"} "$cca_bin" "$prompt$guard
 
 $brief" --effort "$effort" \
-  --dangerously-skip-permissions \
-  --disallowedTools="$deny" \
-  --non-interactive --model opus --session-id "$sid" 2>&1 | tail -1) || true
+  "${limits[@]}" \
+  --non-interactive --model opus --session-id "$sid" ${account[@]+"${account[@]}"} 2>&1 | tail -1) || true
 
 # An error of the Orca backend can name a worktree, agent-N-…: only its own
 # success line counts.
@@ -156,4 +216,4 @@ if [[ "$target" =~ ^[0-9]+$ ]]; then
   mkdir -p "$HOME/.claude/watchloop/dispatched"
   echo "$slot" > "$HOME/.claude/watchloop/dispatched/$target"
 fi
-echo "$target $kind slot=$slot"
+echo "$target $kind slot=$slot${account[1]:+ account=${account[1]}}"

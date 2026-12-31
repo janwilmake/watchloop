@@ -69,6 +69,27 @@ ready for review, and asks for a merge order.
 A merge moves the base branch, so other open PRs can start to conflict. That is
 `REGATE` work on the next tick, like any other.
 
+## The merge itself: `lo-merge.sh`
+
+The loop merges only through this script, never with `gh pr merge` by hand.
+
+1. Record the order first, with the email and the permalink of the message that
+   gives it: `lo-merge.sh order <PR#> --from <email> --link <permalink>`. Add
+   `--production` for a production order, and `--knows-block` when the person
+   knows the block. For the standing order: `lo-merge.sh order <PR#> --standing`.
+2. `lo-merge.sh check <PR#>` prints each line of step 1 above that fails.
+3. `lo-merge.sh run <PR#>` checks again, sets the merge-order status and merges.
+   An order serves one merge, and holds for `LO_MERGE_ORDER_HOURS`.
+
+**An agent may do step 3 in place of the tick**, the one exception to "never an
+agent": `lo-spawn.sh <PR#> merge-order <prompt-file>`. It starts only with a
+recorded order, and its allowlist holds that one command for that one PR. The
+reading of the order, and who may give it, stay with the tick.
+
+**After a merge**, `lo-spawn.sh <PR#> after-merge <prompt-file>` starts an agent
+that watches CI and the deploy and reports on the PR. It runs on an allowlist
+without a write: no merge, no push, no ticket change, no rollback.
+
 ## A production order: the steps
 
 The rule, and who may give the order, are in the Hard rules of `SKILL.md`.

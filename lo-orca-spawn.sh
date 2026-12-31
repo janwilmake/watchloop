@@ -3,7 +3,7 @@
 #
 #   lo-orca-spawn.sh "<prompt>" --non-interactive --session-id <uuid>
 #                    (--dangerously-skip-permissions --disallowedTools=<list> | --allowlist <settings.json>)
-#                    [--model <model>] [--effort <level>]
+#                    [--model <model>] [--effort <level>] [--account <name>]
 #   lo-orca-spawn.sh --sweep     settle the worktrees of agents that ended; one line per worktree
 #
 # `LO_BACKEND=orca` makes lo-spawn.sh, lo-schedule.sh and lo-research.sh call
@@ -59,8 +59,10 @@ get() { cat "$1/$2" 2>/dev/null || true; }
 # unsafe <worktree> [run]: why it must stay, or nothing when it may go. A git
 # command that fails is a reason too.
 unsafe() {
-  local dirty ahead left out="" sum f n=0 sha from tip
-  dirty=$(git -C "$1" status --porcelain --untracked-files=all 2>/dev/null) || { echo "git cannot read it"; return; }
+  local dirty ahead left out="" sum f n=0 sha from tip own=()
+  # The local settings are the wrapper's; a change to them counts below.
+  [ ! -s "${2:-/nonexistent}/local.json" ] || own=(-- . ':(exclude).claude/settings.local.json')
+  dirty=$(git -C "$1" status --porcelain --untracked-files=all ${own[@]+"${own[@]}"} 2>/dev/null) || { echo "git cannot read it"; return; }
   # HEAD, and what the agent switched away from: a commit made on no branch is
   # held by nothing else once the worktree and its reflog are gone. A branch
   # counts as it is now, since the agent can have come back to amend or rebase
@@ -80,6 +82,15 @@ unsafe() {
   done < <(get "${2:-/nonexistent}" copied)
   [ "$n" = 0 ] || out="$out${out:+, }$n changed file(s) that git ignores"
   printf '%s' "$out"
+}
+# remove <run> <worktree> <id>: Orca refuses a folder with a file git counts as
+# new, and the wrapper's local settings can be one. They come back when it stays.
+remove() {
+  local f="$2/.claude/settings.local.json"
+  [ ! -s "$1/local.json" ] || unlink "$f" 2>/dev/null || true
+  orca_json worktree rm --worktree "id:$3" && return 0
+  [ ! -s "$1/local.json" ] || [ ! -d "$2" ] || cp "$1/local.json" "$f" 2>/dev/null || true
+  return 1
 }
 # forget <run>: drop its state, once its worktree is gone.
 forget() {
@@ -141,7 +152,7 @@ sweep() {
     branch=$(git -C "$wt" branch --show-current 2>/dev/null || true)
     reason=$(unsafe "$wt" "$run")
     if [ -z "$reason" ]; then
-      if orca_json worktree rm --worktree "id:$id"; then
+      if remove "$run" "$wt" "$id"; then
         # The agent's own branch, never one that was there before it. `-d`
         # refuses a branch whose commits its upstream does not have.
         if [ -n "$branch" ] && ! grep -qxF -- "$branch" "$run/branches"; then
@@ -182,20 +193,20 @@ if [ "${1:-}" = --sweep ]; then
 fi
 
 # --- read the flags ----------------------------------------------------------
-[ $# -ge 1 ] || { sed -n '4,7p' "$0" >&2; exit 1; }
+[ $# -ge 1 ] || { sed -n '4,8p' "$0" >&2; exit 1; }
 prompt=$1; shift
 [ -n "$prompt" ] || die "empty prompt"
-allowlist="" deny="" skip=0 unattended=0 model="" effort="" sid=""
+allowlist="" deny="" skip=0 unattended=0 model="" effort="" sid="" account=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --non-interactive) unattended=1; shift; continue ;;
     --dangerously-skip-permissions) skip=1; shift; continue ;;
     --disallowedTools=*) deny=${1#*=}; shift; continue ;;
-    --allowlist|--model|--effort|--session-id) [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value" ;;
+    --allowlist|--model|--effort|--session-id|--account) [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value" ;;
     *) die "unknown flag '$1': no agent starts with a limit this script cannot pass on" ;;
   esac
   case "$1" in
-    --allowlist) allowlist=$2 ;; --model) model=$2 ;; --effort) effort=$2 ;; --session-id) sid=$2 ;;
+    --allowlist) allowlist=$2 ;; --model) model=$2 ;; --effort) effort=$2 ;; --session-id) sid=$2 ;; --account) account=$2 ;;
   esac
   shift 2
 done
@@ -209,6 +220,13 @@ else
   [ "$skip" = 1 ] && [ -n "$deny" ] || die "no deny list and no allowlist, so no agent"
 fi
 
+# With accounts on this host each agent names one, and it is checked here, in
+# the terminal before claude starts, and in the session before its first word.
+if [ -n "$account" ]; then
+  why=$("$here/lo-account.sh" check "$account" 2>&1) || die "${why#lo-account: }"
+  code=$("$here/lo-account.sh" env "$account") && eval "$code" || die "no environment for account $account"
+elif "$here/lo-account.sh" on; then die "this host has accounts, and no --account was given"; fi
+
 repo=$(git rev-parse --show-toplevel 2>/dev/null) || die "$PWD is not a git checkout"
 repo=$(cd "$repo" && pwd -P)
 type -P "$ORCA" >/dev/null || die "no Orca CLI '$ORCA' (LO_ORCA_BIN names another one)"
@@ -220,7 +238,7 @@ config=${CLAUDE_CONFIG_DIR:-}
 main=$(dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)")
 jq -e --arg r "$main" '.projects[$r].hasTrustDialogAccepted == true' \
   "${config:-$HOME}/.claude.json" >/dev/null 2>&1 \
-  || die "Claude Code does not trust $main yet: run \`claude\` there once and accept"
+  || die "Claude Code does not trust $main yet${account:+ on account $account}: run \`${account:+CLAUDE_CONFIG_DIR='${config:-$HOME/.claude}' }claude\` there once and accept"
 
 # --- take a slot -------------------------------------------------------------
 # The same mutex and locks as `cca`: see the comments there.
@@ -272,7 +290,7 @@ undo() {
     echo "agent-$slot -> $wt"; exit 0
   fi
   [ -z "$term" ] || orca_json terminal close --terminal "$term" || true
-  if [ -n "$id" ] && [ -z "$(unsafe "$wt" "$run")" ] && orca_json worktree rm --worktree "id:$id"; then forget "$run"; fi
+  if [ -n "$id" ] && [ -z "$(unsafe "$wt" "$run")" ] && remove "$run" "$wt" "$id"; then forget "$run"; fi
   [ -n "$id" ] || [ ! -d "$run" ] || forget "$run"
   [ -s "$lock" ] || unlink "$lock" 2>/dev/null || true
   exit 1
@@ -295,7 +313,7 @@ cores=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 workers=$(( (cores - 2) / (others + 1) ))
 [ "$workers" -ge 1 ] || workers=1; [ "$workers" -le 4 ] || workers=4
 {
-  for v in slot name lock model effort sid config repo; do printf '%s=%q\n' "$v" "${!v}"; done
+  for v in slot name lock model effort sid config repo account; do printf '%s=%q\n' "$v" "${!v}"; done
   printf 'mode=%q\n' "$([ -n "$allowlist" ] && echo allowlist || echo deny)"
   printf 'workers=%q\ngrace=%q\nmax_busy=%q\nstart_max=%q\nhung_min=%q\n' "${CCA_TEST_WORKERS:-$workers}" \
     "${CCA_GRACE:-120}" "${CCA_MAX_BUSY:-7200}" "${LO_ORCA_START_MAX:-180}" "${LO_HUNG_MIN:-45}"
@@ -304,7 +322,7 @@ workers=$(( (cores - 2) / (others + 1) ))
 # --- the worktree, then the terminal ----------------------------------------
 limit 20 git -C "$repo" fetch -q origin "$BASE" 2>/dev/null </dev/null || true
 orca_json worktree create --repo "path:$repo" --name "$name" --no-parent --base-branch "origin/$BASE" \
-  --setup skip --comment "watchloop agent-$slot: ${LO_SPAWN_LABEL:-agent}" || die "no worktree: $why"
+  --setup skip --comment "watchloop agent-$slot: ${LO_SPAWN_LABEL:-agent}${account:+ on $account}" || die "no worktree: $why"
 id=$(jq -r '.result.worktree.id // empty' <<<"$reply"); wt=$(jq -r '.result.worktree.path // empty' <<<"$reply")
 [ -n "$id" ] && [ -d "$wt" ] || die "Orca named no worktree"
 # On record before anything else can fail, so that the sweep finds it.
@@ -322,7 +340,7 @@ first=$(orca_cli terminal list --worktree "id:$id" --json 2>/dev/null | jq -r '.
 # --keep-open: a terminal opened from an Orca worker closes with that worker,
 # and the agent outlives the tick that started it. `exec` leaves no shell
 # between the terminal and the wrapper, so closing the terminal ends the agent.
-orca_json terminal create --worktree "id:$id" --title "agent-$slot ${LO_SPAWN_LABEL:-}" --keep-open \
+orca_json terminal create --worktree "id:$id" --title "agent-$slot ${LO_SPAWN_LABEL:-}${account:+ [$account]}" --keep-open \
   --command "exec /bin/bash $(printf '%q %q' "$here/lo-orca-agent.sh" "$run")" || die "no terminal: $why"
 term=$(jq -r '.result.terminal.handle // empty' <<<"$reply"); printf '%s\n' "$term" > "$run/terminal"
 for _ in $(seq 1 "${LO_ORCA_START_WAIT:-30}"); do
@@ -333,6 +351,14 @@ done
 if [ ! -s "$run/claude.pid" ]; then
   # Copying the ignored files can take longer; a held lock says it runs.
   live "$(cat "$lock" 2>/dev/null || true)" || die "the terminal never started the agent"
+elif [ -n "$account" ]; then
+  # The session's own check comes before the model sees the prompt. A slow start
+  # is no refusal: the check still stops the agent later.
+  for _ in $(seq 1 "${LO_ORCA_START_WAIT:-30}"); do
+    [ ! -s "$run/refused" ] || die "the agent was stopped: $(cat "$run/refused")"
+    [ ! -s "$run/account-ok" ] || break
+    sleep 1
+  done
 fi
 # The answer first: a caller whose time runs out below would else take a
 # running agent for one that never started, and send a second.

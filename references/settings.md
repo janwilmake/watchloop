@@ -22,6 +22,11 @@ and every tick read it:
 | `LO_RAM_PER_AGENT`    | `RAM_PER_AGENT_GB`  | GB per agent (default `2.5`; raise it for a stack running Docker or a local DB) |
 | `LO_BACKEND`          | —                   | what starts an agent: `cca` (default), or `orca` for an Orca worktree and terminal. Any other value starts nothing. See "Agents in Orca" in `references/spawning.md` |
 | `LO_ORCA_BIN`         | —                   | the Orca CLI (default: `orca`, on Linux `orca-ide`) |
+| `LO_ACCOUNTS`         | —                   | the file with the Claude accounts agents may run on (default `accounts.json` beside the scripts; no file = the account of the session). See "Claude accounts" in `references/spawning.md` |
+| `LO_ACCOUNT_MAX_PCT`  | —                   | an account that used this percentage of its limit takes no work (default `95`) |
+| `LO_DPA_HOME`         | —                   | the folder of the DPA guard, with the organizations under a DPA (default `~/.hyre-dpa`) |
+| `LO_CUSTOMER_TICKET_RE` | —                 | what marks a customer's own ticket, as a regular expression on the ticket's text; empty = a customer request, an inbox source, or a `Source:` line that is not none or internal |
+| `LO_MERGE_ORDER_HOURS` | —                  | how long a recorded merge order holds (default `72`) |
 | `LO_MAX_AGENTS`       | `MAX_AGENTS_CAP`    | ceiling on concurrent agents; `0` = unlimited (default `0`) |
 | `LO_SPAWN_ONLY`       | none                | for a trial: an extended regular expression; an agent starts only for a target that matches it as a whole: a ticket id, a PR number, the name of a scheduled job, or `slack-2s`, `slack-2t`, `slack-2i` for research. Empty = every target |
 | `LO_SLOT_SCAN`        | `SLOT_SCAN`         | agent slots to probe for liveness (default: what RAM allows, floor 8) |

@@ -51,9 +51,17 @@ esac
 # send the agent on without a new prompt, so a tool call sets it again.
 # claude reads one --settings, so the
 # hooks and the allowlist go into one file.
+# On a named account the session checks its own login before each prompt, and a
+# turn that ends on a limit or a dead login is reported.
+inside='[]' failed='[]'
+if [ -n "${account:-}" ]; then
+  inside=$(hook "$(printf '%q inside %q %q' "$here/lo-account.sh" "$account" "$run")")
+  failed=$(hook "$(printf '%q failed %q' "$here/lo-account.sh" "$account")")
+fi
 jq -n --argjson a "$base" --argjson s "$(hook "$(printf 'touch %q' "$TURN")")" \
-  --argjson e "$(hook "$(printf 'touch %q; rm -f %q' "$MARK" "$TURN")")" '
-  {UserPromptSubmit: $s, PreToolUse: $s, Stop: $e, StopFailure: $e} as $h
+  --argjson e "$(hook "$(printf 'touch %q; rm -f %q' "$MARK" "$TURN")")" \
+  --argjson i "$inside" --argjson f "$failed" '
+  {UserPromptSubmit: ($i + $s), PreToolUse: $s, Stop: $e, StopFailure: ($f + $e)} as $h
   | $a | reduce ($h | keys[]) as $k (.; .hooks[$k] = ((.hooks[$k] // []) + $h[$k]))' > "$run/settings.json" \
   && [ -s "$run/settings.json" ] || refuse "no settings file"
 args+=(--settings "$run/settings.json")
@@ -82,13 +90,37 @@ while IFS= read -r -d '' f; do
     "${copy[@]}" "$repo/$f" "$f" 2>/dev/null || cp -R "$repo/$f" "$f" || echo "$name: could not copy $f"
     # The sweep keeps a worktree where one of these was changed. Folders and
     # caches hold generated files, which change all the time.
-    case "$f" in *.tsbuildinfo|*.log|*cache*) ;; *) [ ! -f "$f" ] || printf '%s\t%s\n' "$(cksum < "$f")" "$f" >> "$run/copied" ;; esac
+    case "$f" in .claude/settings.local.json|*.tsbuildinfo|*.log|*cache*) ;; *) [ ! -f "$f" ] || printf '%s\t%s\n' "$(cksum < "$f")" "$f" >> "$run/copied" ;; esac
   fi
 done < <(git -C "$repo" ls-files -z --others --ignored --exclude-standard --directory)
+
+# A session outlives its agent: a person, or Orca, can open it again in this
+# folder, on any account and without the limits above. These local settings hold
+# for every session here: the denied tools, and a check before each prompt and
+# each tool call that stops a DPA session on an account without one, and any
+# session of an agent that ran on an allowlist.
+if [ -n "${account:-}" ]; then
+  local_=.claude/settings.local.json
+  git ls-files --error-unmatch "$local_" >/dev/null 2>&1 && refuse "$local_ is in git, so nothing can guard a session opened again"
+  guard='[]'
+  if [ "$mode" = allowlist ]; then guard=$(hook "$(printf '%q guard only %q' "$here/lo-account.sh" "$name")")
+  elif "$here/lo-account.sh" dpa "$account"; then guard=$(hook "$(printf '%q guard dpa' "$here/lo-account.sh")"); fi
+  ! "$here/lo-account.sh" dpa "$account" || "$here/lo-account.sh" keep "$sid" || refuse "the session could not be recorded"
+  mkdir -p .claude; [ -s "$local_" ] || echo '{}' > "$local_"
+  jq --argjson g "$guard" --arg deny "$(cat "$run/deny" 2>/dev/null)" --argjson b "$base" '
+    .permissions.deny = ((.permissions.deny // []) + (if $deny == "" then ($b.permissions.deny // []) else ($deny | split(",")) end) | unique)
+    | .hooks.UserPromptSubmit = ((.hooks.UserPromptSubmit // []) + $g) | .hooks.PreToolUse = ((.hooks.PreToolUse // []) + $g)' "$local_" > "$run/local.json" \
+    && [ -s "$run/local.json" ] && cp "$run/local.json" "$local_" || refuse "no local settings for the folder"
+  printf '%s\t%s\n' "$(cksum < "$local_")" "$local_" >> "$run/copied"
+fi
 
 # The account and the MCP servers the deny list was made for are those of the
 # session that spawned this agent, so the agent gets the same config folder.
 if [ -n "$config" ]; then export CLAUDE_CONFIG_DIR="$config"; else unset CLAUDE_CONFIG_DIR; fi
+if [ -n "${account:-}" ]; then
+  why=$("$here/lo-account.sh" check "$account" 2>&1) || refuse "${why#lo-account: }"
+  code=$("$here/lo-account.sh" env "$account") && eval "$code" || refuse "no environment for account $account"
+fi
 # LO_ORCA_RUN marks every process this agent starts, for the sweep.
 export LO_SLOT="$slot" TEST_WORKERS="$workers" LO_ORCA_RUN="$name"
 # Orca restarts a Claude terminal by itself, when a person selects another

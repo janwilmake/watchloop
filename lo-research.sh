@@ -2,7 +2,7 @@
 # lo-research.sh — start a research agent on an allowlist, not on skipped permissions.
 #
 #   lo-research.sh run --channel C --thread TS --kind 2s|2t|2i [--data] [--intercom]
-#                      [--prompt-file F] [--dry-run]
+#                      [--prompt-file F] [--account <dpa|no-dpa|name> --reason R] [--dry-run]
 #                                start one cca agent that answers in that one Slack thread
 #   lo-research.sh reply <channel> <thread ts> <run dir> <file name>
 #                                the agent's only post: one file of its run dir, into that thread
@@ -15,6 +15,7 @@
 #                                print the allow and deny rules a research agent gets
 #   lo-research.sh deny          the tools no coding agent of the loop gets, as one
 #                                value for `--disallowedTools=`
+#   lo-research.sh connected     the MCP servers that are signed in here now, one per line
 #   lo-research.sh servers       this host's MCP servers, each with "allow", "read"
 #                                (no writes) or "deny": what `deny` does to them
 #
@@ -155,6 +156,21 @@ rules() {
     "Bash(gh pr view:*)" "Bash(gh pr list:*)" "Bash(gh pr diff:*)" "Bash(gh pr checks:*)" \
     "Bash(gh issue view:*)" "Bash(gh issue list:*)" "Bash(gh search:*)" \
     "Bash(gh run list:*)" "Bash(gh run view:*)"
+  # The same servers under the names this host and account give them: a
+  # claude.ai connector is mcp__claude_ai_Linear. Not a claude.ai Slack: that
+  # one belongs to a person.
+  local s p tools
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    p=$(tool_prefix "$s") tools=""
+    if in_list "$s" linear; then tools=$LINEAR_READ
+    elif in_list "$s" slack; then case "$s" in claude.ai*) ;; *) tools=$SLACK_READ ;; esac
+    elif in_list "$s" "hyre*staging*"; then tools=$HYRE_READ
+    elif [ "$data" = 1 ] && in_list "$s" "hyre*"; then tools=$HYRE_READ
+    elif [ "$data" = 1 ] && in_list "$s" axiom; then tools=$AXIOM_READ
+    elif [ "$intercom" = 1 ] && in_list "$s" intercom; then tools=$INTERCOM_READ; fi
+    for t in $tools; do echo "allow ${p}__$t"; done
+  done < <(servers 2>/dev/null || true)
   for t in $LINEAR_READ; do echo "allow mcp__linear__$t"; done
   for t in $SLACK_READ; do echo "allow mcp__slack__$t"; done
   for t in $HYRE_READ; do echo "allow mcp__claude_ai_Hyre_Staging__$t"; done
@@ -195,6 +211,7 @@ servers() {
       jq -r '.claudeAiMcpEverConnected // [] | .[]' "$account" 2>/dev/null || true
     } | awk '!seen[$0]++' > "$cache.$$"
     mv "$cache.$$" "$cache"
+    awk '/ - .*Connected/ && (i = index($0, ": ")) { print substr($0, 1, i - 1) }' <<<"$out" > "$cache.up"
   elif [ -s "$cache" ]; then
     echo "lo-research: claude mcp list failed or named no server; using the MCP servers of an older list" >&2
   else
@@ -244,6 +261,13 @@ case "$mode" in
         fi
       done <<<"$list"
     } | paste -sd, - ;;
+  connected)
+    servers >/dev/null || exit 1
+    up="$HOME/.claude/watchloop/mcp-servers"
+    if [ "${LO_BACKEND:-cca}" = orca ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+      up="$up-$(printf '%s' "$CLAUDE_CONFIG_DIR" | cksum | cut -d' ' -f1)"
+    fi
+    cat "$up.up" 2>/dev/null || true ;;
   servers)
     list=$(servers) || exit 1
     while IFS= read -r s; do
@@ -313,7 +337,7 @@ case "$mode" in
       --text 2>&1 </dev/null) || { echo "lo-research: post failed: $out" >&2; exit 1; }
     printf '%s\n' "$out" ;;
   run)
-    ch="" ts="" kind="" pfile="" dry=0 flags=()
+    ch="" ts="" kind="" pfile="" dry=0 flags=() acct=()
     while [ $# -gt 0 ]; do
       case "$1" in
         --channel) ch=$2; shift 2 ;;
@@ -321,6 +345,7 @@ case "$mode" in
         --kind) kind=$2; shift 2 ;;
         --prompt-file) pfile=$2; shift 2 ;;
         --data|--intercom) flags+=("$1"); shift ;;
+        --account|--reason) acct+=("$1" "$2"); shift 2 ;;
         --dry-run) dry=1; shift ;;
         *) echo "lo-research: unknown argument $1" >&2; exit 1 ;;
       esac
@@ -333,6 +358,16 @@ case "$mode" in
     body=$(if [ -n "$pfile" ]; then cat "$pfile"; else cat; fi)
     [ -n "$body" ] || { echo "lo-research: empty prompt" >&2; exit 1; }
     mkdir -p "$RUNS"; chmod 700 "$RUNS"
+    # The account comes first: the names of the MCP servers are that account's.
+    account=()
+    if "$here/lo-account.sh" on; then
+      [ "${LO_BACKEND:-cca}" = orca ] || { echo "lo-research: accounts need LO_BACKEND=orca; cca cannot start an agent on another account" >&2; exit 1; }
+      printf '%s\n' "$body" > "$RUNS/$$.ask"
+      chosen=$("$here/lo-account.sh" choose --kind "$kind" --text "$RUNS/$$.ask" ${acct[@]+"${acct[@]}"} $([ "$dry" = 0 ] || echo --dry-run)) || { unlink "$RUNS/$$.ask"; exit 1; }
+      unlink "$RUNS/$$.ask"
+      account=(--account "${chosen%% *}"); code=$("$here/lo-account.sh" env "${chosen%% *}") && eval "$code" || exit 1
+    elif [ ${#acct[@]} -gt 0 ]; then echo "lo-research: --account needs accounts.json" >&2; exit 1
+    fi
     find "$RUNS" -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} + 2>/dev/null || true
     sid=$(uuidgen | tr A-Z a-z)
     run="$RUNS/$sid"; mkdir -m 700 "$run"
@@ -375,7 +410,7 @@ $("$here/lo-usage.sh" brief "$kind")"
     # turn hook and ends it mid-turn.
     grep -q UserPromptSubmit "$(command -v "$CCA")" 2>/dev/null \
       || { echo "lo-research: $CCA ends a session in the middle of a turn; update multiclaude" >&2; exit 1; }
-    "$here/lo-usage.sh" tag "$sid" - --kind "$kind" >/dev/null 2>&1 || true
-    (cd "$REPO" && LO_SPAWN_LABEL="slack-$kind" "$CCA" "$prompt" --non-interactive --allowlist "$settings" --model opus --effort "$effort" --session-id "$sid") ;;
-  *) sed -n '2,26p' "$0" >&2; exit 1 ;;
+    "$here/lo-usage.sh" tag "$sid" - --kind "$kind" ${account[@]+"${account[@]}"} >/dev/null 2>&1 || true
+    (cd "$REPO" && LO_SPAWN_LABEL="slack-$kind" "$CCA" "$prompt" --non-interactive --allowlist "$settings" --model opus --effort "$effort" --session-id "$sid" ${account[@]+"${account[@]}"}) ;;
+  *) sed -n '2,27p' "$0" >&2; exit 1 ;;
 esac

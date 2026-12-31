@@ -1,0 +1,23 @@
+{
+  "accounts": {
+    "dpa-one": {
+      "configDir": "~/Library/Application Support/orca/claude-profiles/<account id>/home",
+      "organizationUuid": "00000000-0000-0000-0000-000000000001"
+    },
+    "dpa-two": {
+      "configDir": "~/.claude-two",
+      "organizationUuid": "00000000-0000-0000-0000-000000000002"
+    },
+    "personal": {
+      "configDir": "~/.claude",
+      "organizationUuid": "00000000-0000-0000-0000-000000000003"
+    }
+  },
+  "defaults": {},
+  "orchestrator": "dpa",
+  "needs": {
+    "after-merge": [
+      "linear"
+    ]
+  }
+}

@@ -104,11 +104,11 @@ jobs:
       - name: The Orca backend and the Slack catch-up
         run: |
           pids=()
-          for t in orca-backend orca-sweep slack-catchup; do
+          for t in orca-backend orca-sweep slack-catchup accounts; do
             bash "tests/$t.sh" > "$RUNNER_TEMP/$t.log" 2>&1 & pids+=($!)
           done
           rc=0; for p in "${pids[@]}"; do wait "$p" || rc=1; done
-          cat "$RUNNER_TEMP"/{orca-backend,orca-sweep,slack-catchup}.log
+          cat "$RUNNER_TEMP"/{orca-backend,orca-sweep,slack-catchup,accounts}.log
           exit "$rc"
       - name: The build runtime's shell scripts parse
         run: |
