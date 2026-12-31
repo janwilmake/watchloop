@@ -17,7 +17,7 @@ sweep; check "said once" test -z "$OUT"
 for p in again sent-on; do
   fresh $p; spawn LO_BACKEND=orca; until_ok 40 free
   check "$p: not ended in its second stretch of work" grep -q second-over "$PLAN.job"
-  grep -q second-over "$PLAN.job" || { echo "     spawn: $OUT"; tail -n 5 "$O"/agent-1-*/{ended,refused} "$R/terminal.log" 2>/dev/null | sed 's/^/     /'; date '+     %T'; ps -A -o pid= -o etime= -o args= | grep -F "$R" | cut -c1-200 | sed 's/^/     /'; uptime; }
+  grep -q second-over "$PLAN.job" || tail -n 5 "$O"/agent-1-*/{ended,refused} "$R/terminal.log" 2>/dev/null
   sweep
 done
 
