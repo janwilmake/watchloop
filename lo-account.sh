@@ -6,6 +6,8 @@
 #                        [--account <dpa|no-dpa|name> --reason "<why>"]
 #                                            pick the account for one piece of work, and record it;
 #                                            prints "<name> <dpa|no-dpa> <why>"
+#   lo-account.sh origin <ticket> <slack|linear>
+#                                            record where a ticket comes from
 #   lo-account.sh check <name>               is the expected organization signed in, and does the login still run?
 #   lo-account.sh env <name>                 shell code that puts a process on that account, for eval
 #   lo-account.sh run <name> <command…>      run one command on that account
@@ -32,8 +34,8 @@
 # Fixed reasons for a DPA account, which no --reason lifts: this ticket or PR, or
 # a ticket the PR names, ran on one before; its text or the prompt names an
 # organization that requires a DPA; or that cannot be checked, as with a file or
-# an image. A default (the kind of work, a customer's ticket, a Slack message, a
-# PR without a ticket) can be lifted with a reason. No account that is allowed
+# an image; or it names a ticket that ran on one. A default (the kind of work, a customer's ticket, a Slack message, a
+# PR without a ticket, with Slack on a ticket of unknown origin) can be lifted with a reason. No account that is allowed
 # and works: nothing starts.
 #
 # An empty list of organizations counts as no list, unless the owner has set
@@ -79,6 +81,8 @@ on() {
 # record_ok <levels|dpa-sessions>: what ran under the DPA can be read. A record
 # that is gone after accounts were used is no record without entries.
 record_ok() {
+  local d
+  for d in "${STATE%/*}" "$STATE"; do [ ! -e "$d" ] || { [ -d "$d" ] && [ -r "$d" ] && [ -x "$d" ]; } || return 1; done
   if [ -e "$STATE/$1" ]; then [ -f "$STATE/$1" ] && [ -r "$STATE/$1" ]
   else [ ! -e "$STATE/choices.jsonl" ]; fi
 }
@@ -251,8 +255,27 @@ tickets_in() {
   { grep -oiE "(^|[^A-Za-z0-9])($re)" || true; } | { grep -oiE "($re)\$" || true; } | tr 'a-z' 'A-Z' | sort -u
 }
 
+# read_pr <number> <file>: 0 read, 2 GitHub says there is no such PR, 1 not read.
+read_pr() {
+  (cd "${LO_REPO:-.}" && limit 40 gh pr view "$1" --json title,body,headRefName,comments,reviews) > "$2" 2>"$2.err" </dev/null || : > "$2"
+  ! jq -e 'type == "object" and has("title")' "$2" >/dev/null 2>&1 || return 0
+  : > "$2"; ! grep -q 'Could not resolve to a PullRequest' "$2.err" || return 2
+  return 1
+}
+# pr_tickets <file>: the PR's own tickets, those in its title and branch.
+pr_tickets() { jq -r '"\(.title)\n\(.headRefName)"' "$1" | tickets_in; }
+# ran_dpa <ticket or #PR>: earlier work on it ran under the DPA.
+ran_dpa() {
+  local r=0
+  [ -e "$STATE/levels" ] || return 1
+  grep -qxF -- "$1 dpa" "$STATE/levels" || r=$?
+  [ "$r" -le 1 ] || die "$STATE/levels cannot be read. Nothing was started"
+  return "$r"
+}
+mark_dpa() { local n; for n in "$@"; do ran_dpa "$n" || echo "$n dpa" >> "$STATE/levels"; done; }
+
 choose() {
-  local kind="" ticket="" pr="" text="" want="" reason="" dry=0 fixed="" soft="" level why v n t keys=() tmp name="" best="" pct r refused="" fallback="" custom own=() tickets=() kept_reason=""
+  local late=() unread=0 kind="" ticket="" pr="" text="" want="" reason="" dry=0 fixed="" soft="" level why v n t keys=() tmp name="" best="" pct r refused="" fallback="" custom own=() tickets=() kept_reason=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --dry-run) dry=1; shift; continue ;;
@@ -268,6 +291,7 @@ choose() {
   [ -n "$kind" ] || die "choose needs --kind"
   mkdir -p "$STATE"; chmod 700 "$STATE"
   for n in levels dpa-sessions; do record_ok "$n" || die "$STATE/$n cannot be read, so nobody knows what ran under the DPA. Nothing was started"; done
+  for n in unread-prs origins; do [ ! -e "$STATE/$n" ] || { [ -f "$STATE/$n" ] && [ -r "$STATE/$n" ]; } || die "$STATE/$n cannot be read. Nothing was started"; done
   [ -z "${LO_CUSTOMER_TICKET_RE:-}" ] || jq -n --arg re "$LO_CUSTOMER_TICKET_RE" '"" | test($re; "i")' >/dev/null 2>&1 || die "LO_CUSTOMER_TICKET_RE is not a valid expression. Nothing was started"
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/lo-account.XXXXXX")
   # shellcheck disable=SC2064
@@ -288,18 +312,35 @@ choose() {
   [ -z "$ticket" ] || own+=("$ticket"); [ -z "$pr" ] || own+=("#$pr")
   : > "$tmp/pr"
   if [ -n "$pr" ]; then
-    (cd "${LO_REPO:-.}" && limit 40 gh pr view "$pr" --json title,body,headRefName,comments,reviews) > "$tmp/pr" 2>/dev/null </dev/null || : > "$tmp/pr"
-    jq -e 'type == "object" and has("title")' "$tmp/pr" >/dev/null 2>&1 || : > "$tmp/pr"
-    while IFS= read -r n; do [ -z "$n" ] || [ "$n" = "$ticket" ] || own+=("$n"); done < <(jq -r '"\(.title)\n\(.headRefName)"' "$tmp/pr" | tickets_in)
+    read_pr "$pr" "$tmp/pr" || unread=$?
+    # Nobody knows its tickets: those of the prompt get its level now, and its
+    # own as soon as it can be read (unread-prs).
+    if [ "$unread" = 0 ]; then n=$(pr_tickets "$tmp/pr"); else n=$([ -z "$text" ] || tickets_in < "$text"); fi
+    while IFS= read -r n; do [ -z "$n" ] || [ "$n" = "$ticket" ] || own+=("$n"); done <<<"$n"
   fi
   while IFS= read -r n; do [ -z "$n" ] || tickets+=("$n"); done < <({ echo "$ticket"; [ ! -s "$tmp/pr" ] || jq -r '"\(.title)\n\(.headRefName)\n\(.body)"' "$tmp/pr" | tickets_in; } | sort -u)
   keys=(${tickets[@]+"${tickets[@]}"}); [ -z "$pr" ] || keys+=("#$pr")
 
+  # A PR that could not be read ran under the DPA, and any ticket may be its own.
+  # unread-prs only grows: "7", and "7 read" once its tickets are marked.
+  if [ -s "$STATE/unread-prs" ]; then
+    while IFS= read -r n; do
+      r=0
+      [ -z "$fixed" ] || break   # GitHub does not answer: one wait is enough
+      ! grep -qxF -- "$n read" "$STATE/unread-prs" || continue
+      if [ "$n" = "$pr" ]; then r=$unread; cp "$tmp/pr" "$tmp/old"
+      else read_pr "$n" "$tmp/old" || r=$?; fi
+      case "$r" in
+        0|2) [ "$r" = 2 ] || while IFS= read -r t; do [ -z "$t" ] || late+=("$t"); done < <(pr_tickets "$tmp/old")
+          [ "$dry" = 1 ] || { mark_dpa ${late[@]+"${late[@]}"}; echo "$n read" >> "$STATE/unread-prs"; } ;;
+        *) fixed="PR #$n ran under the DPA and cannot be read, so nobody knows its tickets" ;;
+      esac
+    done < <(grep -v ' ' "$STATE/unread-prs")
+  fi
+
   # 1. Once on a DPA account, always.
   for n in ${keys[@]+"${keys[@]}"}; do
-    [ -e "$STATE/levels" ] || break
-    r=0; grep -qxF -- "$n dpa" "$STATE/levels" || r=$?
-    case "$r" in 0) fixed="earlier work on it ran under the DPA" ;; 1) ;; *) die "$STATE/levels cannot be read. Nothing was started" ;; esac
+    if ran_dpa "$n" || [[ " ${late[*]-} " = *" $n "* ]]; then fixed="earlier work on it ran under the DPA"; fi
   done
   level=$(default_level "$kind"); custom=""
   case "$level" in dpa) soft="the default of $kind" ;; no-dpa) ;; *) custom=$level; if is_dpa "$level"; then soft="the default of $kind"; fi ;; esac
@@ -326,7 +367,18 @@ choose() {
       ! matches "$tmp/ticket" "$FILES_RE" || fixed="the ticket has a file or an image, or is too long to read whole, so nobody checked all of it for a name"
       ! matches "$tmp/ticket" "${LO_CUSTOMER_TICKET_RE:-$CUSTOMER_RE}" || soft="a customer's ticket"
     done
+    # A ticket that is only mentioned, in the prompt, another ticket or the PR's
+    # comments: its content may be there too. An escaped line end is a space.
+    while IFS= read -r n; do
+      if [ -n "$n" ] && { ran_dpa "$n" || [[ " ${late[*]-} " = *" $n "* ]]; }; then fixed=${fixed:-"it names $n, and work on that ran under the DPA"}; fi
+    done < <(sed 's/\\[nrt]/ /g' "$tmp/all" | tickets_in)
     if [ -z "$soft" ] && matches "$tmp/all" "$SLACK_RE"; then soft="it comes from a Slack message"; fi
+    # The recorded origin. With Slack on, one that nobody recorded may be Slack.
+    for n in ${tickets[@]+"${tickets[@]}"}; do
+      [ -z "$soft" ] || break
+      if grep -qxF -- "$n slack" "$STATE/origins" 2>/dev/null; then soft="it comes from a Slack message"
+      elif [ "${LO_SLACK:-0}" = 1 ] && ! grep -qxF -- "$n linear" "$STATE/origins" 2>/dev/null; then soft="Slack is on, and nobody recorded where $n comes from"; fi
+    done
     if [ -z "$fixed" ]; then
       case "$(names_org "$tmp/all")" in
         named) fixed="it names an organization that requires a DPA" ;;
@@ -374,7 +426,8 @@ choose() {
   if [ "$dry" = 0 ]; then
     touch "$STATE/levels" "$STATE/dpa-sessions"
     if [ "$level" = dpa ]; then
-      for n in ${own[@]+"${own[@]}"}; do grep -qxF -- "$n dpa" "$STATE/levels" || echo "$n dpa" >> "$STATE/levels"; done
+      mark_dpa ${own[@]+"${own[@]}"}
+      [ "$unread" != 1 ] || grep -qxF -- "$pr" "$STATE/unread-prs" 2>/dev/null || echo "$pr" >> "$STATE/unread-prs"
     fi
     jq -nc --arg k "$kind" --arg t "$ticket" --arg p "$pr" --arg a "$name" --arg l "$level" --arg w "$why$fallback" --arg r "$kept_reason" \
       '{at: (now | todate), kind: $k, ticket: $t, pr: $p, account: $a, level: $l, why: $w, reason: $r} | with_entries(select(.value != ""))' >> "$STATE/choices.jsonl"
@@ -432,6 +485,14 @@ case "$mode" in
     pid=$(cat "$2/claude.pid" 2>/dev/null || true)
     [ -z "$pid" ] || (sleep 1; kill "$pid") >/dev/null 2>&1 &
     exit 2 ;;
+  origin)
+    # Where a ticket comes from. "slack" stays, whatever is recorded later.
+    rc=0; on || rc=$?; [ "$rc" != 10 ] || exit 0; [ "$rc" = 0 ] || exit "$rc"
+    [ $# -eq 2 ] && { [ "$2" = slack ] || [ "$2" = linear ]; } || die "usage: lo-account.sh origin <ticket> <slack|linear>"
+    t=$(tr 'a-z' 'A-Z' <<<"$1"); [ "$(tickets_in <<<"$t")" = "$t" ] || die "'$1' is no ticket of ours"
+    mkdir -p "$STATE"; chmod 700 "$STATE"; touch "$STATE/origins"
+    grep -qxF -- "$t $2" "$STATE/origins" || echo "$t $2" >> "$STATE/origins"
+    echo "$t $2" ;;
   keep) [ $# -eq 1 ] || die "usage: lo-account.sh keep <session id>"; keep "$(tr 'A-Z' 'a-z' <<<"$1")" ;;
   guard)
     # The history of every account is in one folder, and Orca or a person can

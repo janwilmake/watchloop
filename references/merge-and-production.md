@@ -92,7 +92,8 @@ before the merge. It reads the message in Slack each time:
   gives that person the full gate.
 - The message says to merge. One with a "not", "wait", "until" or the like is
   refused, also when it means yes, and so is a condition ("if", "when", "once",
-  "after"), a later moment or a question mark: ask for a plain order.
+  "after", "as soon as"), a later moment, a time ("at 5pm", "om 5 uur") or a
+  question mark: ask for a plain order.
 - The message names this PR, or it is in a thread that names this PR and no other.
   A message in a thread really is in the thread its link names.
 - It was not written before the end of the Slack catch-up, and is not too old.

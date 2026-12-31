@@ -24,7 +24,7 @@ echo "$*" >> "$PRV.calls"
 q=""; prev=""; for a in "$@"; do [ "$prev" = --jq ] && q=$a; prev=$a; done
 out() { if [ -n "$q" ]; then jq -r "$q"; else cat; fi; }
 case "$1 $2" in
-  "pr view") f=$PRV; [ -s "$PRV.$3" ] && f=$PRV.$3; [ -s "$f" ] || exit 1; out < "$f" ;;
+  "pr view") f=$PRV; [ -s "$PRV.$3" ] && f=$PRV.$3; [ -s "$f" ] || { cat "$PRV.err" >&2; exit 1; }; out < "$f" ;;
   "repo view") echo '{"defaultBranchRef":{"name":"main"},"nameWithOwner":"o/r"}' | out ;;
   "pr merge") echo merged ;;
   "api user") echo loop ;;
@@ -57,7 +57,7 @@ reset() {
   jq -nc --arg a $ONE --arg b $TWO '{dpaClaudeOrganizationUuids: [$a, $b]}' > "$LO_DPA_HOME/config.json"
   printf 'entities:\n  id: 1\n  description: |\n   A button is too small.\n   Source: none (internal)\n  customerRequests: null\n  attachments: []\n' > "$TICKET"
   local f; for f in "$TICKET".*; do [ ! -f "$f" ] || : > "$f"; done
-  echo '{"title":"t","body":"for ENG-42","headRefName":"feature/x","state":"OPEN"}' > "$PRV"; : > "$PRV.calls"; : > "$PRV.7"
+  echo '{"title":"t","body":"for ENG-42","headRefName":"feature/x","state":"OPEN"}' > "$PRV"; : > "$PRV.calls"; : > "$PRV.7"; : > "$PRV.err"
 }
 acct() { OUT=$(bash "$skill/lo-account.sh" "$@" 2>&1); }
 choose() { acct choose "$@"; }

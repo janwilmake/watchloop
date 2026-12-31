@@ -46,6 +46,44 @@ for f in levels dpa-sessions; do reset; ST=$HOME/.claude/watchloop/accounts; mkd
   choose --kind new --ticket ENG-42; check "$f that cannot be read: nothing starts" none; chmod 600 "$ST/$f"
   reset; ST=$HOME/.claude/watchloop/accounts; choose --kind new --ticket ENG-42; unlink "$ST/$f"; choose --kind new --ticket ENG-42; check "$f that is gone: nothing starts" none; done
 
+# --- a ticket that is only mentioned ---
+M=$T/scratch/m
+reset; choose --kind new --ticket ENG-42 --account dpa --reason r
+echo 'Work ENG-50, the follow-up of ENG-42.' > "$M"; choose --kind new --ticket ENG-50 --text "$M" --dry-run; check "the prompt names a DPA ticket: DPA" eval 'gives two && says "names ENG-42"'
+choose --kind new --ticket ENG-50 --text "$M" --account no-dpa --reason r; check "and no reason lifts it" none
+sed 's/too small/too small, see eng-42/' "$TICKET" > "$TICKET.ENG-50"; choose --kind new --ticket ENG-50 --dry-run; check "another ticket's text does" gives two; : > "$TICKET.ENG-50"
+jq -nc --arg b $'more\nENG-42 has the rest' '{title: "ENG-50", body: "", headRefName: "x", comments: [{body: $b}]}' > "$PRV"; choose --kind review --pr 80 --dry-run; check "a comment on the PR does" gives two
+echo 'Work ENG-50, next to ENG-43.' > "$M"; choose --kind new --ticket ENG-50 --text "$M"; check "one that never ran under the DPA does not count" gives tri
+
+# --- a PR that could not be read ---
+echo 'Fix it, for ENG-44.' > "$M"
+reset; : > "$PRV"; choose --kind fix --pr 60 --text "$M"; check "a PR that cannot be read: DPA" eval 'gives two && says "could not be read"'
+choose --kind new --ticket ENG-44 --dry-run; check "so is the ticket of its prompt" eval 'gives two'
+choose --kind new --ticket ENG-45 --account no-dpa --reason r; check "until it can be read, any ticket may be its own" eval 'none && says "PR #60"'
+echo '{"title":"ENG-45: x","body":"","headRefName":"feature/eng-46"}' > "$PRV.60"
+choose --kind new --ticket ENG-45 --dry-run; check "then its own tickets are DPA, also in a dry run" eval 'gives two && says "earlier work"'
+choose --kind new --ticket ENG-47; check "and others are free again" gives tri
+choose --kind new --ticket ENG-46; check "its tickets stay DPA" eval 'gives two && says "earlier work"'
+: > "$PRV.60"; choose --kind new --ticket ENG-47; check "it is asked once" gives tri
+reset; : > "$PRV"; choose --kind runbook --pr 60; choose --kind new --ticket ENG-45; check "also when the kind of work was DPA by itself" eval 'gives two && says "PR #60"'
+echo "GraphQL: Could not resolve to a PullRequest with the number of 60." > "$PRV.err"; choose --kind new --ticket ENG-48; check "a PR that does not exist holds nothing up" gives tri
+
+# --- where a ticket comes from ---
+reset; acct origin eng-42 slack; choose --kind new --ticket ENG-42; check "a ticket recorded as Slack work: DPA" eval 'gives two && says Slack'
+acct origin ENG-42 linear; choose --kind new --ticket ENG-42 --dry-run; check "which stays" gives two
+export LO_SLACK=1
+reset; choose --kind new --ticket ENG-42 --dry-run; check "with Slack on, an origin nobody recorded: DPA" eval 'gives two && says "nobody recorded"'
+acct origin ENG-42 linear; choose --kind new --ticket ENG-42; check "a ticket made in Linear: not" gives tri
+unset LO_SLACK
+acct origin ENG-42 mail; check "no other origin" says usage; acct origin 42 slack; check "and only for a ticket" says "no ticket"
+OUT=$(env -u LO_ACCOUNTS HOME="$T/scratch" bash "$skill/lo-account.sh" origin ENG-42 slack 2>&1); rc=$?; check "without accounts it does nothing" eval '[ $rc = 0 ] && [ -z "$OUT" ] && [ ! -e "$T/scratch/.claude/watchloop/accounts" ]'
+
+# --- the folder of the records cannot be read ---
+for d in accounts ""; do reset; D=$HOME/.claude/watchloop/$d; mkdir -p "$HOME/.claude/watchloop/accounts"; tr A-Z a-z <<<"$U" > "$HOME/.claude/watchloop/accounts/dpa-sessions"
+  g() { OUT=$(jq -nc --arg s "$U" '{session_id: $s}' | CLAUDE_CONFIG_DIR=$(A tri) bash "$skill/lo-account.sh" guard session 2>&1); rc=$?; }
+  g; check "a DPA session stops" [ $rc = 2 ]; for m in 000 600; do chmod $m "$D"; g; chmod 700 "$D"; check "also when the folder ${d:-above} has mode $m" eval '[ $rc = 2 ] && says "cannot be read"'; done
+done
+
 # --- the accounts themselves are gone ---
 stops() { [ -s "$ORCA_CALLS" ] || [ -s "$CLAUDE_ARGS" ] && return 1; return 0; }
 sched() { OUT=$(env "$@" bash "$skill/lo-schedule.sh" run hello --force 2>&1); }

@@ -159,11 +159,18 @@ hook uses (`~/.hyre-dpa/config.json`); its name proves nothing.
   `"organizationsConfirmedEmpty": true` in `~/.hyre-dpa/config.json`. The loop
   never sets that.
 - **A PR has the level of every ticket in its title, body and branch.** Those
-  tickets are checked as well.
+  tickets are checked as well. A ticket that is only mentioned, in the prompt,
+  another ticket or a comment on the PR, counts when work on it ran on a DPA
+  account. After a PR that could not be read, everything goes to a DPA account
+  until it can be read and its tickets are known.
 - **These go to a DPA account too, unless you give a reason:** a customer's own
   ticket, a PR that names no ticket, and a ticket or prompt written from a Slack
   message. The script knows the last one by the permalink, so put it in every
-  ticket and prompt that comes from Slack.
+  ticket and prompt that comes from Slack, and by the record: run
+  `lo-account.sh origin <ticket> slack` for every ticket you make from Slack.
+  With `LO_SLACK=1` a ticket whose origin nobody recorded goes to a DPA account
+  as well. Record `linear` only for a ticket a person made in Linear, when
+  nothing in it came from Slack; a recorded `slack` stays.
 - **To choose another account**, add `--account <dpa|no-dpa|name> --reason "<why>"`
   to `lo-spawn.sh`, `lo-research.sh run` or `lo-schedule.sh run`. The choice and
   the reason are kept in `~/.claude/watchloop/accounts/choices.jsonl`. Never
