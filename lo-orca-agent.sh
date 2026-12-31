@@ -103,7 +103,7 @@ if [ -n "${account:-}" ]; then
   local_=.claude/settings.local.json
   git ls-files --error-unmatch "$local_" >/dev/null 2>&1 && refuse "$local_ is in git, so nothing can guard a session opened again"
   guard='[]'
-  if [ "$mode" = allowlist ]; then guard=$(hook "$(printf '%q guard only %q' "$here/lo-account.sh" "$name")")
+  if [ "$mode" = allowlist ]; then guard=$(hook "$(printf '%q guard only %q' "$here/lo-account.sh" "$run")")
   elif "$here/lo-account.sh" dpa "$account"; then guard=$(hook "$(printf '%q guard dpa' "$here/lo-account.sh")"); fi
   ! "$here/lo-account.sh" dpa "$account" || "$here/lo-account.sh" keep "$sid" || refuse "the session could not be recorded"
   mkdir -p .claude; [ -s "$local_" ] || echo '{}' > "$local_"
@@ -121,8 +121,9 @@ if [ -n "${account:-}" ]; then
   why=$("$here/lo-account.sh" check "$account" 2>&1) || refuse "${why#lo-account: }"
   code=$("$here/lo-account.sh" env "$account") && eval "$code" || refuse "no environment for account $account"
 fi
-# LO_ORCA_RUN marks every process this agent starts, for the sweep.
-export LO_SLOT="$slot" TEST_WORKERS="$workers" LO_ORCA_RUN="$name"
+# LO_ORCA_RUN marks every process this agent starts, for the sweep. It is the
+# whole path: a name is unique only within one home folder.
+export LO_SLOT="$slot" TEST_WORKERS="$workers" LO_ORCA_RUN="$run"
 # Orca restarts a Claude terminal by itself, when a person selects another
 # account or changes an MCP server: `claude --resume` on the selected account,
 # without the deny list and the hooks. It can do so only for a session it knows,

@@ -15,9 +15,7 @@ sweep; check "said once" test -z "$OUT"
 
 # --- it is not ended while it works ---
 for p in again sent-on; do
-  # The second stretch starts 1 s after the first and takes 9 s. A slow machine
-  # stretches that 1 s, so the grace is well above it, and well below the 9 s.
-  fresh $p; spawn LO_BACKEND=orca CCA_GRACE=5; until_ok 120 free
+  fresh $p; spawn LO_BACKEND=orca; until_ok 40 free
   check "$p: not ended in its second stretch of work" grep -q second-over "$PLAN.job"
   grep -q second-over "$PLAN.job" || { echo "     spawn: $OUT"; tail -n 5 "$O"/agent-1-*/{ended,refused} "$R/terminal.log" 2>/dev/null | sed 's/^/     /'; date '+     %T'; ps -A -o pid= -o etime= -o args= | grep -F "$R" | cut -c1-200 | sed 's/^/     /'; uptime; }
   sweep
@@ -74,14 +72,15 @@ git -C "$W" checkout -q -b m2 origin/dev; echo 2 > "$W/f"; git -C "$W" add f; gi
 sweep; check "half a merge: kept as it is" eval 'says "middle of a merge" && git -C "$W" rev-parse -q --verify MERGE_HEAD >/dev/null'
 
 # --- only its own processes ---
-fresh; spawn LO_BACKEND=orca; W=$(wt); until_ok 30 free; n=$(basename "$(dirname "$(ls "$O"/agent-1-*/slot)")")
+fresh; spawn LO_BACKEND=orca; W=$(wt); until_ok 30 free; n=$(dirname "$(ls "$O"/agent-1-*/slot)")
 perl -e 'sleep 60' "$W/file" & editor=$!
 # macOS hides the environment of its own programs; node, a real dev server, shows it.
-if [ -d /proc/self ]; then LO_ORCA_RUN=$n perl -e 'sleep 60' & server=$!
-elif type -P node >/dev/null; then LO_ORCA_RUN=$n node -e 'setTimeout(() => {}, 60000)' & server=$!
+if [ -d /proc/self ]; then LO_ORCA_RUN=$n perl -e 'sleep 60' & server=$!; LO_ORCA_RUN=/other$n perl -e 'sleep 60' & other=$!
+elif type -P node >/dev/null; then LO_ORCA_RUN=$n node -e 'setTimeout(() => {}, 60000)' & server=$!; LO_ORCA_RUN=/other$n node -e 'setTimeout(() => {}, 60000)' & other=$!
 else server=""; fi
 sleep 1; sweep
 [ -z "$server" ] || check "a server it left running is ended" not kill -0 "$server" 2>/dev/null
+[ -z "$server" ] || check "one of an agent with the same name in another home is not" kill "$other"
 check "a person's program with its path in the arguments is not" kill "$editor"
 
 fresh; spawn LO_BACKEND=orca; W=$(wt); kill -9 "$(lock)"
