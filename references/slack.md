@@ -55,7 +55,8 @@ reaction, no draft. Do the rest of the work, and put what you would have
 answered in the tick's report, with the thread's link. `lo-research.sh reply`
 posts nothing then, and the hook of `lo-merge.sh guard` refuses the tick's own
 Slack writes. Without that hook in the settings of the session the gate reads no
-Slack at all and prints `SLACK-ERROR: …`: tell the user, and do the other work.
+Slack at all, also with `LO_SLACK_POST=1`, because the hook stops merges too. It
+prints `SLACK-ERROR: …`: tell the user, and do the other work.
 
 **Catch up once.** A `SLACK-CATCHUP` line means the loop was off for a while
 (`LO_SLACK_CATCHUP_SINCE`) and people wrote meanwhile. `next` names the

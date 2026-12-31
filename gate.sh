@@ -646,9 +646,9 @@ if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
   grep -qxF -- "$me" "$f" 2>/dev/null || echo "$me" >> "$f"
 fi
 
-# Reading Slack while the loop may not post there: the merge guard has to be in
-# this session's settings, or only words keep it from posting.
-if [ "$SLACK_ON" = 1 ] && [ "${LO_SLACK_POST:-0}" != 1 ]; then
+# With Slack on the loop reads other people's text. The merge guard has to be in
+# this session's settings, or only words keep it from merging and posting.
+if [ "$SLACK_ON" = 1 ]; then
   conf=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json guarded=""
   while IFS= read -r hook; do
     script=${hook%%lo-merge.sh*}lo-merge.sh; script=${script#[\"\']}
@@ -661,7 +661,7 @@ if [ "$SLACK_ON" = 1 ] && [ "${LO_SLACK_POST:-0}" != 1 ]; then
     | select(test("lo-merge\\.sh[\"\u0027]? +guard *($|[|;&])"))' "$conf" 2>/dev/null)
   if [ -z "$guarded" ]; then
     SLACK_ON=0
-    echo "SLACK-ERROR: Slack is not read. LO_SLACK=1 without LO_SLACK_POST=1 needs the hook \`$SELF/lo-merge.sh guard\` in $conf: PreToolUse, matcher \`Bash|mcp__.*\`. Tell the user"
+    echo "SLACK-ERROR: Slack is not read. LO_SLACK=1 needs the hook \`$SELF/lo-merge.sh guard\` in $conf: PreToolUse, matcher \`Bash|mcp__.*\`. Tell the user"
     [ "$1" != --slack-ack ] || exit 1
   fi
 fi

@@ -48,7 +48,7 @@ and every tick read it:
 | `LO_SLACK_TICKET_EMAILS` | `SLACK_TICKET_EMAILS` | Slack account emails that may order a ticket. Empty means nobody |
 | `LO_SLACK_DATA_EMAILS` | `SLACK_DATA_EMAILS` | Slack account emails that may ask for customer data, production included. Empty means nobody |
 | `LO_SLACK_MERGE_EMAILS` | `SLACK_MERGE_EMAILS` | Slack account emails that may order a merge into the base branch. Empty means nobody |
-| `LO_SLACK_POST` | — | `1` lets the loop post in Slack. Anything else (the default): with `LO_SLACK=1` it reads and posts nothing, and it reads only while the `lo-merge.sh guard` hook is in the settings of the session |
+| `LO_SLACK_POST` | — | `1` lets the loop post in Slack. Anything else (the default): with `LO_SLACK=1` it reads and posts nothing. With either value it reads only while the `lo-merge.sh guard` hook is in the settings of the session |
 | `LO_SLACK_CATCHUP_SINCE` | — | UTC time, e.g. `2026-01-31T09:00:00Z`: go once through the Slack messages people wrote since then, before the watch was on (2s, "Catch up once"). Empty = off (default) |
 | `LO_SLACK_AUTOWATCH_DAYS` | — | days a person's top-level channel message stays watched as a thread (default `3`; `0` = off) |
 | `LO_SLACK_FULL_EVERY` | — | seconds between full Slack reads, one call per channel and open thread (default `1800`); between them one search per probe |

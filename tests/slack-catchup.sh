@@ -147,7 +147,8 @@ guard_hook '.*' "$skill/lo-merge.sh guard agent"; gate $SINCE; off "the hook of 
 guard_hook '.*' "/nowhere/lo-merge.sh guard"; gate $SINCE; off "a script that is not there"
 guard_hook; jq '.disableAllHooks = true' "$HOME/.claude/settings.json" > "$T/s"; cp "$T/s" "$HOME/.claude/settings.json"; gate $SINCE; off "hooks that are switched off"
 echo '{' > "$HOME/.claude/settings.json"; gate $SINCE; off "settings that cannot be read"
-gate $SINCE LO_SLACK_POST=1; check "a loop that may post needs no hook" eval '! grep -q SLACK-ERROR <<<"$OUT" && grep -q slack_ "$AC_CALLS"'
+gate $SINCE LO_SLACK_POST=1; off "a loop that may post needs it too"
+guard_hook; gate $SINCE LO_SLACK_POST=1; check "and reads Slack with it" eval '! grep -q SLACK-ERROR <<<"$OUT" && grep -q slack_ "$AC_CALLS"'
 mkdir -p "$T/conf"; guard_hook '*'; mv "$HOME/.claude/settings.json" "$T/conf/"; gate $SINCE CLAUDE_CONFIG_DIR="$T/conf"; check "the settings are those of the session's own folder" eval '! grep -q SLACK-ERROR <<<"$OUT" && grep -q slack_ "$AC_CALLS"'
 gate LO_SLACK=0; check "Slack off: no error" eval '! grep -q SLACK-ERROR <<<"$OUT"'
 
