@@ -16,8 +16,9 @@
 # written before the end of the Slack catch-up or more than
 # LO_MERGE_ORDER_HOURS (72) ago, it or its thread names this PR, and its author
 # may give the order. Slack says who that is, never the caller. A message that
-# holds no word for merging, or a "not", "wait" or the like, is never recorded:
-# the person writes a plain one.
+# holds no word for merging, a "not" or a "wait", a condition ("if", "when",
+# "after #8"), a later moment or a question mark is never recorded: the person
+# writes a plain one.
 #
 # Who may order: with a permissions file, a person whose mode has `gate: full`
 # (the tick still reads the mode's rules); else LO_SLACK_MERGE_EMAILS. A PR
@@ -100,13 +101,18 @@ prs_in() { grep -oiE '(#|/pull/|(^|[^a-z])pr ?#?|(^|[^a-z])(merge|mergen|ship|la
 # allowed <channel> <ts> <thread ts or ""> <production>: prints the author's id
 # and a sum of the text, or the reason why this message is no order for #$pr.
 allowed() {
-  local m email named perms text thread
+  local m email named perms text thread words
   if "$here/lo-slack-catchup.sh" old "$2"; then echo "that message is from before the Slack catch-up; the person must order it again"; return 1; fi
   [ $(( $(date +%s) - ${2%.*} )) -lt $(( ${LO_MERGE_ORDER_HOURS:-72} * 3600 )) ] || { echo "that order is too old; ask again"; return 1; }
   m=$(message "$1" "$2") && [ -n "$m" ] || { echo "Slack does not show that message, or a bot wrote it"; return 1; }
   text=$(jq -r .text <<<"$m" | sed "s/[’‘]/'/g")
-  if grep -qiE "(^|[^a-z])(not|never|no|don'?t|won'?t|can'?t|cannot|shouldn'?t|isn'?t|without|stop|wait|hold|cancel|revert|undo|unless|until|instead|niet|nooit|geen|wacht|wachten|tenzij|totdat|nee)([^a-z]|$)|n't([^a-z]|$)" <<<"$text"; then
+  # The words of the message, without those of a link.
+  words=$(sed -E 's#https?://[^][:space:]<>|)]+# #g' <<<"$text")
+  if grep -qiE "(^|[^a-z])(not|never|no|don'?t|won'?t|can'?t|cannot|shouldn'?t|isn'?t|without|stop|wait|hold|cancel|revert|undo|unless|until|instead|niet|nooit|geen|wacht|wachten|tenzij|totdat|nee)([^a-z]|$)|n't([^a-z]|$)" <<<"$words"; then
     echo "that message holds a \"not\", \"wait\" or the like; the person must write a plain order"; return 1; fi
+  # An order with a condition, for later, or in a question is no order yet.
+  if grep -qiE "\?|(^|[^a-z])(if|when|whenever|once|after|before|later|tomorrow|tonight|avoid|avoiding|provided|maybe|perhaps|(merge )?conflict(s|ing|en)?|(mon|tues|wednes|thurs|fri|satur|sun)day|next week|als|wanneer|zodra|nadat|na|voordat|voor|straks|later|morgen|vanavond|vermijd|vermijden|mits|indien|misschien|(maan|dins|woens|donder|vrij|zater|zon)dag|volgende week)([^a-z]|$)" <<<"$words"; then
+    echo "that message holds a condition, a later moment or a question; the person must write a plain order"; return 1; fi
   grep -qiE "(^|[^a-z])(merge|merging|mergen|ge-?merge?d|ship|land|deploy|release)([^a-z]|$)" <<<"$text" || { echo "that message does not say to merge"; return 1; }
   thread=""
   if [ -n "$3" ] && [ "$3" != "$2" ]; then

@@ -99,7 +99,7 @@ DENY_ALL="WebFetch WebSearch
 # its merge agent runs. These are the plain forms; on the Orca backend the hook
 # `lo-merge.sh guard agent` reads the whole command. A rule names the start of a
 # command, so that a grep or a comment with these words is left alone.
-DENY_MERGE=("Bash(gh pr merge*)" "Bash(gh pr -R * merge *)" "Bash(gh pr --repo* merge *)" "Bash(gh -R * pr merge*)" "Bash(gh --repo* pr merge*)"
+DENY_MERGE=("Bash(gh pr merge*)" "Bash(gh stack merge*)" "Bash(gh * stack merge*)" "Bash(gh pr -R * merge *)" "Bash(gh pr --repo* merge *)" "Bash(gh -R * pr merge*)" "Bash(gh --repo* pr merge*)"
   "Bash(gh api *pulls/*/merge*)" "Bash(gh api */merges*)" "Bash(gh api *mergePullRequest*)" "Bash(gh api *enablePullRequestAutoMerge*)"
   "Bash(scripts/set-merge-order.sh*)" "Bash(./scripts/set-merge-order.sh*)" "Bash(bash *set-merge-order.sh*)" "Bash(sh *set-merge-order.sh*)"
   "Bash($here/lo-merge.sh*)" "Bash(bash *lo-merge.sh*)" "Bash(sh *lo-merge.sh*)")

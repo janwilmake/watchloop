@@ -91,7 +91,8 @@ before the merge. It reads the message in Slack each time:
   order needs a person in `LO_SLACK_PROD_EMAILS`, also when the permissions file
   gives that person the full gate.
 - The message says to merge. One with a "not", "wait", "until" or the like is
-  refused, also when it means yes: ask for a plain order.
+  refused, also when it means yes, and so is a condition ("if", "when", "once",
+  "after"), a later moment or a question mark: ask for a plain order.
 - The message names this PR, or it is in a thread that names this PR and no other.
   A message in a thread really is in the thread its link names.
 - It was not written before the end of the Slack catch-up, and is not too old.
@@ -114,8 +115,11 @@ branch fails, and never for a migration, a dependency, a workflow or a setting.
 
 The hook looks at what a command runs, in each of its parts: `gh pr merge` in any
 spelling, a merge or a move of the base branch through `gh api`, a GraphQL query
-it cannot see, a push to those branches. A grep, a comment or a prompt file with
-these words is left alone.
+it cannot see, `gh stack merge`, a push to those branches, also after a checkout
+or through a variable in the same call. A grep, a comment, a prompt file or the
+text of a PR or a commit with these words is left alone. A command it cannot read
+that holds "merge" or "push" is refused: put the text in a file, with
+`gh pr create --body-file` or `git commit -F`.
 
 **What stays an instruction only.** No script can tell whether a message really
 is an order. The blocks above stop a mistake, not a detour: a script or another

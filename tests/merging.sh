@@ -1,6 +1,7 @@
 #!/bin/bash
 # lo-merge.sh: a merge order read in Slack, the merge guard, and the merge and
 # after-merge agents.
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$(dirname "$0")/accounts-lib.sh"
 
 # --- a merge order, and after it ---
@@ -23,11 +24,13 @@ TH() { printf '=== THREAD PARENT MESSAGE ===\nMessage TS: 1.1\n%s\n--- Reply 1 o
 TH 'about #7 and #9'; merge order 7 --link "$L?thread_ts=1.1&cid=C1"; check "in a thread about two PRs" says "names #7 alone"
 TH 'https://github.com/o/r/pull/7 is ready' 1.2; merge order 7 --link "$L?thread_ts=1.1&cid=C1"; check "a link that names another thread" says "not in the thread"
 wrote lead@example.com "merge #7"; merge order 7 --link "$L?thread_ts=1.1&cid=C1"; check "also when the message names the PR" says "not in the thread"
-for x in "Do not merge #7" "don’t merge #7" "never merge #7" "merge #7? no" "wait with the merge of #7" "#7 niet mergen" "hold off, merge #7 later" "please merge #7 without me... cancel that"; do
+for x in "Do not merge #7" "don’t merge #7" "never merge #7" "merge #7? no" "wait with the merge of #7" "#7 niet mergen" "hold off, merge #7 later" "please merge #7 without me... cancel that" \
+  "merge #7 if Luc approves" "merge #7 when CI is green" "merge #7 once #8 is in" "merge #7 after lunch" "merge #7 tomorrow" "can we merge #7?" "I'd avoid merging #7" "#7 has merge conflicts, please fix" \
+  "merge #7 als Luc akkoord is" "merge #7 zodra de build groen is" "merge #7 wanneer het kan" "merge #7 nadat #8 erin zit" "merge #7 na de lunch" "merge #7 morgen" "kan #7 gemerged worden?" "merge #7 straks" "vermijd een merge van #7" "merge #7 indien het mag" "merge #7 on Monday"; do
   wrote lead@example.com "$x"; merge order 7 --link $L; check "no order: $x" says "plain order"; done
 for x in "7 people like it" "#7 looks nice" "submerged #7"; do wrote lead@example.com "$x"; merge order 7 --link $L; check "no order: $x" says "does not say to merge"; done
 wrote lead@example.com "merge it, 7 people like it"; merge order 7 --link $L; check "a number that is no PR" says "does not name"
-for x in "merge 7" "Merge PR 7 please" "https://github.com/o/r/pull/7 merge" "ok, #7 mag gemerged"; do wrote lead@example.com "$x"; merge order 7 --link $L; check "an order: $x" says recorded; done
+for x in "merge 7" "Merge PR 7 please" "https://github.com/o/r/pull/7 merge" "ok, #7 mag gemerged" "merge https://github.com/o/r/pull/7?w=1" "merge https://github.com/if/not/pull/7"; do wrote lead@example.com "$x"; merge order 7 --link $L; check "an order: $x" says recorded; done
 wrote lead@example.com "merge it"; TH 'https://github.com/o/r/pull/7 is ready'; merge order 7 --link "$L?thread_ts=1.1&cid=C1"; check "in a thread about this one" says recorded
 wrote Lead@example.com "Merge #7 please"; merge order 7 --link $L; check "a person on the list" says recorded
 check "no email and no text is stored" not grep -riqE 'lead@|please' "$HOME/.claude/watchloop/orders"
@@ -70,10 +73,24 @@ hook_() { OUT=$(jq -nc --arg s "$1" --arg t "$2" --arg c "$3" '{session_id: $s, 
 echo loop-1 > "$HOME/.claude/watchloop/loop-sessions"
 export LO_BASE=dev
 for c in 'gh pr merge 7' 'gh pr -R o/r merge 7' 'gh -R o/r pr merge 7' 'gh --repo=o/r pr merge 7' 'gh pr "merge" 7' "gh 'pr' merge 7" $'gh pr \\\n merge 7' $'cd x\ngh pr merge 7' 'x=$(gh pr merge 7)' 'echo "`gh pr merge 7`"' 'bash -c "gh pr merge 7"' 'for n in 7; do gh pr merge $n; done' 'GH_TOKEN=x timeout 5 gh pr merge 7' 'echo 7 | xargs -n1 gh pr merge' 'gh api -X PUT repos/o/r/pulls/7/merge' 'gh api --method=PUT repos/o/r/pulls/7/merge' 'gh api repos/o/r/merges -f base=dev -f head=x' "gh api graphql -f query='mutation{mergePullRequest(input:{}){x}}'" 'gh api graphql -F query=@/nowhere/q' 'gh api graphql -f query="$(cat q)"' 'gh api -X PATCH repos/o/r/git/refs/heads/dev -f sha=1' 'git push origin HEAD:dev' 'git push origin +x:refs/heads/dev' 'git -C . push origin main' 'git push --all' 'scripts/set-merge-order.sh 7 me' 'bash scripts/set-merge-order.sh 7' $'bash <<X\ngh pr merge 7\nX' 'eval "gh pr merge 7"' 'curl -X PUT https://api.github.com/repos/o/r/pulls/7/merge' 'cd /nowhere && git push origin dev' 'agent-codemode call slack slack_send_message --json {}' '(gh pr merge 7)' 'true && { gh pr merge 7; }' 'if gh pr merge 7; then echo; fi' 'gh $x merge 7'; do hook_ LOOP-1 Bash "$c"; check "the loop cannot: $c" test "$rc" = 2; done
+for c in 'gh stack merge 7 --yes' 'gh stack -R o/r merge 7' 'gh extension exec stack merge 7' 'git checkout dev && git merge feature/x && git push' 'git switch dev; git push origin HEAD' 'git checkout -B dev origin/dev && git push' 'B=dev; git push origin "HEAD:$B"' 'export B=dev && git push origin HEAD:${B}' 'M=merge; gh pr $M 7' 'for b in dev; do git push origin $b; done' 'git push --repo origin HEAD:dev' 'git push --repo=origin dev' "git push origin 'refs/heads/*:refs/heads/*'" 'git push origin :' \
+  $'git commit -m "$(cat <<\'EOF\'\nit doesn\'t (yet\nEOF\n)" && git push origin dev' $'git commit -m "$(cat <<\'EOF\'\nit doesn\'t\nEOF\n)"; gh pr merge 7' $'cat <<EOF\n$(gh pr merge 7)\nEOF' $'echo "$(cat <<-\'A\'\n\tdon\'t\n\tA\ngit push origin dev)"' 'echo $(( 1 << 2 )); gh pr merge 7' $'x=$(ls # don\'t\n); git push origin dev'; do hook_ LOOP-1 Bash "$c"; check "nor: $c" test "$rc" = 2; done
 hook_ loop-1 Bash "git push origin HEAD";            check "nor push the base branch by standing on it" test "$rc" = 2
 hook_ loop-1 mcp__linear__MergePullRequest "";        check "nor through Linear" test "$rc" = 2
 echo 'mutation{mergePullRequest(input:{}){x}}' > "$T/q"; hook_ loop-1 Bash "gh api graphql -F query=@$T/q"; check "nor with a query in a file" test "$rc" = 2
-for c in 'grep -rn "gh pr merge" .' 'gh pr comment 7 --body "do not gh pr merge this; git push origin dev"' $'cat > p <<\'X\'\nnever run gh pr merge\nit\'s bad\nX\necho done' 'gh pr view 7 --json mergeable,mergeStateStatus' 'gh pr list --state merged' 'git merge origin/dev' 'git push -u origin feature/x' 'gh api repos/o/r/pulls/7/merge' 'gh api repos/o/r/pulls/7/comments -f body=merge' 'cat scripts/set-merge-order.sh' './lo-merge.sh run 7' 'echo "gh pr merge 7" # gh pr merge' "gh api graphql -f query='query{repository{x}}' -f o=1" 'cd /tmp && ls' 'gh -R o/r pr view 7' 'agent-codemode call slack slack_read_thread' 'git log --oneline | grep merge' "jq '.a | select(.b)' f" 'echo $((1+2)) ${x:-y}' 'ls 2>&1 | tail -1' 'git commit -m "gh pr merge"'; do hook_ loop-1 Bash "$c"; check "it can: $c" test "$rc" = 0; done
+for c in 'grep -rn "gh pr merge" .' 'gh pr comment 7 --body "do not gh pr merge this; git push origin dev"' $'cat > p <<\'X\'\nnever run gh pr merge\nit\'s bad\nX\necho done' 'gh pr view 7 --json mergeable,mergeStateStatus' 'gh pr list --state merged' 'git merge origin/dev' 'git push -u origin feature/x' 'gh api repos/o/r/pulls/7/merge' 'gh api repos/o/r/pulls/7/comments -f body=merge' 'cat scripts/set-merge-order.sh' './lo-merge.sh run 7' 'echo "gh pr merge 7" # gh pr merge' "gh api graphql -f query='query{repository{x}}' -f o=1" 'cd /tmp && ls' 'gh -R o/r pr view 7' 'agent-codemode call slack slack_read_thread' 'git log --oneline | grep merge' "jq '.a | select(.b)' f" 'echo $((1+2)) ${x:-y}' 'ls 2>&1 | tail -1' 'git commit -m "gh pr merge"' 'git checkout -b feature/x && git push -u origin HEAD' 'git checkout dev && git switch -c feature/x && git push -u origin HEAD' 'git checkout -b feature/x && git checkout dev -- a.ts && git push origin HEAD' 'B=feature/x; git push -u origin "$B"' \
+  $'gh pr create --title t --body "$(cat <<\'EOF\'\n## Post-merge runbook\nIt doesn\'t (yet) `x` $(y\nEOF\n)"' $'git commit -m "$(cat <<\'EOF\'\nfix: it\'s the merge :)\nEOF\n)" && git push -u origin feature/x' $'git commit -F - <<\'EOF\'\nMerge: don\'t\nEOF'; do hook_ loop-1 Bash "$c"; check "it can: $c" test "$rc" = 0; done
+hook_ loop-1 Bash "echo 'merge";                      check "a command nobody can read: it says how to write it" eval '[ "$rc" = 2 ] && says "--body-file" && says "git commit -F" && ! says "merges only"'
+hook_ loop-1 Bash "git push origin dev 'x";           check "also one that holds a push" test "$rc" = 2
+hook_ loop-1 Bash "echo 'x";                          check "one without either is left alone" test "$rc" = 0
+# The real commit messages of this repository, in the form an agent writes them.
+git -C "$ROOT" log -300 --format='%B%x00' > "$T/messages"
+bad=0 all=0
+while IFS= read -r -d '' m; do
+  all=$((all + 1)); hook_ loop-1 Bash "$(printf $'git commit -m "$(cat <<\'EOF\'\n%s\nEOF\n)" && git push -u origin feature/x' "$m")"
+  [ "$rc" = 0 ] || { bad=$((bad + 1)); echo "refused: $OUT: ${m:0:80}"; }
+done < "$T/messages"
+check "none of the $all commit messages here is refused" eval '[ "$bad" = 0 ] && [ "$all" -gt 0 ]'
 hook_ loop-1 mcp__slack__slack_send_message "";       check "it does not post in Slack by default" eval '[ "$rc" = 2 ] && says LO_SLACK_POST'
 hook_ loop-1 mcp__slack__slack_add_reaction "";       check "nor react" test "$rc" = 2
 hook_ loop-1 mcp__slack__slack_read_thread "";        check "it reads" test "$rc" = 0
