@@ -23,6 +23,7 @@ and every tick read it:
 | `LO_BACKEND`          | —                   | what starts an agent: `cca` (default), or `orca` for an Orca worktree and terminal. Any other value starts nothing. See "Agents in Orca" in `references/spawning.md` |
 | `LO_ORCA_BIN`         | —                   | the Orca CLI (default: `orca`, on Linux `orca-ide`) |
 | `LO_MAX_AGENTS`       | `MAX_AGENTS_CAP`    | ceiling on concurrent agents; `0` = unlimited (default `0`) |
+| `LO_SPAWN_ONLY`       | none                | for a trial: an extended regular expression; `lo-spawn.sh` starts an agent only for a target (ticket id or PR number) that matches it as a whole. Empty = every target |
 | `LO_SLOT_SCAN`        | `SLOT_SCAN`         | agent slots to probe for liveness (default: what RAM allows, floor 8) |
 | `LO_PR_LIMIT`         | `PR_LIMIT`          | most open PRs the gate reads (default `400`); `GATE-WARN` when it binds |
 | `LO_PR_PAGE`          | `PR_PAGE`           | open PRs per board query (default `50`). GitHub ends a GraphQL query at ~10s; lower it when `GATE-ERROR` shows a 502/504 |

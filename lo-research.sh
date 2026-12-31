@@ -64,7 +64,10 @@ HYRE_READ="hyre_recruitment_dashboard find_contact find_conversation crm_read at
 LINEAR_READ="get_issue list_issues list_comments list_projects get_project list_documents
   get_document list_issue_labels list_issue_statuses get_issue_status list_teams get_team
   list_users get_user list_cycles list_milestones get_milestone get_attachment extract_images
-  search_documentation"
+  search_documentation
+  RetrieveEntities SearchEntities DescribeEntityTypes ListIssues QueryIssueActivity ListIssueLabels
+  ListProjects ListProjectUpdates QueryProjectActivity ListDocuments ListTeams ListTeamMembers
+  ListUsers GetCurrentUser ListCycles ExtractImages ViewImage ReadFile SearchDocumentation ReadSkillGuide"
 SLACK_READ="slack_read_thread slack_read_channel slack_search_public slack_search_public_and_private
   slack_search_users slack_search_channels slack_read_user_profile slack_read_file
   slack_read_canvas slack_get_reactions"
@@ -89,7 +92,23 @@ DENY_ALL="WebFetch WebSearch
   mcp__*__web mcp__*__linkedin_posts mcp__*__draft_queue mcp__*__submit_mcp_feedback
   mcp__*__createNotifier mcp__*__updateNotifier
   mcp__*__slack_add_* mcp__*__slack_create_* mcp__*__slack_update_* mcp__*__slack_complete_file_upload
+  mcp__*__slack_pin_message mcp__*__slack_unpin_message
   Bash(*agent-codemode*)"
+# Linear renamed its tools in 2026 (list_issues is ListIssues now) and added
+# ones that go far past a ticket: merge or approve a pull request, run an
+# automation, delete an issue, prompt another coding agent. An agent keeps
+# what a ticket needs: every read, CreateIssue, UpdateIssue and the uploads. A
+# rule matches the names Claude Code lists, so the old names stay beside the new.
+DENY_ALL+=" $(printf 'mcp__*__%s ' 'Add*' 'Bulk*' 'Delete*' 'Edit*' 'Enable*' 'Merge*' 'Pin*' 'Post*' \
+  'Prompt*' 'Remove*' 'Rerun*' 'Resolve*' 'Restore*' 'Retire*' 'Retry*' 'Run*' 'Save*' 'Set*' 'Share*' \
+  'Stop*' 'Submit*' 'Upsert*' CreateAutomation 'CreateDocument*' 'CreateInitiative*' CreateIssueLabel \
+  CreateIssueTemplate CreateIssueView 'CreateProject*' 'CreateTeam*' CreateUserSkill 'CreateWorkspace*' \
+  UpdateAutomation UpdateCycle 'UpdateDocument*' UpdateInboxNotification 'UpdateInitiative*' UpdateIssueLabel \
+  UpdateIssueTemplate UpdateIssueView 'UpdateProject*' 'UpdatePullRequest*' UpdateRiskAssessment 'UpdateTeam*' \
+  UpdateUserSkill 'UpdateWorkspace*' save_comment)"
+# Axiom is production's monitoring: an agent queries it and changes nothing.
+DENY_ALL+=" $(printf 'mcp__*__%s ' createDashboard createDataset createMonitor 'delete*' 'manage*' \
+  replaceDashboard setLabels updateDashboardChart updateMonitor prepareApiToken)"
 # The MCP servers a coding agent keeps. It loses every other server this host
 # has, under that server's real name (`deny` reads them), so a server added
 # later is denied until it is named here: a list of servers stays right where

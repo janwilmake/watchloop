@@ -143,6 +143,26 @@ mkdir -p "$T/repo/globs" && : > "$T/repo/globs/mcp__x__send"
 D=$( (cd "$T/repo/globs" && env LO_REPO="$T/repo" bash "$T/skill/lo-research.sh" deny) )
 check "a glob never expands against the files of the current directory" grep -q 'mcp__\*__\*send\*' <<<"$D"
 
+# Linear's names since its rename in 2026. An agent reads, writes its ticket and
+# uploads a file; everything else that writes is denied.
+: > "$cache"; D=$(deny)
+for t in MergePullRequest EnablePullRequestAutoMerge SubmitPullRequestReview UpdatePullRequest PostComment \
+  DeleteIssue BulkUpdateIssue RunAutomation CreateAutomation PromptCodingSession CreateProjectUpdate \
+  UpdateTeam ShareDocument RemoveTeamMember save_comment delete_comment; do
+  check "Linear: $t is denied" denied "mcp__linear__$t"
+done
+for t in RetrieveEntities ListIssues SearchEntities CreateIssue UpdateIssue PrepareFileUpload \
+  CreateAttachmentFromUpload GetPullRequestDiff get_issue list_issues save_issue; do
+  check "Linear: $t stays" not denied "mcp__linear__$t"
+done
+for t in deleteMonitor updateMonitor createDashboard manageLabels; do
+  check "Axiom: $t is denied" denied "mcp__axiom__$t"
+done
+check "Axiom: queryDataset stays" not denied mcp__axiom__queryDataset
+check "Slack: pinning is denied" denied mcp__plugin_slack_slack__slack_pin_message
+R=$(bash "$T/skill/lo-research.sh" rules)
+check "a research agent may read a ticket under the new name" grep -qx 'allow mcp__linear__RetrieveEntities' <<<"$R"
+
 # The list is kept for LO_MCP_TTL minutes; when `claude` fails, the last list serves.
 : > "$T/claude-calls"
 (cd "$T/repo" && env LO_REPO="$T/repo" bash "$T/skill/lo-research.sh" deny >/dev/null)

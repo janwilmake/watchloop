@@ -793,7 +793,7 @@ runtime:
         to: 'Part of the watchloop skill.'
       - source: references/tickets.md
         from: '# Start a new ticket (2d)'
-        to: 'Part of the watchloop skill.'
+        to: '| `save_issue` | `UpdateIssue`, or `CreateIssue`'
 
 
 # --- Terms --------------------------------------------------------------------

@@ -48,6 +48,11 @@ case "$target" in
   *) die "bad target '$target'" ;;
 esac
 
+# A trial on one ticket: with LO_SPAWN_ONLY no other target gets an agent.
+if [ -n "${LO_SPAWN_ONLY:-}" ]; then
+  [[ "$target" =~ ^($LO_SPAWN_ONLY)$ ]] || die "LO_SPAWN_ONLY allows no agent for '$target'"
+fi
+
 # A prompt comes only from the orchestrator's own scratch space.
 [ -f "$prompt_file" ] || die "no prompt file '$prompt_file'"
 real=$(realpath "$prompt_file")
