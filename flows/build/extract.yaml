@@ -1441,16 +1441,20 @@ neutral:
   - units:
       - briefs/implement.md
     find: |-
-      Linear. You boot in a throwaway copy of the checkout, which may be on
+      Linear. You boot in a folder of your own, which may be on
       > another branch and carry uncommitted files, so cut from a clean base:
     replace: |-
       Linear. Your checkout may be on another branch and carry uncommitted
       > files, so cut from a clean base:
   - units:
       - briefs/implement.md
+    note: these agents run in a clone of their own, with its own branches
     find: |-
       That `-f` is the one place you discard uncommitted changes despite CLAUDE.md —
-      > your copy is throwaway. Nobody is awake, so never stop to ask: where CLAUDE.md
+      > the files are yours alone, but branches and stashes may be shared with a
+      > person's checkout. When git refuses that branch, because it holds commits that
+      > are on no remote or is checked out elsewhere, use `<gitBranchName>-2` and say so
+      > in the PR. Never use `git stash`. Nobody is awake, so never stop to ask: where CLAUDE.md
       > wants confirmation, **do not do it** — no merge, no push to `dev`/`main`, no
       > write to production. Production steps go in the Post-merge runbook.
     replace: |-
@@ -1793,6 +1797,7 @@ forbid_names_from:
   - lo-allowlist.sh
   - lo-log.sh
   - lo-orca-agent.sh
+  - lo-orca-git-hook.sh
   - lo-orca-spawn.sh
   - lo-problem.sh
   - lo-prod-read.cjs

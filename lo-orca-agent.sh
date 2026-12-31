@@ -18,7 +18,7 @@ refuse() { echo "lo-orca-agent: $*" >&2; printf '%s\n' "$*" > "$run/refused"; ex
 # The spawn may have given up already; then this terminal starts nothing.
 mkdir "$run/claimed" 2>/dev/null || { echo "lo-orca-agent: this start was given up"; exit 1; }
 echo $$ > "$lock"; echo $$ > "$run/pid"
-MARK="/tmp/lo-orca-$(id -u)-$name.stop" TURN="/tmp/lo-orca-$(id -u)-$name.turn"
+MARK="$run/stop" TURN="$run/turn"
 watchdog=""
 release() {
   [ -z "$watchdog" ] || kill "$watchdog" 2>/dev/null
@@ -47,10 +47,13 @@ case "$mode" in
 esac
 # A turn starts with UserPromptSubmit, also when finished background work wakes
 # the agent, and ends with Stop, or StopFailure on an API error. So $TURN is
-# there exactly while the agent works. claude reads one --settings, so the
+# there exactly while the agent works. A Stop hook of the user or the repo can
+# send the agent on without a new prompt, so a tool call sets it again.
+# claude reads one --settings, so the
 # hooks and the allowlist go into one file.
-jq -n --argjson a "$base" --argjson s "$(hook "touch $TURN")" --argjson e "$(hook "touch $MARK; rm -f $TURN")" '
-  {UserPromptSubmit: $s, Stop: $e, StopFailure: $e} as $h
+jq -n --argjson a "$base" --argjson s "$(hook "$(printf 'touch %q' "$TURN")")" \
+  --argjson e "$(hook "$(printf 'touch %q; rm -f %q' "$MARK" "$TURN")")" '
+  {UserPromptSubmit: $s, PreToolUse: $s, Stop: $e, StopFailure: $e} as $h
   | $a | reduce ($h | keys[]) as $k (.; .hooks[$k] = ((.hooks[$k] // []) + $h[$k]))' > "$run/settings.json" \
   && [ -s "$run/settings.json" ] || refuse "no settings file"
 args+=(--settings "$run/settings.json")
@@ -77,13 +80,28 @@ while IFS= read -r -d '' f; do
     ln -s "$repo/$f" "$f" && printf '%s\n' "$f" >> "$run/links"
   else
     "${copy[@]}" "$repo/$f" "$f" 2>/dev/null || cp -R "$repo/$f" "$f" || echo "$name: could not copy $f"
+    # The sweep keeps a worktree where one of these was changed. Folders and
+    # caches hold generated files, which change all the time.
+    case "$f" in *.tsbuildinfo|*.log|*cache*) ;; *) [ ! -f "$f" ] || printf '%s\t%s\n' "$(cksum < "$f")" "$f" >> "$run/copied" ;; esac
   fi
 done < <(git -C "$repo" ls-files -z --others --ignored --exclude-standard --directory)
 
 # The account and the MCP servers the deny list was made for are those of the
 # session that spawned this agent, so the agent gets the same config folder.
 if [ -n "$config" ]; then export CLAUDE_CONFIG_DIR="$config"; else unset CLAUDE_CONFIG_DIR; fi
-export LO_SLOT="$slot" TEST_WORKERS="$workers"
+# LO_ORCA_RUN marks every process this agent starts, for the sweep.
+export LO_SLOT="$slot" TEST_WORKERS="$workers" LO_ORCA_RUN="$name"
+
+# Its git commands go through lo-orca-git-hook.sh: the branches and the stash
+# are shared with the main checkout. No garbage collection of that repository.
+mkdir -p "$run/hooks"
+for h in applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit \
+  pre-rebase post-checkout post-merge pre-push post-rewrite reference-transaction; do
+  ln -sf "$here/lo-orca-git-hook.sh" "$run/hooks/$h" || refuse "no git hooks"
+done
+export GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$run/hooks" \
+  GIT_CONFIG_KEY_1=core.logAllRefUpdates GIT_CONFIG_VALUE_1=true GIT_CONFIG_KEY_2=gc.auto GIT_CONFIG_VALUE_2=0 \
+  GIT_CONFIG_KEY_3=maintenance.auto GIT_CONFIG_VALUE_3=false
 
 # --- end the session after its last turn ------------------------------------
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
@@ -109,12 +127,12 @@ busy() {
   done
   return 0
 }
-# writes: a session file, or one of its subagents', changed in the last
-# LO_HUNG_MIN minutes: the turn is alive, however long it takes.
+# writes [seconds]: a session file, or one of its subagents', changed in that
+# time (LO_HUNG_MIN minutes): the turn is alive, however long it takes.
 writes() {
-  local t m now; now=$(date +%s)
+  local t m now max=${1:-$(( hung_min * 60 ))}; now=$(date +%s)
   for t in "$sessions"/*/{"$sid","$low"}.jsonl "$sessions"/*/{"$sid","$low"}/subagents/*.jsonl; do
-    m=$(mtime "$t") && [ $(( now - m )) -lt $(( hung_min * 60 )) ] && return 0
+    m=$(mtime "$t") && [ $(( now - m )) -lt "$max" ] && return 0
   done
   return 1
 }
@@ -157,6 +175,8 @@ watch() {
       finish "$name still had work ${max_busy}s after it last stopped talking (CCA_MAX_BUSY). Session ended. Still running: $(echo $why)"
     fi
     [ $(( now - quiet )) -ge "$grace" ] || continue
+    # Sent on by a Stop hook, and no tool call yet: it still writes.
+    writes "$grace" && continue
     finish "$name finished, and nobody replied for ${grace}s. Session ended."
   done
 }

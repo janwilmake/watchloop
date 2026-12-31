@@ -327,6 +327,9 @@ case "$mode" in
     done
     id_ok "$ch" && ts_ok "$ts" || { echo "lo-research: run needs --channel and --thread" >&2; exit 1; }
     case "$kind" in 2s|2t|2i) ;; *) echo "lo-research: --kind is 2s, 2t or 2i" >&2; exit 1 ;; esac
+    if [ -n "${LO_SPAWN_ONLY:-}" ] && ! [[ "slack-$kind" =~ ^($LO_SPAWN_ONLY)$ ]]; then
+      echo "lo-research: LO_SPAWN_ONLY allows no agent for 'slack-$kind'" >&2; exit 1
+    fi
     body=$(if [ -n "$pfile" ]; then cat "$pfile"; else cat; fi)
     [ -n "$body" ] || { echo "lo-research: empty prompt" >&2; exit 1; }
     mkdir -p "$RUNS"; chmod 700 "$RUNS"

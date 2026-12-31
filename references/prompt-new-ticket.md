@@ -11,11 +11,14 @@ session has. It fetches the ticket itself: pass the identifier and
 it already has overrides what it correctly knew.
 
 > Work ticket **`<TICKET_PREFIX>-###`** end to end, unattended — read it in
-> Linear. You boot in a throwaway copy of the checkout, which may be on
+> Linear. You boot in a folder of your own, which may be on
 > another branch and carry uncommitted files, so cut from a clean base:
 > `git fetch origin && git checkout -f -B <gitBranchName> origin/<BASE_BRANCH>`.
 > That `-f` is the one place you discard uncommitted changes despite CLAUDE.md —
-> your copy is throwaway. Nobody is awake, so never stop to ask: where CLAUDE.md
+> the files are yours alone, but branches and stashes may be shared with a
+> person's checkout. When git refuses that branch, because it holds commits that
+> are on no remote or is checked out elsewhere, use `<gitBranchName>-2` and say so
+> in the PR. Never use `git stash`. Nobody is awake, so never stop to ask: where CLAUDE.md
 > wants confirmation, **do not do it** — no merge, no push to `dev`/`main`, no
 > write to production. Production steps go in the Post-merge runbook.
 >

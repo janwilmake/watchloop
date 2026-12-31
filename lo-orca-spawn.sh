@@ -16,8 +16,8 @@
 # is refused, never dropped; an agent without a deny list or an allowlist does
 # not start; and lo-orca-agent.sh, which runs in the terminal, checks again.
 #
-# A worktree is removed after its agent ended, and only when it is clean and
-# every commit is on a remote. Any other one is kept, and reported once. There
+# A worktree is removed after its agent ended, and only when it is clean, every
+# commit is on a remote and no copied file such as .env was changed. Any other one is kept, and reported once. There
 # is no --force anywhere: Orca itself refuses a worktree with changes, but it
 # does remove one with commits nobody pushed, so that check is here.
 #
@@ -56,23 +56,59 @@ live() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
 get() { cat "$1/$2" 2>/dev/null || true; }
 
 # --- settle the agents that ended -------------------------------------------
-# unsafe <worktree>: why it must stay, or nothing when it may go. A git
+# unsafe <worktree> [run]: why it must stay, or nothing when it may go. A git
 # command that fails is a reason too.
 unsafe() {
-  local dirty ahead out=""
+  local dirty ahead left out="" sum f n=0
   dirty=$(git -C "$1" status --porcelain --untracked-files=all 2>/dev/null) || { echo "git cannot read it"; return; }
-  ahead=$(git -C "$1" rev-list HEAD --not --remotes 2>/dev/null) || { echo "git cannot read its commits"; return; }
+  # HEAD, and each commit the agent switched away from: one made on no branch
+  # is held by nothing else once the worktree and its reflog are gone. What it
+  # amended or rebased is not work it left.
+  left=$(git -C "$1" reflog show --format='%H %gs' HEAD 2>/dev/null | awk 'was { print $1; was = 0 } $2 == "checkout:" { was = 1 }') || left=""
+  # shellcheck disable=SC2086
+  ahead=$(git -C "$1" rev-list HEAD $left --not --remotes 2>/dev/null) || { echo "git cannot read its commits"; return; }
   [ -z "$dirty" ] || out="$(wc -l <<<"$dirty" | tr -d ' ') changed or new file(s)"
   [ -z "$ahead" ] || out="$out${out:+, }$(wc -l <<<"$ahead" | tr -d ' ') commit(s) not pushed"
+  # The files git ignores that were copied in, .env first of all.
+  while IFS=$'\t' read -r sum f; do
+    [ -n "$f" ] && [ -f "$1/$f" ] && [ "$(cksum < "$1/$f")" != "$sum" ] && n=$((n + 1))
+  done < <(get "${2:-/nonexistent}" copied)
+  [ "$n" = 0 ] || out="$out${out:+, }$n changed file(s) that git ignores"
   printf '%s' "$out"
 }
 # forget <run>: drop its state, once its worktree is gone.
 forget() {
   local f
-  # The marks in /tmp are left only by an agent that was killed.
-  for f in "$1"/* "/tmp/lo-orca-$(id -u)-$(basename "$1")".{stop,turn}; do [ ! -f "$f" ] || unlink "$f"; done
+  for f in "$1"/hooks/* "$1"/*; do [ ! -L "$f" ] && [ ! -f "$f" ] || unlink "$f"; done
+  rmdir "$1/hooks" 2>/dev/null || true
   rmdir "$1/claimed" 2>/dev/null || true
   rmdir "$1" 2>/dev/null || true
+}
+# started_by <name>: the processes that carry this agent's mark in their
+# environment: what it left running, such as a dev server, and never an editor
+# a person opened on its folder. macOS hides the environment of its own
+# programs (/bin/sh, /bin/sleep), so those are left alone.
+started_by() {
+  local f
+  if [ -d /proc/self ]; then
+    for f in /proc/[0-9]*/environ; do
+      tr '\0' '\n' < "$f" 2>/dev/null | grep -qxF "LO_ORCA_RUN=$1" && f=${f%/environ} && echo "${f#/proc/}"
+    done 2>/dev/null
+  else
+    # `-E` puts the environment behind the arguments; a mark that is in the
+    # arguments themselves is not one.
+    { ps -A -ww -o pid=,command= | sed 's/^/A /'; ps -A -ww -E -o pid=,command= | sed 's/^/E /'; } | awk -v m=" LO_ORCA_RUN=$1 " '
+      index($0 " ", m) { if ($1 == "A") args[$2] = 1; else if (!($2 in args)) print $2 }'
+  fi
+  return 0
+}
+# busy_git <worktree>: a merge, rebase or the like stopped half way.
+busy_git() {
+  local f
+  for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply BISECT_LOG; do
+    [ ! -e "$(git -C "$1" rev-parse --path-format=absolute --git-path "$f" 2>/dev/null)" ] || return 0
+  done
+  return 1
 }
 sweep() {
   local run name slot pid wt id repo reason branch pids link tries
@@ -83,12 +119,14 @@ sweep() {
     if [ -n "$pid" ]; then ! live "$pid" || continue
     # No pid yet: a spawn on its way, or one that died before the terminal ran.
     elif [ $(( $(date +%s) - $(mtime "$run/slot") )) -lt 300 ]; then continue
-    # Take the start away from a terminal that would still come up.
-    else mkdir "$run/claimed" 2>/dev/null || continue; fi
+    # Take the start away from a terminal that would still come up. A claim
+    # as old as this with no pid is one of a start that failed, or of an
+    # earlier sweep that Orca refused.
+    else mkdir "$run/claimed" 2>/dev/null || [ $(( $(date +%s) - $(mtime "$run/claimed") )) -ge "${LO_ORCA_CLAIM_MAX:-300}" ] || continue; fi
     wt=$(get "$run" worktree); id=$(get "$run" id); repo=$(get "$run" repo)
     [ -n "$wt" ] && [ -d "$wt" ] || { forget "$run"; continue; }
-    # What the agent left running from its worktree, such as a dev server.
-    pids=$(pgrep -f "$(printf '%s/' "$wt" | sed 's/[][\.*^$+?(){}|]/\\&/g')" 2>/dev/null || true)
+    # What the agent left running.
+    pids=$(started_by "$name")
     # shellcheck disable=SC2086
     [ -z "$pids" ] || { kill $pids 2>/dev/null || true; sleep 1; echo "reaped $name"; }
     # The links to node_modules are ours, and git counts them as new files.
@@ -96,7 +134,7 @@ sweep() {
       [ -n "$link" ] && [ -L "$wt/$link" ] && unlink "$wt/$link"
     done < <(get "$run" links)
     branch=$(git -C "$wt" branch --show-current 2>/dev/null || true)
-    reason=$(unsafe "$wt")
+    reason=$(unsafe "$wt" "$run")
     if [ -z "$reason" ]; then
       if orca_json worktree rm --worktree "id:$id"; then
         # The agent's own branch, never one that was there before it. `-d`
@@ -112,8 +150,12 @@ sweep() {
       reason="Orca did not remove it: $why"
     fi
     # A branch is checked out in one worktree at a time, so a kept worktree
-    # lets go of it: HEAD stays on the same commit, and no file changes.
-    [ -z "$branch" ] || git -C "$wt" checkout -q --detach 2>/dev/null || true
+    # lets go of it: HEAD stays on the same commit, and no file changes. Not in
+    # the middle of a merge, which that would forget.
+    if [ -n "$branch" ]; then
+      if busy_git "$wt"; then reason="$reason, in the middle of a merge or rebase"
+      else git -C "$wt" checkout -q --detach 2>/dev/null || true; fi
+    fi
     printf '%s\n' "$reason" > "$run/kept"
     orca_json worktree set --worktree "id:$id" --comment "watchloop kept this: $reason${branch:+ (branch $branch)}" || true
     (cd / && "$here/lo-problem.sh" other "agent-$slot ended and its worktree $name was kept: $reason${branch:+, branch $branch}" \
@@ -186,7 +228,9 @@ for _ in $(seq 1 200); do
   sleep 0.05
 done
 [ -n "$held" ] || die "could not acquire $mutex"
-trap 'rmdir "$mutex" 2>/dev/null || true' EXIT
+# Only the holder gives it back: once released, it can be another spawn's.
+release() { [ -z "$held" ] || rmdir "$mutex" 2>/dev/null || true; held=""; }
+trap release EXIT
 slots=${LO_MAX_AGENTS:-0}; [[ "$slots" =~ ^[1-9][0-9]*$ ]] || slots=${CCA_SLOTS:-16}
 [[ "$slots" =~ ^[1-9][0-9]*$ ]] || slots=16
 slot="" others=0
@@ -214,7 +258,7 @@ run="$RUNS/$name"
 id="" wt="" term=""
 undo() {
   trap - EXIT HUP INT TERM
-  rmdir "$mutex" 2>/dev/null || true
+  release
   # Whoever makes `claimed` owns the start. When the terminal has it and still
   # runs, the agent is there, also when the caller's time ran out: say so, or
   # the caller sends a second one. When it ended, the sweep settles it.
@@ -223,16 +267,18 @@ undo() {
     echo "agent-$slot -> $wt"; exit 0
   fi
   [ -z "$term" ] || orca_json terminal close --terminal "$term" || true
-  if [ -n "$id" ] && [ -z "$(unsafe "$wt")" ] && orca_json worktree rm --worktree "id:$id"; then forget "$run"; fi
+  if [ -n "$id" ] && [ -z "$(unsafe "$wt" "$run")" ] && orca_json worktree rm --worktree "id:$id"; then forget "$run"; fi
   [ -n "$id" ] || [ ! -d "$run" ] || forget "$run"
   [ -s "$lock" ] || unlink "$lock" 2>/dev/null || true
   exit 1
 }
 trap undo EXIT HUP INT TERM
-rmdir "$mutex" 2>/dev/null || true
+release
 mkdir -m 700 "$run"
 # The order matters to the sweep: without `slot` it leaves the folder alone.
 printf '%s' "$prompt" > "$run/prompt"
+# The stash is shared with the main checkout, and a pop there takes a person's.
+[ -z "$deny" ] || deny="$deny,Bash(git stash:*),Bash(git -C * stash*)"
 printf '%s' "$deny" > "$run/deny"
 [ -z "$allowlist" ] || jq -c . "$allowlist" > "$run/allowlist.json"
 printf '%s\n' "$repo" > "$run/repo"
@@ -255,9 +301,10 @@ orca_json worktree create --repo "path:$repo" --name "$name" --no-parent --base-
   --setup skip --comment "watchloop agent-$slot: ${LO_SPAWN_LABEL:-agent}" || die "no worktree: $why"
 id=$(jq -r '.result.worktree.id // empty' <<<"$reply"); wt=$(jq -r '.result.worktree.path // empty' <<<"$reply")
 [ -n "$id" ] && [ -d "$wt" ] || die "Orca named no worktree"
+# On record before anything else can fail, so that the sweep finds it.
+printf '%s\n' "$id" > "$run/id"; printf '%s\n' "$wt" > "$run/worktree"; printf '%s\n' "$slot" > "$run/slot"
 [ "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir)" = "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)" ] \
   || die "$wt is not a worktree of $repo"
-printf '%s\n' "$id" > "$run/id"; printf '%s\n' "$wt" > "$run/worktree"; printf '%s\n' "$slot" > "$run/slot"
 # The agent makes its own branch. The one Orca made goes, or each run leaves one.
 made=$(git -C "$wt" branch --show-current)
 if [ -n "$made" ] && ! grep -qxF -- "$made" "$run/branches"; then
@@ -281,7 +328,9 @@ if [ ! -s "$run/claude.pid" ]; then
   # Copying the ignored files can take longer; a held lock says it runs.
   live "$(cat "$lock" 2>/dev/null || true)" || die "the terminal never started the agent"
 fi
+# The answer first: a caller whose time runs out below would else take a
+# running agent for one that never started, and send a second.
+echo "agent-$slot -> $wt"
 trap - EXIT HUP INT TERM
 # Orca opens a plain shell in every new worktree; nobody needs it here.
 for t in $first; do orca_json terminal close --terminal "$t" || true; done
-echo "agent-$slot -> $wt"

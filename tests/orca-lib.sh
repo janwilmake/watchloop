@@ -24,25 +24,31 @@ opt() { local want=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "$want" ] && { pri
 [ ! -e "$WTS/../orca-down" ] || { echo '{"ok":false,"error":{"message":"Orca is not running"}}'; exit 1; }
 case "$1 $2" in
   "worktree create")
+    # Another spawn takes the mutex, then this one fails.
+    [ ! -e "$WTS/../other-claims" ] || { mkdir "$HOME/.claude/agents/.cca-claim"; echo '{"ok":false,"error":{"message":"no room"}}'; exit 1; }
     repo=$(opt --repo "$@"); repo=${repo#path:}; name=$(opt --name "$@")
     git -C "$repo" worktree add -q -b "$name" "$WTS/$name" "$(opt --base-branch "$@")" 2>/dev/null || exit 1
     jq -nc --arg p "$WTS/$name" '{ok: true, result: {worktree: {id: ("id::" + $p), path: $p}}}' ;;
   "worktree rm")
+    [ ! -e "$WTS/../no-rm" ] || { echo '{"ok":false,"error":{"message":"Orca is busy"}}'; exit 1; }
     wt=$(opt --worktree "$@"); wt=${wt#id:id::}
     git -C "$wt" worktree remove "$wt" 2>/dev/null && echo '{"ok":true,"result":{}}' \
       || echo '{"ok":false,"error":{"message":"has changes"}}' ;;
   "terminal create")
     wt=$(opt --worktree "$@"); wt=${wt#id:id::}
+    [ ! -e "$WTS/../no-deny" ] || unlink "$HOME"/.claude/launchers/orca/agent-*/deny
     if [ ! -e "$WTS/../no-terminal" ]; then
       (cd "$wt" && exec nohup bash -c "$(opt --command "$@")") </dev/null > "$WTS/../terminal.log" 2>&1 &
     fi
     echo '{"ok":true,"result":{"terminal":{"handle":"t1"}}}' ;;
+  "terminal close") [ ! -e "$WTS/../slow-close" ] || sleep 6; echo '{"ok":true,"result":{}}' ;;
   "terminal list") echo '{"ok":true,"result":{"terminals":[{"handle":"shell0"}]}}' ;;
   *) echo '{"ok":true,"result":{}}' ;;
 esac
 SH
 # The plan is one word: turn (3 s), job (a 4 s background job after the turn),
-# silent (no hook ever runs).
+# silent (no hook ever runs), again (a second turn), sent-on (a Stop hook made
+# it go on: no new prompt, only a tool call).
 cat > "$T/bin/claude" <<'SH'
 #!/bin/bash
 [ "$1 $2" = "mcp list" ] && { echo "mail.example: https://mail.example/mcp - ok"; exit 0; }
@@ -53,9 +59,13 @@ own() { perl -e 'setpgrp(0,0); exec @ARGV' "$@" & }
 # The shell Claude Code itself keeps for the whole session.
 own /bin/sh -c 'watcher=$!; (read -r _ <&3; kill 0) 2>/dev/null; sleep 60; :'
 plan=$(cat "$PLAN"); [ "$plan" = silent ] && { sleep 60; exit; }
+env | grep '^GIT_CONFIG_' > "$PLAN.env"
 hook UserPromptSubmit; sleep 3; echo turn-over > "$PLAN.turn"
 [ "$plan" = job ] && own /bin/sh -c "sleep 4; echo job-over > '$PLAN.job'; :"
 hook Stop
+case "$plan" in again|sent-on)
+  sleep 1; hook "$([ "$plan" = again ] && echo UserPromptSubmit || echo PreToolUse)"; sleep 6; echo second-over > "$PLAN.job"; hook Stop ;;
+esac
 sleep 60 & wait
 SH
 printf '#!/bin/sh\n# UserPromptSubmit --allowlist\necho "$*" >> "$CCA_CALLS"\necho "agent-7 -> $HOME/.claude/agents/agent-7"\n' > "$T/bin/cca"
@@ -82,4 +92,7 @@ held() { local p; p=$(lock); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 until_ok() { local n=$1; shift; while [ "$n" -gt 0 ]; do "$@" && return 0; sleep 0.5; n=$((n - 1)); done; return 1; }
 free() { [ ! -e "$HOME/.claude/agents/agent-1.lock" ]; }
 wt() { cat "$O"/agent-1-*/worktree; }
+# as_agent <git arguments…>: git in the worktree, as the agent there runs it.
+as_agent() { (set -a; while IFS= read -r l; do export "$l"; done < "$PLAN.env"; OUT=$(git -C "$W" "$@" 2>&1); r=$?; printf '%s' "$OUT" > "$T/git-out"; exit $r); }
+git_says() { grep -qF -- "$1" "$T/git-out"; }
 sweep() { OUT=$("$skill/lo-orca-spawn.sh" --sweep 2>&1); }

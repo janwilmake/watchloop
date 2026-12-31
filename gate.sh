@@ -983,12 +983,19 @@ HUNG_MIN="${LO_HUNG_MIN:-45}"
 # session's file waits until it returns. uuidgen prints upper case on macOS;
 # the files may be named either way.
 session_last() {
-  local f t best="" lo
+  local f t best="" lo d dirs=("$HOME/.claude")
+  # An agent in Orca writes under the config folder it runs on, which is not
+  # always this one.
+  [ -z "${CLAUDE_CONFIG_DIR:-}" ] || dirs+=("$CLAUDE_CONFIG_DIR")
+  while IFS= read -r d; do [ -z "$d" ] || dirs+=("$d"); done < <(
+    for f in "$HOME"/.claude/launchers/orca/*/env; do [ ! -f "$f" ] || (config=""; . "$f"; printf '%s\n' "$config"); done | sort -u)
   lo=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
-  for f in "$HOME"/.claude/projects/*/{"$1","$lo"}.jsonl "$HOME"/.claude/projects/*/{"$1","$lo"}/subagents/*.jsonl; do
-    [ -f "$f" ] || continue
-    t=$(mtime "$f")
-    { [ -z "$best" ] || [ "$t" -gt "$best" ]; } && best=$t
+  for d in "${dirs[@]}"; do
+    for f in "$d"/projects/*/{"$1","$lo"}.jsonl "$d"/projects/*/{"$1","$lo"}/subagents/*.jsonl; do
+      [ -f "$f" ] || continue
+      t=$(mtime "$f")
+      { [ -z "$best" ] || [ "$t" -gt "$best" ]; } && best=$t
+    done
   done
   printf '%s' "$best"
 }

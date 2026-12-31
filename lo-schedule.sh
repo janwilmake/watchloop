@@ -441,6 +441,9 @@ case "$mode" in
     [ $# -ge 1 ] || { echo "usage: lo-schedule.sh run <name> [--force] [--dry-run]" >&2; exit 1; }
     name=$1; shift
     dry=0; for a in "$@"; do [ "$a" = --dry-run ] && dry=1; done
+    if [ -n "${LO_SPAWN_ONLY:-}" ] && ! [[ "$name" =~ ^($LO_SPAWN_ONLY)$ ]]; then
+      echo "lo-schedule: LO_SPAWN_ONLY allows no agent for '$name'" >&2; exit 1
+    fi
     lock
     job=$(core prepare "$name" "$@")
     settings="$dir/schedules/${LO_PREFIX:-LO}-$name.settings.json"
